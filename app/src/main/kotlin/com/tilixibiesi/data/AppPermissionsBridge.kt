@@ -1,9 +1,10 @@
 package com.tilixibiesi.data
 
-import android.app.Activity
-import android.content.Context
 import com.tilixibiesi.util.AppPermissions
 import com.tilixibiesi.util.ContextUtils
+
+import android.app.Activity
+import android.content.Context
 
 object AppPermissionsBridge {
 

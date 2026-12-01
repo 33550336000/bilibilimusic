@@ -1,5 +1,7 @@
 package com.tilixibiesi.ui.widget
 
+import com.tilixibiesi.data.AppPaths
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -8,10 +10,10 @@ import android.os.Looper
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.webkit.WebSettings
 import android.webkit.WebView
-import com.tilixibiesi.data.AppPaths
+import android.widget.FrameLayout
+
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs

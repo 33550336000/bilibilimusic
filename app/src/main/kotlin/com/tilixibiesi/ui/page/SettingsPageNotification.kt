@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
+
 import kotlin.random.Random
 
 internal fun SettingsPage.showSendNotificationDialog() {

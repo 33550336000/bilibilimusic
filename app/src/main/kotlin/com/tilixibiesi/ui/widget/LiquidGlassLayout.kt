@@ -1,5 +1,7 @@
 package com.tilixibiesi.ui.widget
 
+import com.tilixibiesi.util.AppLog
+
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -7,8 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.RectF
@@ -21,7 +23,6 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
-import com.tilixibiesi.util.AppLog
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -30,6 +31,7 @@ import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
+
 import kotlin.math.abs
 
 class LiquidGlassLayout @JvmOverloads constructor(

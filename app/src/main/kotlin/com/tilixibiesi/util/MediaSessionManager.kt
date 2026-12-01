@@ -1,7 +1,8 @@
 package com.tilixibiesi.util
 
-import android.content.Context
 import com.tilixibiesi.data.SpUtils
+
+import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -15,7 +16,20 @@ interface MediaSessionCallback {
     fun onSeekToRequested(pos: Long)
 }
 
+/**
+ * 媒体会话：把播放状态同步给系统，接收耳机线控/蓝牙/锁屏的播放控制。
+ *
+ * 系统回调通过 [MediaSessionCallback] 交回给宿主（也就是 [MusicPlayerService]），
+ * 本类不直接操作播放器，只负责"会话生命周期 + 状态上报"。
+ *
+ * 注意通知栏本身由 [NotificationHelper] 负责，这里只管系统级媒体控制。
+ */
 class MediaSessionManager {
+
+    companion object {
+        private const val TAG = "MediaSessionManager"
+    }
+
     private var mediaSession: MediaSession? = null
 
     private var appContext: Context? = null
@@ -86,13 +100,14 @@ class MediaSessionManager {
                     .apply { if (normalized > 0) putLong(MediaMetadata.METADATA_KEY_DURATION, normalized) }
                     .build()
             )
-        }
+        }.onFailure { AppLog.d(TAG, "更新锁屏标题失败: ${it.message}") }
     }
 
     fun clearTrackMetadata() {
         lastTitle = null
         lastDurationMs = -1L
         runCatching { mediaSession?.setMetadata(null) }
+            .onFailure { AppLog.d(TAG, "清除锁屏标题失败: ${it.message}") }
     }
 
     fun updatePlaybackState(state: Int, position: Long = 0, speed: Float = 1.0f) {

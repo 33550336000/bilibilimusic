@@ -1,12 +1,12 @@
 package com.tilixibiesi.data
 
-import com.tilixibiesi.util.AppLog
-
 import com.tilixibiesi.R
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.ContextUtils
 import com.tilixibiesi.util.ToastUtils
+import org.json.JSONObject
 
 import android.content.Context
 import android.net.Uri
@@ -14,17 +14,26 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import org.json.JSONObject
+
 import java.io.File
 import java.io.FileOutputStream
 
+/**
+ * 「设置」的导入导出（不是设置本身的存储）。
+ *
+ * 把用户在设置页调好的那一堆选项序列化成一份 `system/Settings.json`，
+ * 用户可以导出、备份、换机导入。与 [SpUtils] 的关系是：
+ * - [SpUtils] 是设置项的**真实存储**（每改一次立即写 Prefs）
+ * - 本类是设置项的**快照**，只读 [SpUtils] 汇总成 JSON，或读 JSON 回写 [SpUtils]
+ *
+ * 因此新增一个设置项时，除了在 [SpUtils] 加读写方法，还要在 [saveToFile] 和
+ * [applyJson] 里各补一行，否则这一项不会被导出/恢复。
+ */
 object SettingsStore {
 
     private const val TAG = "SettingsStore"
 
     private const val SETTINGS_JSON_PATH_REL = "system/Settings.json"
-
-    private const val DEFAULT_BG_DIR_REL = "system/axeron/long/Android/default_bg/"
 
     fun settingsFile(): File = StoragePaths.resolveRead(SETTINGS_JSON_PATH_REL)
 
@@ -190,7 +199,7 @@ object SettingsStore {
 
     fun copyDefaultBackground(context: Context, srcUri: Uri): String? {
         return try {
-            val dir = StoragePaths.resolveWrite(DEFAULT_BG_DIR_REL)
+            val dir = AppPaths.defaultBackgroundDir()
             if (!dir.exists() && !dir.mkdirs()) {
                 ToastUtils.show(context, LanguageUtils.getString(context, R.string.toast_cannot_create_dir))
                 return null
@@ -207,7 +216,8 @@ object SettingsStore {
             FileOutputStream(destFile).use { output ->
                 inputStream.copyTo(output)
             }
-            destFile.absolutePath
+            // 只存文件名：绝对路径在换存储根后会指向旧目录，也没法跨设备还原
+            destFile.name
         } catch (e: Exception) {
             AppLog.d(TAG, "复制默认背景失败: ${e.message}")
             null

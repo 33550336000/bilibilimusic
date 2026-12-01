@@ -1,9 +1,10 @@
 package com.tilixibiesi.bili
 
-import com.tilixibiesi.model.BiliVideo
-import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.StoragePaths
+import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import org.json.JSONArray
@@ -11,7 +12,7 @@ import org.json.JSONObject
 
 object BiliHistoryHelper {
     private const val TAG = "BiliHistoryHelper"
-    private const val HISTORY_FILE_REL = "system/axeron/long/Android/Appdata/bilibili/history.json"
+    private const val HISTORY_FILE_REL = AppPaths.APPDATA_REL + "/bilibili/history.json"
 
     private fun readJsonArray(): JSONArray {
         val file = StoragePaths.resolveRead(HISTORY_FILE_REL)

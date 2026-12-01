@@ -1,12 +1,23 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.R
+import com.tilixibiesi.data.BiliProfileStore
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.WebViewMetricsCleaner
+import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.PredictiveBack
+import com.tilixibiesi.util.WindowUtils
+import org.json.JSONObject
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppLog
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,17 +31,8 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.Toast
-import com.tilixibiesi.R
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.BiliProfileStore
-import com.tilixibiesi.data.WebViewMetricsCleaner
-import com.tilixibiesi.util.ActivityTracker
-import com.tilixibiesi.util.AppExecutors
-import com.tilixibiesi.util.PredictiveBack
-import com.tilixibiesi.util.WindowUtils
+
 import java.lang.ref.WeakReference
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -167,7 +169,7 @@ object BiliLoginHelper {
             wv?.webChromeClient = null
             (wv?.parent as? ViewGroup)?.removeView(wv)
             wv?.destroy()
-        }
+        }.onFailure { AppLog.d(TAG, "销毁登录 WebView 失败: ${it.message}") }
         runCatching { (container?.parent as? ViewGroup)?.removeView(container) }
         activity?.let { WindowUtils.setFullScreen(it) }
 
@@ -176,7 +178,7 @@ object BiliLoginHelper {
             runCatching {
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
-            }
+            }.onFailure { AppLog.d(TAG, "清理登录 Cookie 失败: ${it.message}") }
         }
     }
 

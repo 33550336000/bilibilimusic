@@ -1,14 +1,14 @@
 package com.tilixibiesi.ui
-import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliHistoryHelper
-import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.WindowUtils
-import com.tilixibiesi.R
 
 import android.content.Intent
 import android.graphics.Color
@@ -18,9 +18,16 @@ import android.text.TextWatcher
 import android.view.*
 import android.widget.*
 
+/**
+ * 「把歌曲加入歌单」的选择页，由 [ShareHelper] / 长按菜单等入口拉起。
+ *
+ * 进来时通过 [EXTRA_PLAYLIST_ID] 指定目标歌单，用户勾选后把结果放在
+ * [EXTRA_SELECTED_MUSIC] 里回传给调用方（走 onActivityResult）。
+ */
 class SelectMusicActivity : BaseActivity() {
-    private val TAG = "SelectMusicActivity"
     companion object {
+        private const val TAG = "SelectMusicActivity"
+
         const val EXTRA_PLAYLIST_ID = "playlist_id"
         const val EXTRA_SELECTED_MUSIC = "selected_music_list"
     }
@@ -138,8 +145,8 @@ class SelectMusicActivity : BaseActivity() {
         adapter.notifyDataSetChanged()
     }
 
-private fun setFullScreen() {
-        WindowUtils.setFullScreen(this)
+    private fun setFullScreen() {
+            WindowUtils.setFullScreen(this)
     }
 
     private fun applyBackground() {

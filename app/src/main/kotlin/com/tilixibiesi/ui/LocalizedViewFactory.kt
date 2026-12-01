@@ -1,12 +1,13 @@
 package com.tilixibiesi.ui
 
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.util.AppLog
+
 import android.content.Context
 import android.util.AttributeSet
-import com.tilixibiesi.util.AppLog
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
-import com.tilixibiesi.data.LanguageUtils
 
 class LocalizedViewFactory(
     private val inflater: LayoutInflater,

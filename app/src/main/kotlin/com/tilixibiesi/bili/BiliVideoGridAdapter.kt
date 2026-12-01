@@ -1,13 +1,13 @@
 package com.tilixibiesi.bili
-import com.tilixibiesi.model.BiliVideo
 import com.tilixibiesi.R
+import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.util.AppLog
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppLog
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.TextView
+
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
@@ -93,16 +94,8 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
     }
 
     private fun getThumbnailUrl(originalUrl: String, reqWidth: Int): String {
-        val fixedUrl = when {
-            originalUrl.startsWith("http://") -> originalUrl.replace("http://", "https://")
-            originalUrl.startsWith("//") -> "https:$originalUrl"
-            else -> originalUrl
-        }
-        return if (fixedUrl.contains("@")) {
-            fixedUrl
-        } else {
-            "$fixedUrl@${reqWidth}w.webp"
-        }
+        val fixedUrl = BiliUrls.normalize(originalUrl)
+        return if (BiliUrls.hasScaleSuffix(fixedUrl)) fixedUrl else "$fixedUrl@${reqWidth}w.webp"
     }
 
     override fun getCount(): Int = internalList.size + if (hasMore) 1 else 0

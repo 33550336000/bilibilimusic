@@ -12,9 +12,21 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import android.widget.SeekBar
+
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * 手写的横向翻页容器（等价于简化版 ViewPager，不依赖 AndroidX）。
+ *
+ * 项目刻意只保留了最少的依赖，所以没有引入 ViewPager2；这里实现三个能力：
+ * - 拖拽/惯性滑动切页（[OverScroller] + 速度追踪）
+ * - 边缘回弹与越界阻尼
+ * - 页内某个子控件要独占横向手势时，通过 [dragGuard] 让本控件放行
+ *
+ * 页面由 [Adapter.instantiateView] 懒创建并缓存，不做销毁复用——本项目一共就五个页面，
+ * 复用带来的复杂度不值得。
+ */
 class HorizontalPager @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

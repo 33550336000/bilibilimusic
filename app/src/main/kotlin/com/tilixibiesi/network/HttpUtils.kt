@@ -1,10 +1,11 @@
 package com.tilixibiesi.network
 
-import com.tilixibiesi.util.AppLog
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.R
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
+
 import android.content.Context
 
 import java.io.BufferedReader
@@ -13,6 +14,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 
+/**
+ * 最基础的 HTTP 工具（`HttpURLConnection`，无第三方库）。
+ *
+ * 两个用途截然不同，别混着用：
+ * - [getMusicListAsync]：抓项目自己的音乐目录网页，用正则从 HTML 里抠 mp3 链接。
+ *   这是一次性的老接口，只服务默认数据源。
+ * - [get] / [getBytes] / [getWithRetry]：给 B 站等 REST 接口用，同步阻塞，
+ *   调用方负责放到 [AppExecutors.io] 里执行。
+ *
+ * 所有请求都默认带上 B 站要求的 Referer 与桌面版 UA——不带会被风控返回 412。
+ */
 object HttpUtils {
 
     private const val TAG = "HttpUtils"
@@ -110,6 +122,13 @@ object HttpUtils {
         }
     }
 
+    /**
+     * 带重试的 GET。B 站接口在短时间内多次请求会返回 412（风控），
+     * 因此这里默认重试 5 次、每次间隔 1 秒，并且把每次失败都写进 AppLog，
+     * 方便事后判断是网络问题还是被限流（限流另见 BiliRateLimit）。
+     *
+     * 全部失败时抛出最后一次的异常，由调用方决定降级策略。
+     */
     fun getWithRetry(
         url: String,
         headers: Map<String, String> = emptyMap(),

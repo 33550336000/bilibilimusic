@@ -3,7 +3,7 @@ package com.tilixibiesi.data
 import org.json.JSONObject
 
 internal object PlaybackDetails {
-    const val DIR_REL = "system/axeron/long/Android/Appdata/details"
+    const val DIR_REL = AppPaths.APPDATA_REL + "/details"
 
     fun parse(text: String): MutableMap<String, Long> {
         val result = mutableMapOf<String, Long>()

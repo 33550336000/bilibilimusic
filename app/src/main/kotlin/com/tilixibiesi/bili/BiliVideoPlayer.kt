@@ -1,16 +1,19 @@
 package com.tilixibiesi.bili
-import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.VideoProgressStore
+import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.service.VideoPlaybackService
 import com.tilixibiesi.ui.BaseActivity
 import com.tilixibiesi.ui.widget.DanmakuView
-import com.tilixibiesi.R
-import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.VideoPlaybackController
-import com.tilixibiesi.service.VideoPlaybackService
+import org.json.JSONObject
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
@@ -20,18 +23,33 @@ import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.Vibrator
 import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.*
 import android.widget.*
-import org.json.JSONObject
+
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.atomic.AtomicInteger
-import java.lang.ref.WeakReference
 import java.util.Locale
-import android.annotation.SuppressLint
-import com.tilixibiesi.util.AppLog
+import java.util.concurrent.atomic.AtomicInteger
+/**
+ * 全屏 B 站视频播放器：SurfaceTexture 渲染 + 手势控制 + 弹幕 + 字幕 + 记忆播放进度。
+ *
+ * ## 为什么实现 [VideoPlaybackController.Target]
+ * 通知栏、耳机按键、桌面前台服务（[VideoPlaybackService]）都在别的进程上下文里，
+ * 拿不到这个对象。它们通过 [VideoPlaybackController] 这个静态中转调用过来，
+ * 本类在 [initialize] 时 attach、[close] 时 detach。这也是项目里唯一允许
+ * service 层反向调用 ui 层的地方。
+ *
+ * ## 职责划分
+ * - 播放/进度：本类自己持有 [MediaPlayer]
+ * - 弹幕：委托给 [BiliDanmakuController]
+ * - 进度落盘：委托给 [BiliProgressSaver]（内部走 [VideoProgressStore]）
+ * - 歌词：委托给 [BiliLyricHelper] + [BiliLyricStore]
+ * - 上下滑动切视频：委托给 [BiliSwitchController]
+ * 本类只做编排，不重复实现这些子模块的逻辑。
+ */
 class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackController.Target {
 
     interface Callback {
@@ -71,18 +89,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     private var touchDownRawY = 0f
     private var gestureActive = false
 
-    private var layoutSwitchPreview: FrameLayout? = null
-    private var ivSwitchCover: ImageView? = null
-    private var tvSwitchTitle: TextView? = null
-    private var tvSwitchAuthor: TextView? = null
-    private var layoutSwitchInfo: View? = null
-    private var switchDirection = 0
-    private val switchCommitRatio = 0.15f
-    private var switchOffsetY = 0f
-    private var switchCommitted = false
-    private var switchCommitDirection = 0
-    private var pendingSwitchSettle = false
-
     private var seekGestureMode = GESTURE_NONE
     private var seekAnchorX = 0f
     private var seekAnchorPos = 0
@@ -94,24 +100,50 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     }
     private var currentBvid: String? = null
     private var isExpectedPrepare = false
-    private var progressSaveRunnable: Runnable? = null
-    private val progressSaveInterval = 2000L
     private val playRequestId = AtomicInteger(0)
     private var longPressTriggered = false
     private var mediaPlayer: MediaPlayer? = null
+
+    private val danmaku = BiliDanmakuController(
+        context = activity,
+        handler = handler,
+        positionProvider = { mediaPlayer?.let { runCatching { it.currentPosition }.getOrNull() } },
+        syncAllowedProvider = {
+            val mp = mediaPlayer
+            mp != null && runCatching { mp.isPlaying }.getOrDefault(false) &&
+                !isUserSeeking && seekCompleted && !isSeekingByGesture
+        },
+        requestIdProvider = { playRequestId.get() },
+        onToggle = { enabled -> callback?.onDanmakuToggled(enabled) }
+    )
+
+    private val switcher = BiliSwitchController(
+        handler = handler,
+        container = { layoutFullscreen },
+        videoView = { textureView },
+        danmakuView = { danmaku.view },
+        neighborProvider = { direction -> callback?.onRequestNeighbor(direction) },
+        onSwitch = { direction ->
+            if (direction > 0) callback?.onRequestSwitchNext()
+            else callback?.onRequestSwitchPrevious()
+        }
+    )
+
+    private val progress = BiliProgressSaver(
+        context = activity,
+        handler = handler,
+        positionProvider = { mediaPlayer?.let { runCatching { it.currentPosition }.getOrNull() } },
+        bvidProvider = { currentBvid },
+        playingProvider = { mediaPlayer?.let { runCatching { it.isPlaying }.getOrDefault(false) } == true }
+    )
+
+    private val danmakuView: DanmakuView?
+        get() = danmaku.view
     private var surface: Surface? = null
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var isUserSeeking = false
     private var seekCompleted = true
-    private var danmakuView: DanmakuView? = null
-    private var danmakuRequestId = 0
-    private var danmakuRequest: BiliDanmakuLoader.Request? = null
-    private var danmakuSyncRunnable: Runnable? = null
-    private var danmakuCid: Long = 0L
-    private var hasDanmakuData = false
-    private var danmakuEnabled: Boolean = true
-    private var hostVisible: Boolean = true
     private val longPressRunnable = Runnable {
         if (runCatching { mediaPlayer?.isPlaying }.getOrDefault(false) != true) return@Runnable
         val vibrator = activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
@@ -130,32 +162,29 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     private var videoNotificationActive = false
     private var currentVideoAuthor: String = ""
 
-companion object {
-    private const val TAG = "BiliVideoPlayer"
-    private const val GESTURE_NONE = 0
-    private const val GESTURE_SEEK = 1
-    private const val GESTURE_VERTICAL = 2
-    private const val GESTURE_SLOP_PX = 30f
-    private const val HIDE_CONTROLS_DELAY_MS = 1500L
-    private const val SWITCH_ANIM_MS = 180L
-    private const val SWITCH_SETTLE_TIMEOUT_MS = 1200L
-    private const val EDGE_RESISTANCE = 0.12f
+    companion object {
+        private const val TAG = "BiliVideoPlayer"
+        private const val GESTURE_NONE = 0
+        private const val GESTURE_SEEK = 1
+        private const val GESTURE_VERTICAL = 2
+        private const val GESTURE_SLOP_PX = 30f
+        private const val HIDE_CONTROLS_DELAY_MS = 1500L
 
-    private const val DANMAKU_SYNC_INTERVAL_MS = 50L
+        private const val DANMAKU_SYNC_INTERVAL_MS = 50L
 
-    @Volatile
-    private var currentPlayingInstance: WeakReference<BiliVideoPlayer>? = null
-    private fun getCurrentPlayingInstance(): BiliVideoPlayer? {
-        return currentPlayingInstance?.get()
-    }
-    fun stopCurrentVideo() {
-        val instance = getCurrentPlayingInstance()
-        if (instance != null) {
-            instance.close()
+        @Volatile
+        private var currentPlayingInstance: WeakReference<BiliVideoPlayer>? = null
+        private fun getCurrentPlayingInstance(): BiliVideoPlayer? {
+            return currentPlayingInstance?.get()
         }
-        currentPlayingInstance = null
+        fun stopCurrentVideo() {
+            val instance = getCurrentPlayingInstance()
+            if (instance != null) {
+                instance.close()
+            }
+            currentPlayingInstance = null
+        }
     }
-}
     fun initialize(
         layoutFullscreenVideo: FrameLayout,
         textureViewVideo: TextureView,
@@ -179,22 +208,9 @@ companion object {
         seekBar = progressBar
         tvTime = timeTv
         btnAddToHistory = addToHistoryBtn
-        danmakuView = danmaku
         btnDanmakuToggle = danmakuToggleBtn
-        layoutSwitchPreview = switchPreview
-        ivSwitchCover = switchCover
-        tvSwitchTitle = switchTitle
-        tvSwitchAuthor = switchAuthor
-        layoutSwitchInfo = switchInfo
-        danmakuEnabled = SpUtils.isDanmakuEnabled(activity)
-        applyDanmakuVisibility()
-        btnDanmakuToggle?.setColorFilter(
-            if (danmakuEnabled) Color.parseColor("#2196F3") else Color.WHITE
-        )
-        danmakuToggleBtn?.setOnClickListener {
-            setDanmakuEnabled(!danmakuEnabled)
-            callback?.onDanmakuToggled(danmakuEnabled)
-        }
+        switcher.attach(switchPreview, switchCover, switchTitle, switchAuthor, switchInfo)
+        this.danmaku.attach(danmaku, danmakuToggleBtn)
 
         textureView.surfaceTextureListener = surfaceTextureListener
         releaseMediaPlayer()
@@ -270,230 +286,234 @@ companion object {
         }
 
         override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-            if (pendingSwitchSettle) {
-                pendingSwitchSettle = false
-                if (switchCommitted) resetSwitchDrag(force = true, animate = false)
-            }
+            switcher.onFirstFrame()
         }
     }
 
-private fun updateLayoutForOrientation() {
-    val params = textureView.layoutParams as? FrameLayout.LayoutParams ?: return
+    private fun updateLayoutForOrientation() {
+        val params = textureView.layoutParams as? FrameLayout.LayoutParams ?: return
 
-    if (videoWidth <= 0 || videoHeight <= 0) {
-        params.width = FrameLayout.LayoutParams.MATCH_PARENT
-        params.height = FrameLayout.LayoutParams.MATCH_PARENT
+        if (videoWidth <= 0 || videoHeight <= 0) {
+            params.width = FrameLayout.LayoutParams.MATCH_PARENT
+            params.height = FrameLayout.LayoutParams.MATCH_PARENT
+            params.gravity = Gravity.CENTER
+            textureView.layoutParams = params
+            return
+        }
+
+        val parentWidth = layoutFullscreen.width
+        val parentHeight = layoutFullscreen.height
+        if (parentWidth <= 0 || parentHeight <= 0) {
+            textureView.post { updateLayoutForOrientation() }
+            return
+        }
+
+        val scaleX = parentWidth.toFloat() / videoWidth
+        val scaleY = parentHeight.toFloat() / videoHeight
+        val scale = Math.min(scaleX, scaleY)
+
+        params.width = (videoWidth * scale).toInt()
+        params.height = (videoHeight * scale).toInt()
         params.gravity = Gravity.CENTER
+
         textureView.layoutParams = params
-        return
     }
+    fun close() {
+        isExpectedPrepare = false
+        saveCurrentProgress()
+        flushProgress(sync = true)
+        stopProgressUpdater()
+        stopProgressSaver()
+        resetDanmakuState()
+        switcher.release()
+        releaseMediaPlayer()
 
-    val parentWidth = layoutFullscreen.width
-    val parentHeight = layoutFullscreen.height
-    if (parentWidth <= 0 || parentHeight <= 0) {
-        textureView.post { updateLayoutForOrientation() }
-        return
-    }
-
-    val scaleX = parentWidth.toFloat() / videoWidth
-    val scaleY = parentHeight.toFloat() / videoHeight
-    val scale = Math.min(scaleX, scaleY)
-
-    params.width = (videoWidth * scale).toInt()
-    params.height = (videoHeight * scale).toInt()
-    params.gravity = Gravity.CENTER
-
-    textureView.layoutParams = params
-}
-fun close() {
-    isExpectedPrepare = false
-    saveCurrentProgress()
-    flushProgress(sync = true)
-    stopProgressUpdater()
-    stopProgressSaver()
-    resetDanmakuState()
-    switchCommitted = false
-    switchCommitDirection = 0
-    pendingSwitchSettle = false
-    handler.removeCallbacks(switchSettleTimeout)
-    switchOffsetY = 0f
-    switchDirection = 0
-    textureView.animate().cancel()
-    textureView.translationY = 0f
-    danmakuView?.animate()?.cancel()
-    danmakuView?.translationY = 0f
-    layoutSwitchPreview?.animate()?.cancel()
-    layoutSwitchPreview?.translationY = 0f
-    layoutSwitchPreview?.visibility = View.GONE
-    releaseMediaPlayer()
-
-    detachVideoNotification()
-    layoutFullscreen.visibility = View.GONE
-    callback?.restoreSystemUI()
-    callback?.setFullScreen()
-    callback?.onFullscreenClosed()
-    currentVideoUrl = ""
-    currentVideoTitle = ""
-    currentVideoAuthor = ""
-    currentBvid = null
-    activity.requestedOrientation = SpUtils.getScreenOrientation(activity)
-    synchronized(BiliVideoPlayer::class.java) {
-        val current = currentPlayingInstance?.get()
-        if (current === this) {
-            currentPlayingInstance = null
+        detachVideoNotification()
+        layoutFullscreen.visibility = View.GONE
+        callback?.restoreSystemUI()
+        callback?.setFullScreen()
+        callback?.onFullscreenClosed()
+        currentVideoUrl = ""
+        currentVideoTitle = ""
+        currentVideoAuthor = ""
+        currentBvid = null
+        // close() 也会从 onDestroy 走一遍。对已经销毁的 Activity 设置方向虽然不会崩，
+        // 但属于无意义的状态写入，直接用 runCatching 兜住。
+        runCatching { activity.requestedOrientation = SpUtils.getScreenOrientation(activity) }
+            .onFailure { AppLog.d(TAG, "恢复屏幕方向失败: ${it.message}") }
+        synchronized(BiliVideoPlayer::class.java) {
+            val current = currentPlayingInstance?.get()
+            if (current === this) {
+                currentPlayingInstance = null
+            }
         }
     }
-}
 
-    fun getCurrentPosition(): Int = mediaPlayer?.currentPosition ?: 0
-private val singleClickRunnable = Runnable {
-    toggleControlsVisibility()
-}
-fun handleTouchEvent(ev: MotionEvent): Boolean {
-    if (layoutFullscreen.visibility != View.VISIBLE) return false
-    if (isTouchOnControl(ev)) return false
+    private val singleClickRunnable = Runnable {
+        toggleControlsVisibility()
+    }
+    /**
+     * 全屏播放器的手势状态机。返回 true 表示事件已被本控件消费。
+     *
+     * 只有全屏层可见时才接管手势，落在控件（进度条、按钮）上的事件直接放行。
+     * 一个手势从按下到抬起只会属于下列模式之一，由 [seekGestureMode] 记录：
+     *
+     * | 模式 | 触发方式 | 行为 |
+     * |------|----------|------|
+     * | [GESTURE_NONE] | 刚按下 | 位移超过 [GESTURE_SLOP_PX] 后按主方向判定 |
+     * | [GESTURE_SEEK] | 横向滑动 | 以按下点为锚点按屏幕宽度比例换算目标进度，抬起才真正 seek |
+     * | [GESTURE_VERTICAL] | 纵向滑动 | 交给 [switcher] 上下切换上一个/下一个视频 |
+     * | 长按 | 按住 800ms 且正在播放 | 倍速播放，松手恢复 1.0x |
+     * | 单击/双击 | 位移 < 10px | 250ms 内点两次算双击（暂停/播放），否则算单击（切换控制栏） |
+     *
+     * 方向判定用了 1.2 倍的阈值差，避免斜向滑动在横竖之间反复横跳。
+     */
+    fun handleTouchEvent(ev: MotionEvent): Boolean {
+        if (layoutFullscreen.visibility != View.VISIBLE) return false
+        if (isTouchOnControl(ev)) return false
 
-    val topThreshold = getStatusBarHeight() + dpToPx(100)
+        val topThreshold = getStatusBarHeight() + dpToPx(100)
 
-    when (ev.action) {
-        MotionEvent.ACTION_DOWN -> {
-            touchDownRawY = ev.rawY
-            touchStartX = ev.x
-            touchStartY = ev.y
-            longPressTriggered = false
-            seekGestureMode = GESTURE_NONE
-            lastSeekTarget = Int.MIN_VALUE
-            isSeekingByGesture = false
-            gestureActive = true
-            resetSwitchDrag()
-            handler.removeCallbacks(hideControlsAfterSeekRunnable)
-            if (touchDownRawY < topThreshold) {
-            } else if (mediaPlayer?.isPlaying == true) {
-                handler.postDelayed(longPressRunnable, 800)
-            }
-        }
-
-        MotionEvent.ACTION_MOVE -> {
-            if (!gestureActive) return true
-            val dx = ev.x - touchStartX
-            val dy = ev.y - touchStartY
-            if (Math.abs(dx) > GESTURE_SLOP_PX || Math.abs(dy) > GESTURE_SLOP_PX) {
-                handler.removeCallbacks(longPressRunnable)
-            }
-            if (longPressTriggered) return true
-            if (seekGestureMode == GESTURE_NONE) {
-                when {
-                    Math.abs(dx) > GESTURE_SLOP_PX && Math.abs(dx) > Math.abs(dy) * 1.2f ->
-                        seekGestureMode = GESTURE_SEEK
-                    Math.abs(dy) > GESTURE_SLOP_PX && Math.abs(dy) > Math.abs(dx) * 1.2f ->
-                        seekGestureMode = GESTURE_VERTICAL
-                }
-            }
-            if (seekGestureMode == GESTURE_VERTICAL) {
-                updateSwitchDrag(dy)
-                return true
-            }
-            if (seekGestureMode == GESTURE_SEEK) {
-                val duration = mediaPlayer?.duration ?: 0
-                if (duration > 0) {
-                    if (lastSeekTarget == Int.MIN_VALUE) {
-                        isSeekingByGesture = true
-                        seekAnchorX = touchStartX
-                        seekAnchorPos = mediaPlayer?.currentPosition ?: 0
-                        controlsVisibleBeforeSeek = isControlsVisible
-                        if (!isControlsVisible) showAllControls()
-                    }
-                    val viewWidth = textureView.width.takeIf { it > 0 } ?: return true
-                    val travel = ev.x - seekAnchorX
-                    val newPos = (seekAnchorPos + travel / viewWidth * duration).toInt()
-                        .coerceIn(0, duration)
-                    lastSeekTarget = newPos
-                    updateSeekPreview(newPos, duration)
-                }
-            }
-        }
-
-        MotionEvent.ACTION_CANCEL -> {
-            handler.removeCallbacks(longPressRunnable)
-            if (longPressTriggered) {
-                setPlaybackSpeed(1.0f)
+        when (ev.action) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownRawY = ev.rawY
+                touchStartX = ev.x
+                touchStartY = ev.y
                 longPressTriggered = false
-            }
-            cancelSwitchDrag()
-            cancelGestureState()
-            gestureActive = false
-            return true
-        }
-
-        MotionEvent.ACTION_UP -> {
-            handler.removeCallbacks(longPressRunnable)
-            if (!gestureActive) return true
-            gestureActive = false
-            val wasLongPress = longPressTriggered
-            if (wasLongPress) {
-                setPlaybackSpeed(1.0f)
-                longPressTriggered = false
-            }
-
-            val dx = ev.x - touchStartX
-            val dy = ev.y - touchStartY
-
-            if (seekGestureMode == GESTURE_VERTICAL) {
-                finishSwitchDrag(dy)
-                return true
-            }
-
-            if (wasLongPress) {
-                lastSeekTarget = Int.MIN_VALUE
                 seekGestureMode = GESTURE_NONE
-                isSeekingByGesture = false
-                return true
-            }
-
-            if (seekGestureMode == GESTURE_SEEK && lastSeekTarget != Int.MIN_VALUE) {
-                val duration = mediaPlayer?.duration ?: 0
-                if (duration > 0) {
-                    val finalPos = lastSeekTarget.coerceIn(0, duration)
-                    if (finalPos != (mediaPlayer?.currentPosition ?: -1)) {
-                        mediaPlayer?.seekTo(finalPos)
-                    }
-                    updateSeekPreview(finalPos, duration)
-                    danmakuView?.seek(finalPos.toLong())
-                    currentBvid?.let { bvid -> saveProgress(bvid, finalPos) }
-                    flushProgress(sync = true)
-                }
                 lastSeekTarget = Int.MIN_VALUE
-                seekGestureMode = GESTURE_NONE
                 isSeekingByGesture = false
-                seekCompleted = false
+                gestureActive = true
+                switcher.reset()
                 handler.removeCallbacks(hideControlsAfterSeekRunnable)
-                if (!controlsVisibleBeforeSeek) {
-                    handler.postDelayed(hideControlsAfterSeekRunnable, HIDE_CONTROLS_DELAY_MS)
+                if (touchDownRawY < topThreshold) {
+                } else if (mediaPlayer?.isPlaying == true) {
+                    handler.postDelayed(longPressRunnable, 800)
                 }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!gestureActive) return true
+                val dx = ev.x - touchStartX
+                val dy = ev.y - touchStartY
+                if (Math.abs(dx) > GESTURE_SLOP_PX || Math.abs(dy) > GESTURE_SLOP_PX) {
+                    handler.removeCallbacks(longPressRunnable)
+                }
+                if (longPressTriggered) return true
+                if (seekGestureMode == GESTURE_NONE) {
+                    when {
+                        Math.abs(dx) > GESTURE_SLOP_PX && Math.abs(dx) > Math.abs(dy) * 1.2f ->
+                            seekGestureMode = GESTURE_SEEK
+                        Math.abs(dy) > GESTURE_SLOP_PX && Math.abs(dy) > Math.abs(dx) * 1.2f ->
+                            seekGestureMode = GESTURE_VERTICAL
+                    }
+                }
+                if (seekGestureMode == GESTURE_VERTICAL) {
+                    switcher.onDrag(dy)
+                    return true
+                }
+                if (seekGestureMode == GESTURE_SEEK) {
+                    val duration = mediaPlayer?.duration ?: 0
+                    if (duration > 0) {
+                        if (lastSeekTarget == Int.MIN_VALUE) {
+                            isSeekingByGesture = true
+                            seekAnchorX = touchStartX
+                            seekAnchorPos = mediaPlayer?.currentPosition ?: 0
+                            controlsVisibleBeforeSeek = isControlsVisible
+                            if (!isControlsVisible) showAllControls()
+                        }
+                        val viewWidth = textureView.width.takeIf { it > 0 } ?: return true
+                        val travel = ev.x - seekAnchorX
+                        val newPos = (seekAnchorPos + travel / viewWidth * duration).toInt()
+                            .coerceIn(0, duration)
+                        lastSeekTarget = newPos
+                        updateSeekPreview(newPos, duration)
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (longPressTriggered) {
+                    setPlaybackSpeed(1.0f)
+                    longPressTriggered = false
+                }
+                switcher.onCancel()
+                cancelGestureState()
+                gestureActive = false
                 return true
             }
 
-            if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-                val now = System.currentTimeMillis()
-                if (now - lastTapTime < doubleTapInterval) {
-                    handler.removeCallbacks(singleClickRunnable)
-                    togglePlayPause()
-                    lastTapTime = 0
-                } else {
-                    handler.removeCallbacks(singleClickRunnable)
-                    lastTapTime = now
-                    handler.postDelayed(singleClickRunnable, 0)
+            MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (!gestureActive) return true
+                gestureActive = false
+                val wasLongPress = longPressTriggered
+                if (wasLongPress) {
+                    setPlaybackSpeed(1.0f)
+                    longPressTriggered = false
+                }
+
+                val dx = ev.x - touchStartX
+                val dy = ev.y - touchStartY
+
+                if (seekGestureMode == GESTURE_VERTICAL) {
+                    switcher.onRelease(dy)
+                    return true
+                }
+
+                if (wasLongPress) {
+                    lastSeekTarget = Int.MIN_VALUE
+                    seekGestureMode = GESTURE_NONE
+                    isSeekingByGesture = false
+                    return true
+                }
+
+                if (seekGestureMode == GESTURE_SEEK && lastSeekTarget != Int.MIN_VALUE) {
+                    val duration = mediaPlayer?.duration ?: 0
+                    if (duration > 0) {
+                        val finalPos = lastSeekTarget.coerceIn(0, duration)
+                        if (finalPos != (mediaPlayer?.currentPosition ?: -1)) {
+                            mediaPlayer?.seekTo(finalPos)
+                        }
+                        updateSeekPreview(finalPos, duration)
+                        danmakuView?.seek(finalPos.toLong())
+                        currentBvid?.let { bvid -> saveProgress(bvid, finalPos) }
+                        flushProgress(sync = true)
+                    }
+                    lastSeekTarget = Int.MIN_VALUE
+                    seekGestureMode = GESTURE_NONE
+                    isSeekingByGesture = false
+                    seekCompleted = false
+                    handler.removeCallbacks(hideControlsAfterSeekRunnable)
+                    if (!controlsVisibleBeforeSeek) {
+                        handler.postDelayed(hideControlsAfterSeekRunnable, HIDE_CONTROLS_DELAY_MS)
+                    }
+                    return true
+                }
+
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastTapTime < doubleTapInterval) {
+                        handler.removeCallbacks(singleClickRunnable)
+                        togglePlayPause()
+                        lastTapTime = 0
+                    } else {
+                        handler.removeCallbacks(singleClickRunnable)
+                        lastTapTime = now
+                        handler.postDelayed(singleClickRunnable, 0)
+                    }
                 }
             }
         }
+        return true
     }
-    return true
-}
     private fun cancelGestureState() {
         if (isSeekingByGesture) {
             val mp = mediaPlayer
             if (mp != null) {
                 runCatching { updateSeekPreview(mp.currentPosition, mp.duration) }
+                    .onFailure { AppLog.d(TAG, "刷新进度预览失败: ${it.message}") }
             }
             handler.removeCallbacks(hideControlsAfterSeekRunnable)
             if (!controlsVisibleBeforeSeek) {
@@ -503,151 +523,6 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
         lastSeekTarget = Int.MIN_VALUE
         seekGestureMode = GESTURE_NONE
         isSeekingByGesture = false
-    }
-
-    private fun updateSwitchDrag(dy: Float) {
-        if (switchCommitted) return
-        if (layoutFullscreen.height <= 0) return
-        val direction = if (dy > 0) -1 else 1
-        if (direction != switchDirection) {
-            switchDirection = direction
-            showSwitchPreview(direction)
-        }
-        val hasNeighbor = callback?.onRequestNeighbor(direction) != null
-        switchOffsetY = if (hasNeighbor) dy else dy * EDGE_RESISTANCE
-        applySwitchTransform()
-    }
-
-    private fun finishSwitchDrag(dy: Float) {
-        if (switchCommitted) return
-        val containerH = layoutFullscreen.height
-        val dir = switchDirection
-        if (containerH <= 0 || dir == 0) {
-            resetSwitchDrag()
-            return
-        }
-        val threshold = containerH * switchCommitRatio
-        val hasNeighbor = callback?.onRequestNeighbor(dir) != null
-        if (hasNeighbor && Math.abs(dy) >= threshold) {
-            switchCommitted = true
-            switchCommitDirection = dir
-            switchOffsetY = if (dy > 0) containerH.toFloat() else -containerH.toFloat()
-            switchDirection = 0
-            animateSwitchOffsetTo(switchOffsetY, dir)
-            if (dir > 0) callback?.onRequestSwitchNext()
-            else callback?.onRequestSwitchPrevious()
-            return
-        }
-        resetSwitchDrag()
-    }
-
-    private fun cancelSwitchDrag() {
-        resetSwitchDrag()
-    }
-
-    fun onVideoSwitched(firstFrameReady: Boolean = false) {
-        if (!switchCommitted) {
-            resetSwitchDrag(force = true, animate = false)
-            return
-        }
-        if (!firstFrameReady) {
-            pendingSwitchSettle = true
-            handler.removeCallbacks(switchSettleTimeout)
-            handler.postDelayed(switchSettleTimeout, SWITCH_SETTLE_TIMEOUT_MS)
-            return
-        }
-        pendingSwitchSettle = false
-        handler.removeCallbacks(switchSettleTimeout)
-        resetSwitchDrag(force = true, animate = false)
-    }
-
-    private val switchSettleTimeout = Runnable {
-        if (pendingSwitchSettle) {
-            pendingSwitchSettle = false
-            resetSwitchDrag(force = true, animate = false)
-        }
-    }
-
-    private fun resetSwitchDrag(force: Boolean = false, animate: Boolean = true) {
-        if (switchCommitted && !force) return
-        val dir = if (switchCommitDirection != 0) switchCommitDirection else switchDirection
-        val hadPreview = layoutSwitchPreview?.visibility == View.VISIBLE
-        val hadOffset = switchOffsetY != 0f
-        switchOffsetY = 0f
-        switchDirection = 0
-        switchCommitted = false
-        switchCommitDirection = 0
-        pendingSwitchSettle = false
-        handler.removeCallbacks(switchSettleTimeout)
-        if (!hadOffset && !hadPreview) return
-        if (!animate) {
-            cancelSwitchAnims()
-            textureView.translationY = 0f
-            danmakuView?.translationY = 0f
-            layoutSwitchPreview?.translationY = 0f
-            layoutSwitchPreview?.visibility = View.GONE
-            return
-        }
-        if (hadPreview) {
-            animateSwitchOffsetTo(0f, dir) {
-                if (!switchCommitted) layoutSwitchPreview?.visibility = View.GONE
-            }
-        } else {
-            animateSwitchOffsetTo(0f, dir)
-        }
-    }
-
-    private fun animateSwitchOffsetTo(targetY: Float, direction: Int = 0, onEnd: (() -> Unit)? = null) {
-        val previewTarget = previewOffsetFor(targetY, direction)
-        textureView.animate()
-            .translationY(targetY)
-            .setDuration(SWITCH_ANIM_MS)
-            .withEndAction { onEnd?.invoke() }
-            .start()
-        danmakuView?.animate()
-            ?.translationY(targetY)
-            ?.setDuration(SWITCH_ANIM_MS)
-            ?.start()
-        layoutSwitchPreview?.animate()
-            ?.translationY(previewTarget)
-            ?.setDuration(SWITCH_ANIM_MS)
-            ?.start()
-    }
-
-    private fun applySwitchTransform() {
-        cancelSwitchAnims()
-        textureView.translationY = switchOffsetY
-        danmakuView?.translationY = switchOffsetY
-        layoutSwitchPreview?.translationY = previewOffsetFor(switchOffsetY)
-    }
-
-    private fun previewOffsetFor(offsetY: Float, direction: Int = 0): Float {
-        val h = layoutFullscreen.height.toFloat()
-        if (h <= 0) return 0f
-        val dir = if (direction != 0) direction else if (offsetY < 0) 1 else -1
-        return if (dir > 0) h + offsetY else -h + offsetY
-    }
-    private fun cancelSwitchAnims() {
-        textureView.animate().cancel()
-        danmakuView?.animate()?.cancel()
-        layoutSwitchPreview?.animate()?.cancel()
-    }
-
-    private fun showSwitchPreview(direction: Int) {
-        val video = callback?.onRequestNeighbor(direction) ?: run {
-            layoutSwitchPreview?.visibility = View.GONE
-            return
-        }
-        val preview = layoutSwitchPreview ?: return
-        preview.visibility = View.VISIBLE
-        tvSwitchTitle?.text = video.title
-        tvSwitchAuthor?.text = video.author
-        ivSwitchCover?.let { BiliCoverLoader.load(it, video.coverUrl) }
-        val params = layoutSwitchInfo?.layoutParams as? FrameLayout.LayoutParams
-        if (params != null) {
-            params.gravity = if (direction > 0) Gravity.BOTTOM else Gravity.TOP
-            layoutSwitchInfo?.layoutParams = params
-        }
     }
 
     private fun updateSeekPreview(pos: Int, duration: Int) {
@@ -660,111 +535,27 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
         )
     }
 
-    fun isDanmakuEnabled(): Boolean = danmakuEnabled
+    fun onVideoSwitched(firstFrameReady: Boolean = false) = switcher.onSwitched(firstFrameReady)
 
-    fun setDanmakuEnabled(enabled: Boolean) {
-        if (enabled == danmakuEnabled) return
-        danmakuEnabled = enabled
-        SpUtils.setDanmakuEnabled(activity, enabled)
-        applyDanmakuVisibility()
-        btnDanmakuToggle?.setColorFilter(
-            if (enabled) Color.parseColor("#2196F3") else Color.WHITE
-        )
-        if (!enabled) {
-            danmakuView?.stop()
-            danmakuView?.clear()
-            return
-        }
-        val view = danmakuView ?: return
-        if (danmakuCid > 0 && !hasDanmakuData) {
-            loadDanmaku(danmakuCid, SpUtils.getBiliCookie(activity), playRequestId.get())
-            return
-        }
-        view.post {
-            view.seek(getCurrentPosition().toLong())
-            view.start()
-            if (mediaPlayer?.isPlaying != true) view.setPaused(true)
-        }
-    }
+    fun isDanmakuEnabled(): Boolean = danmaku.enabled
 
-    private fun applyDanmakuVisibility() {
-        danmakuView?.visibility = if (danmakuEnabled) View.VISIBLE else View.GONE
-    }
+    fun setDanmakuEnabled(enabled: Boolean) = danmaku.setEnabled(enabled)
 
-    private fun loadDanmaku(cid: Long, cookie: String, requestId: Int) {
-        val view = danmakuView ?: return
-        val myId = ++danmakuRequestId
-        danmakuCid = cid
-        hasDanmakuData = false
-        view.clear()
-        if (!danmakuEnabled) return
-        cancelDanmakuRequest()
-        val request = BiliDanmakuLoader.Request()
-        danmakuRequest = request
-        AppExecutors.io.execute {
-            val items = BiliDanmakuLoader.fetch(cid, cookie, request)
-            handler.post {
-                if (danmakuRequest === request) danmakuRequest = null
-                if (myId != danmakuRequestId) return@post
-                if (requestId != playRequestId.get()) return@post
-                if (request.cancelled) return@post
-                if (items == null) {
-                    hasDanmakuData = false
-                    return@post
-                }
-                view.setData(items)
-                hasDanmakuData = true
-                if (!danmakuEnabled) return@post
-                view.seek(getCurrentPosition().toLong())
-                view.start()
-            }
-        }
-    }
+    private fun loadDanmaku(cid: Long, cookie: String, requestId: Int) = danmaku.load(cid, cookie, requestId)
 
-    private fun cancelDanmakuRequest() {
-        danmakuRequest?.cancel()
-        danmakuRequest = null
-    }
+    private fun startDanmakuSync() = danmaku.startSync()
 
-    private fun startDanmakuSync() {
-        stopDanmakuSync()
-        val r = object : Runnable {
-            override fun run() {
-                val mp = mediaPlayer ?: return
-                if (mp.isPlaying && !isUserSeeking && seekCompleted && !isSeekingByGesture) {
-                    syncDanmakuToPosition(mp.currentPosition)
-                }
-                handler.postDelayed(this, DANMAKU_SYNC_INTERVAL_MS)
-            }
-        }
-        danmakuSyncRunnable = r
-        handler.postDelayed(r, DANMAKU_SYNC_INTERVAL_MS)
-    }
+    private fun stopDanmakuSync() = danmaku.stopSync()
 
-    private fun stopDanmakuSync() {
-        danmakuSyncRunnable?.let { handler.removeCallbacks(it) }
-        danmakuSyncRunnable = null
-    }
+    private fun syncDanmakuToPosition(posMs: Int) = danmaku.syncTo(posMs)
 
-    private fun syncDanmakuToPosition(posMs: Int) {
-        danmakuView?.updatePosition(posMs.toLong())
-    }
+    private fun resetDanmakuState() = danmaku.reset()
 
-    fun onHostPause() {
-        hostVisible = false
-        if (mediaPlayer == null) return
-        danmakuView?.setPaused(true)
-    }
+    fun onHostPause() = danmaku.onHostPause()
 
-    fun onHostResume() {
-        hostVisible = true
-        val mp = mediaPlayer ?: return
-        danmakuView?.setPaused(!mp.isPlaying)
-    }
+    fun onHostResume() = danmaku.onHostResume()
 
-    private fun resumeDanmakuIfPlaying() {
-        if (hostVisible && mediaPlayer?.isPlaying == true) danmakuView?.setPaused(false)
-    }
+    private fun resumeDanmakuIfPlaying() = danmaku.resumeIfPlaying()
 
     fun onConfigurationChanged(newConfig: Configuration) {
         if (layoutFullscreen.visibility == View.VISIBLE) {
@@ -782,15 +573,14 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
             mp.pause()
             btnPlayPause.setImageResource(R.drawable.ic_media_play)
             stopProgressUpdater()
-            danmakuView?.setPaused(true)
+            danmaku.onPlaybackPaused()
             saveCurrentProgress()
             flushProgress(sync = true)
         } else {
             mp.start()
             btnPlayPause.setImageResource(R.drawable.ic_media_pause)
             startProgressUpdater()
-            danmakuView?.updatePosition(mp.currentPosition.toLong())
-            danmakuView?.setPaused(false)
+            danmaku.onPlaybackResumed(mp.currentPosition)
         }
         syncVideoNotificationState()
     }
@@ -900,6 +690,7 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
             val dur = getDuration()
             val target = if (dur > 0) positionMs.coerceIn(0, dur) else positionMs
             runCatching { mp.seekTo(target) }
+                .onFailure { AppLog.d(TAG, "跳转到 ${target}ms 失败: ${it.message}") }
         }
     }
 
@@ -907,45 +698,19 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else handler.post(action)
     }
 
-    private fun saveProgress(bvid: String, position: Int) {
-        VideoProgressStore.put(activity, bvid, position)
-    }
+    private fun saveProgress(bvid: String, position: Int) = progress.put(bvid, position)
 
-    private fun flushProgress(sync: Boolean) {
-        AppExecutors.io.execute {
-            runCatching { VideoProgressStore.flush(activity, sync) }
-        }
-    }
+    private fun flushProgress(sync: Boolean) = progress.flush(sync)
 
-    private fun startProgressSaver() {
-        stopProgressSaver()
-        progressSaveRunnable = object : Runnable {
-            override fun run() {
-                if (mediaPlayer?.isPlaying == true) {
-                    saveCurrentProgress()
-                    flushProgress(sync = false)
-                }
-                handler.postDelayed(this, progressSaveInterval)
-            }
-        }
-        handler.postDelayed(progressSaveRunnable!!, progressSaveInterval)
-    }
+    private fun startProgressSaver() = progress.start()
 
-    private fun loadProgress(bvid: String): Int {
-        return runCatching { VideoProgressStore.get(activity, bvid) }.getOrDefault(0)
-    }
+    private fun loadProgress(bvid: String): Int = progress.load(bvid)
 
-    fun saveCurrentProgress() {
-        val mp = mediaPlayer ?: return
-        currentBvid?.let { bvid ->
-            val pos = runCatching { mp.currentPosition }.getOrDefault(0)
-            if (pos > 0) saveProgress(bvid, pos)
-        }
-    }
+    fun saveCurrentProgress() = progress.saveCurrent()
 
     fun saveCurrentProgressNow() {
-        saveCurrentProgress()
-        flushProgress(sync = true)
+        progress.saveCurrent()
+        progress.flush(sync = true)
     }
 
     private fun toggleControlsVisibility() {
@@ -972,22 +737,21 @@ fun handleTouchEvent(ev: MotionEvent): Boolean {
         isControlsVisible = false
     }
 
-private fun setPlaybackSpeed(speed: Float) {
-    val mp = mediaPlayer
-    if (mp != null) {
-        val wasPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
-        runCatching { mp.playbackParams = PlaybackParams().setSpeed(speed) }
-        if (!wasPlaying && runCatching { mp.isPlaying }.getOrDefault(false)) {
-            runCatching { mp.pause() }
+    private fun setPlaybackSpeed(speed: Float) {
+        val mp = mediaPlayer
+        if (mp != null) {
+            val wasPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+            runCatching { mp.playbackParams = PlaybackParams().setSpeed(speed) }
+                .onFailure { AppLog.d(TAG, "设置播放速度 ${speed}x 失败: ${it.message}") }
+            if (!wasPlaying && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                runCatching { mp.pause() }
+                    .onFailure { AppLog.d(TAG, "倍速后恢复原暂停状态失败: ${it.message}") }
+            }
         }
+        danmaku.setPlaybackSpeed(speed)
     }
-    danmakuView?.setPlaybackSpeed(speed)
-}
 
-    private fun stopProgressSaver() {
-        progressSaveRunnable?.let { handler.removeCallbacks(it) }
-        progressSaveRunnable = null
-    }
+    private fun stopProgressSaver() = progress.stop()
 
     private fun startProgressUpdater() {
         stopProgressUpdater()
@@ -1001,13 +765,20 @@ private fun setPlaybackSpeed(speed: Float) {
                     return
                 }
                 if (mp.isPlaying && !isUserSeeking && seekCompleted && !isSeekingByGesture) {
-                    syncDanmakuToPosition(mp.currentPosition)
-                    seekBar.progress = mp.currentPosition
-                    tvTime.text = context.getString(
-                        R.string.player_time_format,
-                        formatTime(mp.currentPosition),
-                        formatTime(mp.duration)
-                    )
+                    // duration 在播放器切到 error/released 时会抛 IllegalStateException，
+                    // 而这个 Runnable 每 500ms 跑一次，一旦抛出就再也不会重新排期，
+                    // 进度条会从此卡死。这里整段兜住，失败按"本轮跳过"处理。
+                    runCatching {
+                        val position = mp.currentPosition
+                        val duration = mp.duration
+                        syncDanmakuToPosition(position)
+                        seekBar.progress = position
+                        tvTime.text = context.getString(
+                            R.string.player_time_format,
+                            formatTime(position),
+                            formatTime(duration)
+                        )
+                    }
                 }
                 handler.postDelayed(this, 500)
             }
@@ -1038,16 +809,6 @@ private fun setPlaybackSpeed(speed: Float) {
             runCatching { mp.release() }
                 .onFailure { AppLog.d(TAG, "release 失败: ${it.message}") }
         }
-    }
-
-    private fun resetDanmakuState() {
-        danmakuRequestId++
-        cancelDanmakuRequest()
-        hasDanmakuData = false
-        danmakuCid = 0L
-        stopDanmakuSync()
-        danmakuView?.stop()
-        danmakuView?.clear()
     }
 
     private fun stopPlaybackAndClear() {
@@ -1169,7 +930,7 @@ private fun setPlaybackSpeed(speed: Float) {
                 mediaPlayer?.seekTo(0)
                 mediaPlayer?.start()
                 attachVideoNotification()
-                danmakuView?.seek(0L)
+                danmaku.seekTo(0L)
                 currentBvid?.let { bvid ->
                     VideoProgressStore.remove(activity, bvid)
                     flushProgress(sync = false)
@@ -1185,7 +946,7 @@ private fun setPlaybackSpeed(speed: Float) {
             }
 
             setOnErrorListener { _, what, extra ->
-                resetSwitchDrag(force = true, animate = false)
+                switcher.reset(force = true, animate = false)
                 true
             }
 
@@ -1241,7 +1002,7 @@ private fun setPlaybackSpeed(speed: Float) {
                 }
                 loadingDialog.dismiss()
                 if (info == null) {
-                    resetSwitchDrag(force = true, animate = false)
+                    switcher.reset(force = true, animate = false)
                     Toast.makeText(activity, LanguageUtils.getString(activity, R.string.get_link_failed), Toast.LENGTH_SHORT).show()
                     detachVideoNotification()
                     return@post

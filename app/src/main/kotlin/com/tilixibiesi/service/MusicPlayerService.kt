@@ -1,26 +1,29 @@
 package com.tilixibiesi.service
-import com.tilixibiesi.bili.BiliHistoryHelper
-import com.tilixibiesi.data.LanguageUtils
+
 import com.tilixibiesi.R
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.bili.BiliApiHelper
 import com.tilixibiesi.bili.BiliAudioQuality
+import com.tilixibiesi.bili.BiliHistoryHelper
 import com.tilixibiesi.bili.BiliLyric
 import com.tilixibiesi.bili.BiliLyricHelper
 import com.tilixibiesi.bili.BiliLyricStore
 import com.tilixibiesi.bili.BiliMusicZone
 import com.tilixibiesi.bili.BiliSearchHelper
+import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AudioFocusController
 import com.tilixibiesi.util.CacheManager
-import com.tilixibiesi.util.PlaybackStatsWriter
+import com.tilixibiesi.util.MediaSessionCallback
 import com.tilixibiesi.util.MediaSessionManager
 import com.tilixibiesi.util.NotificationHelper
-import com.tilixibiesi.util.MediaSessionCallback
-import com.tilixibiesi.ui.MainPagerActivity
+import com.tilixibiesi.util.PlaybackStatsWriter
 
+import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
 import android.media.AudioAttributes
@@ -31,11 +34,10 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.*
 import android.widget.Toast
+
+import java.io.File
 import java.io.IOException
 import java.util.Random
-import java.io.File
-import android.annotation.SuppressLint
-import com.tilixibiesi.util.AppLog
 
 class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     MediaPlayer.OnCompletionListener, MediaPlayer.OnErrorListener, AudioManager.OnAudioFocusChangeListener,
@@ -71,7 +73,29 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         const val EXTRA_PLAY_MODE = "EXTRA_PLAY_MODE"
         const val EXTRA_CURRENT_POSITION = "CURRENT_POSITION"
         const val EXTRA_DURATION = "DURATION"
-        var musicList: MutableList<MusicBean>? = null
+        /**
+         * 播放器当前使用的歌曲列表，由 UI 层在列表变化时通过 [setMusicList] 推送过来。
+         *
+         * 字段本身是 `@Volatile` 共享状态——服务与 UI 在同一进程，服务重启后要靠它
+         * 恢复"上次播放到第几首"。**不要直接给它赋值**：直接赋值会跳过
+         * [currentPlayingIndex] 的越界校正，历史上 5 处散落赋值就是这么来的。
+         * 唯一合法写入口是 [setMusicList]。
+         */
+        @Volatile
+        private var musicList: MutableList<MusicBean>? = null
+
+        /**
+         * 用新列表替换播放器的列表。UI 层每次重建列表后调用一次即可。
+         *
+         * @param list 新列表；服务持有一份可变副本，避免 UI 层后续修改影响播放进度。
+         */
+        @Synchronized
+        fun setMusicList(list: List<MusicBean>) {
+            val copy = list.toMutableList()
+            musicList = copy
+            // 列表变短后，原来的下标可能已经越界，复位成"没有正在播放的歌曲"
+            if (currentPlayingIndex >= copy.size) currentPlayingIndex = -1
+        }
         const val ACTION_UPDATE_FOCUS_MODE = "com.tilixibiesi.ACTION_UPDATE_FOCUS_MODE"
         const val ACTION_PAUSE_FOR_VIDEO = "com.tilixibiesi.ACTION_PAUSE_FOR_VIDEO"
         const val ACTION_REFRESH_PROGRESS_SETTING = "com.tilixibiesi.ACTION_REFRESH_PROGRESS_SETTING"
@@ -93,15 +117,45 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
 
         const val ACTION_UPDATE_AUDIO_QUALITY = "com.tilixibiesi.ACTION_UPDATE_AUDIO_QUALITY"
+
+        /*
+         * 下面的静态字段是 UI 与服务的共享状态。
+         *
+         * 为什么放在 companion 而不是走 bindService：服务经常在没有 Activity 的
+         * 情况下运行（息屏播放、开机自动播放），UI 每次重建都要立刻知道"现在播到
+         * 哪首、是不是在播"，用普通静态字段读取最直接。代价是这些字段有多个写入点，
+         * 改动前请先搜索所有引用：
+         * - isPlaying / currentPlayingName / currentPlayingIndex 由服务自己维护
+         * - appVisible 由 MyApplication 的生命周期回调维护
+         * - musicList 只允许通过 setMusicList() 修改（见其注释）
+         */
+
+        /** 当前是否正在播放。UI 用它恢复播放按钮状态。 */
+        @Volatile
         var isPlaying = false
+
+        /** 当前歌曲的展示名（UI 显示用，可能带重命名后的名字）。 */
+        @Volatile
         var currentPlayingName: String? = null
+
+        /** 当前歌曲的原始文件名（统计、缓存、去重时用原始名，不能用展示名）。 */
+        @Volatile
         var currentPlayingRawName: String? = null
+
+        /** 当前歌曲在 [musicList] 中的下标；-1 表示没有正在播放的歌曲。 */
+        @Volatile
         var currentPlayingIndex = -1
+
         private var errorCount = 0
 
+        /** 服务进程是否已经启动（决定静态辅助方法要不要发 Intent）。 */
         @Volatile
         var isServiceRunning = false
 
+        /**
+         * App 是否有界面在前台。
+         * 为 false 时进度广播会被跳过，避免息屏时白白发广播唤醒 UI。
+         */
         @Volatile
         var appVisible = true
 
@@ -194,7 +248,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         mediaSessionManager.init(this, this)
 
         if (musicList.isNullOrEmpty()) {
-            musicList = buildFullList()
+            setMusicList(buildFullList())
         }
         currentPlayMode = SpUtils.PlayMode.values()[SpUtils.getPlayMode(this)]
         restorePlayState()
@@ -239,6 +293,18 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         NotificationHelper.createMediaChannel(this, CHANNEL_ID, R.string.channel_music, R.string.channel_music_desc)
     }
 
+    /**
+     * 本服务没有 bindService，控件、通知、耳机按键、开机自启全部通过
+     * `startService(Intent(action=...))` 发命令进来，统一在这里分发。
+     *
+     * 注意：这个方法是"命令总线"，不是状态机入口——同一个 action 在不同状态下
+     * 可能走完全不同分支（例如 [ACTION_PLAY] 在 toggleIfCurrent / 指定位置 /
+     * 暂停恢复 / 文件模式 四种情况下行为都不一样）。修改时请对着
+     * [ui.page.SongsPage.sendServiceAction] 的调用方一起看。
+     *
+     * 除 [ACTION_KEEP_ALIVE] 等少数立即返回的分支外，末尾统一返回 START_STICKY，
+     * 让系统在内存回收后重建服务并触发 [restorePlayState] 续播。
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
         if (intent != null && intent.action != ACTION_BOOT_START) foregroundDeferred = false
@@ -293,7 +359,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         if (intent == null || intent.action == null) {
             if (musicList.isNullOrEmpty()) {
-                musicList = buildFullList()
+                setMusicList(buildFullList())
             }
             restorePlayState()
             return START_STICKY
@@ -389,7 +455,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                 ).toMutableList()
             }
         }
-        val local = SpUtils.getMusicList(this)
+        val local = DataFileUtils.loadMusicList()
         val bili = loadBiliHistoryList()
         val full = ArrayList<MusicBean>(bili.size + local.size)
         full.addAll(bili)
@@ -479,8 +545,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             return
         }
 
-        if (bean.isBilibili && !bean.biliKey.isNullOrEmpty()) {
-            val bvid = bean.biliKey!!
+        val biliKey = bean.biliKey
+        if (bean.isBilibili && !biliKey.isNullOrEmpty()) {
+            val bvid = biliKey
             currentBvid = bvid
             currentMusicBean = bean
 
@@ -591,7 +658,8 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     private fun reloadCurrentWithNewQuality() {
         val bean = currentMusicBean ?: return
         val bvid = bean.biliKey ?: return
-        if (bean.isDownloaded && bean.localPath != null && File(bean.localPath!!).exists()) return
+        val downloadedPath = bean.localPath
+        if (bean.isDownloaded && downloadedPath != null && File(downloadedPath).exists()) return
 
         val quality = audioQuality()
         val removedOutdated = cacheManager.removeOutdatedBiliCache(bean, quality.id)
@@ -666,7 +734,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             mediaPlayer?.reset()
             val isNetwork = playPath.startsWith("http")
             val headers = HashMap<String, String>()
-            if (isNetwork && BiliApiHelper.isBiliUrl(playPath)) {
+            if (isNetwork && BiliApiHelper.needsBiliHeaders(playPath)) {
                 headers["Referer"] = "https://www.bilibili.com/"
                 headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             }
@@ -717,8 +785,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             mediaPlayer?.setDataSource(filePath)
             mediaPlayer?.isLooping = currentPlayMode == SpUtils.PlayMode.SINGLE_LOOP
             mediaPlayer?.prepareAsync()
-            startForegroundWithType(NOTIFICATION_ID, buildNotification(currentDisplayName!!, true))
-            sendPlayStateBroadcast(true, currentDisplayName!!)
+            val display = currentDisplayName.orEmpty()
+            startForegroundWithType(NOTIFICATION_ID, buildNotification(display, true))
+            sendPlayStateBroadcast(true, display)
             if (!wakeLock.isHeld) wakeLock.acquire()
             if (!wifiLock.isHeld) wifiLock.acquire()
         } catch (e: IOException) {
@@ -912,8 +981,12 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         mp.start()
         if (resumeTarget > 0 && resumeTarget < mp.duration) {
             runCatching { mp.seekTo(resumeTarget) }
+                .onFailure { AppLog.d(TAG, "恢复播放位置 ${resumeTarget}ms 失败: ${it.message}") }
         }
-        if (!startPlaying) runCatching { mp.pause() }
+        if (!startPlaying) {
+            runCatching { mp.pause() }
+                .onFailure { AppLog.d(TAG, "恢复后暂停失败: ${it.message}") }
+        }
 
         isPlaying = startPlaying
         isPaused = !startPlaying
@@ -975,9 +1048,11 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                             urls.add(freshUrl)
                             biliAudioUrlCache[bvid] = urls
                             biliRetryIndex[bvid] = urls.size - 1
-                            currentMusicBean?.musicUrl = freshUrl
+                            val bean = currentMusicBean
+                            if (bean == null) return@post
+                            bean.musicUrl = freshUrl
                             errorCount = 0
-                            setupDataSourceAndPlay(freshUrl, currentMusicBean!!)
+                            setupDataSourceAndPlay(freshUrl, bean)
                         } else {
                             biliAudioUrlCache.remove(bvid)
                             biliRetryIndex.remove(bvid)
@@ -1312,6 +1387,25 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
     private fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
 
+    /**
+     * 每秒一次的自计时循环：向 UI 广播进度、更新媒体通知歌词、累计播放时长统计。
+     *
+     * ### 为什么不用固定 `postDelayed(1000)`
+     * 固定延迟会随着每轮的执行耗时累积漂移（跑一小时能偏出好几秒，进度条会跳）。
+     * 这里用 `tickPhase` 保存"下一次应该触发的绝对时刻"，每轮加 [TICK_INTERVAL_MS]
+     * 后用 `postAtTime` 按绝对时间调度；如果上一轮已经超时（后台被冻结、系统卡顿），
+     * 就重新以当前时间为基准，避免连发一串补帧。
+     *
+     * ### 统计里的 `statsTrack` / `lastStatsPositionMs`
+     * 只把"两轮之间正向推进的秒数"计入播放时长：
+     * - 换歌（track 变了）时重新建基准，不计入
+     * - 用户往回拖超过 [SEEK_BACK_TOLERANCE_MS] 时重新建基准，不计入
+     * 这样拖动进度条不会被算成播放时长。
+     *
+     * ### 与 [appVisible] 的关系
+     * 只有 App 在前台时才广播进度；后台仍然走统计和通知歌词，只是不发 UI 广播，
+     * 避免息屏期间反复唤醒 UI 线程。
+     */
     private fun startProgressUpdates() {
         stopProgressUpdates()
 

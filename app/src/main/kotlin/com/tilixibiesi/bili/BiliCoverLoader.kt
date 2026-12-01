@@ -4,13 +4,13 @@ import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppLog
 import android.util.LruCache
 import android.widget.ImageView
 
@@ -170,19 +170,12 @@ object BiliCoverLoader {
         synchronized(failed) { failed[url] = true }
     }
 
-    fun highestQualityUrl(original: String): String {
-        if (original.isEmpty()) return ""
-        val fixed = if (original.startsWith("//")) "https:$original" else original
-        val at = fixed.lastIndexOf('@')
-        if (at <= 0 || at < fixed.lastIndexOf('/')) return fixed
-        val suffix = fixed.substring(at + 1)
-        return if (suffix.isNotEmpty() && SCALE_SUFFIX.matches(suffix)) fixed.substring(0, at) else fixed
-    }
-
-    private val SCALE_SUFFIX = Regex(
-        "^(\\d+w(_\\d+h)?(_\\d+[a-z]+)?|\\d+e(_\\d+c)?)?(\\.(webp|avif|jpg|jpeg|png|gif))?$",
-        RegexOption.IGNORE_CASE
-    )
+    /**
+     * 还原成不带 `@480w.webp` 缩放后缀的原图地址。
+     * 封面缓存统一按这个地址落盘，避免同一张图因为请求宽度不同缓存出多份。
+     */
+    fun highestQualityUrl(original: String): String =
+        if (original.isEmpty()) "" else BiliUrls.stripScaleSuffix(BiliUrls.normalize(original))
 
     private fun normalize(original: String): String = highestQualityUrl(original)
 

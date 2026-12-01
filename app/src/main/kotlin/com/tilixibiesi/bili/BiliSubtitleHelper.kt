@@ -105,9 +105,5 @@ object BiliSubtitleHelper {
         return String.format(java.util.Locale.ROOT, "%02d:%02d:%02d,%03d", h, m, s, ms)
     }
 
-    private fun normalizeUrl(u: String): String = when {
-        u.startsWith("//") -> "https:$u"
-        u.startsWith("http://") -> "https://" + u.removePrefix("http://")
-        else -> u
-    }
+    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 }

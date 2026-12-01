@@ -1,12 +1,12 @@
 package com.tilixibiesi.data
 
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
+import org.json.JSONObject
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.tilixibiesi.util.AppLog
 
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -14,7 +14,7 @@ object BiliProfileStore {
 
     private const val TAG = "BiliProfileStore"
 
-    private const val COOKIE_DIR_REL = "system/axeron/long/Android/Appdata/cookie"
+    private const val COOKIE_DIR_REL = AppPaths.COOKIE_DIR_REL
     private const val PROFILE_NAME = "bilibili_profile.json"
     private const val AVATAR_NAME = "bilibili_avatar.jpg"
 

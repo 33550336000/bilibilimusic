@@ -8,7 +8,7 @@ object SearchHistoryStore {
     private const val TAG = "SearchHistoryStore"
 
     private const val HISTORY_FILE_REL =
-        "system/axeron/long/Android/Appdata/history/search_history.json"
+        AppPaths.APPDATA_REL + "/history/search_history.json"
 
     private const val LIMIT = 20
 

@@ -1,11 +1,11 @@
 package com.tilixibiesi.ui
 
+import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.bili.BiliLyricStore
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.FontUtils
@@ -31,6 +31,12 @@ class StorageDialogs(
     private val showDialog: (AlertDialog.Builder) -> AlertDialog
 ) {
 
+    /**
+     * 展示已下载音频的缓存列表，支持单条删除与一键清空。
+     *
+     * 列表里的文件名会经 [CacheManager.nameOf] 还原成展示名；删除同时清理同名封面，
+     * 避免留下孤儿文件。清空操作覆盖音频/B 站音频/封面/歌词四个目录。
+     */
     fun showCacheManager() {
         val files = CacheManager.listAudioFiles().toMutableList()
         if (files.isEmpty()) {
@@ -126,10 +132,10 @@ class StorageDialogs(
                             .setMessage(LanguageUtils.getString(context, R.string.dialog_msg_clear_all_music))
                             .setPositiveButton(LanguageUtils.getString(context, R.string.btn_ok)) { _, _ ->
                                 listOf(
-                                    StoragePaths.resolveWrite(CACHE_DIR_REL),
-                                    StoragePaths.resolveWrite(BILI_CACHE_DIR_REL),
-                                    StoragePaths.resolveWrite(COVER_DIR_REL),
-                                    StoragePaths.resolveWrite(LYRIC_DIR_REL)
+                                    AppPaths.audioCacheDir(),
+                                    AppPaths.biliAudioCacheDir(),
+                                    AppPaths.biliCoverDir(),
+                                    AppPaths.lyricDir()
                                 ).forEach { dir ->
                                     dir.listFiles()?.forEach { if (it.isFile) it.delete() }
                                 }
@@ -246,10 +252,4 @@ class StorageDialogs(
         )
     }
 
-    private companion object {
-        const val CACHE_DIR_REL = "system/axeron/long/Android/cache"
-        const val BILI_CACHE_DIR_REL = "system/axeron/long/Android/cache/bilibili"
-        const val COVER_DIR_REL = "system/axeron/long/Android/cache/Videocover"
-        const val LYRIC_DIR_REL = "system/axeron/long/Android/cache/Lyric"
-    }
 }

@@ -1,5 +1,18 @@
 package com.tilixibiesi.ui.page
 
+import com.tilixibiesi.R
+import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.PlaylistManager
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.model.PlaylistBean
+import com.tilixibiesi.ui.PlaylistDetailActivity
+import com.tilixibiesi.ui.SelectMusicActivity
+import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.ShareHelper
+
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -14,19 +27,13 @@ import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
-import com.tilixibiesi.R
-import com.tilixibiesi.data.DataFileUtils
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.data.PlaylistManager
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.model.PlaylistBean
-import com.tilixibiesi.ui.PlaylistDetailActivity
-import com.tilixibiesi.ui.SelectMusicActivity
-import com.tilixibiesi.util.DialogHelper
-import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.ShareHelper
 
+/**
+ * 主页面 1「歌单」：展示全部歌单（支持子歌单），点击进入 [PlaylistDetailActivity]。
+ *
+ * 歌单数据结构是无限层级的 [PlaylistBean]，落盘在 `Appdata/Playlist.txt`；
+ * 本页只做扁平化的树形展示，增删改都委托给 [PlaylistManager]。
+ */
 class PlaylistPage(base: Context) : BasePage(base) {
 
     private lateinit var lvPlaylists: ListView
@@ -199,9 +206,10 @@ class PlaylistPage(base: Context) : BasePage(base) {
             @Suppress("UNCHECKED_CAST")
             val selectedMusic =
                 data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
-            if (selectedMusic != null && selectedMusic.isNotEmpty() && pendingPlaylistId != null) {
+            val targetPlaylist = pendingPlaylistId
+            if (selectedMusic != null && selectedMusic.isNotEmpty() && targetPlaylist != null) {
                 for (music in selectedMusic) {
-                    PlaylistManager.addMusicToPlaylist(this, pendingPlaylistId!!, music)
+                    PlaylistManager.addMusicToPlaylist(this, targetPlaylist, music)
                 }
                 loadPlaylists()
                 adapter.notifyDataSetChanged()
@@ -250,7 +258,7 @@ class PlaylistPage(base: Context) : BasePage(base) {
             holder.tvName.setTextColor(FontUtils.color(ctx))
             holder.tvName.textSize = (fontSize + 2).toFloat()
 
-            view!!.setOnClickListener {
+            view?.setOnClickListener {
                 val intent = Intent(ctx, PlaylistDetailActivity::class.java)
                 intent.putExtra("playlist_id", pl.id)
                 ctx.startActivity(intent)

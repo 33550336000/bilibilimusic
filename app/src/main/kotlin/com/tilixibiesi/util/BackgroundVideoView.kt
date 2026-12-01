@@ -6,6 +6,10 @@ import android.widget.VideoView
 
 class BackgroundVideoView(context: Context) : VideoView(context) {
 
+    companion object {
+        private const val TAG = "BackgroundVideoView"
+    }
+
     var sourcePath: String = ""
         private set
 
@@ -37,18 +41,26 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
         if (released) return
         val mp = player
         if (isActive) {
-            if (prepared && !isPlaying) runCatching { start() }
+            if (prepared && !isPlaying) {
+                runCatching { start() }.onFailure { AppLog.d(TAG, "背景视频恢复播放失败: ${it.message}") }
+            }
             runCatching { mp?.setVolume(1f, 1f) }
+                .onFailure { AppLog.d(TAG, "背景视频恢复音量失败: ${it.message}") }
         } else {
-            if (prepared && isPlaying) runCatching { pause() }
+            if (prepared && isPlaying) {
+                runCatching { pause() }.onFailure { AppLog.d(TAG, "背景视频暂停失败: ${it.message}") }
+            }
             runCatching { mp?.setVolume(0f, 0f) }
+                .onFailure { AppLog.d(TAG, "背景视频静音失败: ${it.message}") }
         }
     }
 
     fun release() {
         released = true
         runCatching { player?.setVolume(0f, 0f) }
+            .onFailure { AppLog.d(TAG, "释放时静音失败: ${it.message}") }
         runCatching { stopPlayback() }
+            .onFailure { AppLog.d(TAG, "释放背景视频失败: ${it.message}") }
         player = null
         prepared = false
     }

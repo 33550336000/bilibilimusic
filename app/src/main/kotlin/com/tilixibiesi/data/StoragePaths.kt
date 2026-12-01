@@ -1,10 +1,23 @@
 package com.tilixibiesi.data
 
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.AtomicFileWriter
 
 import android.content.Context
+
 import java.io.File
 
+/**
+ * 存储根目录的解析与迁移。
+ *
+ * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/sdcard/.Path`），
+ * 目录结构见 [AppPaths]。允许用户把整个根换到别的位置（[applyNewRoot]），迁移是
+ * "先全量复制到新位置 → 校验文件数 → 标记写入并回读校验 → 最后才删旧目录"，
+ * 任何一步失败都会保留原目录，不会出现"标记指向已被删掉的目录"的中间态。
+ *
+ * 除 [EXTRA_STORAGE_ROOT] 等几个从外部 Intent 传入的键之外，本类不关心具体子目录，
+ * 拼接路径请用 [AppPaths] 里的常量/方法，不要在这里加业务路径。
+ */
 object StoragePaths {
 
     private const val TAG = "StoragePaths"
@@ -20,10 +33,8 @@ object StoragePaths {
     var currentRoot: String = MAIN_ROOT
         private set
 
-    fun init(context: Context) {
-        currentRoot = SpUtils.getStorageRoot(context)?.trimEnd('/')
-            ?.takeIf { it.isNotEmpty() }
-            ?: MAIN_ROOT
+    internal fun setRoot(newRoot: String) {
+        currentRoot = newRoot.trimEnd('/').takeIf { it.isNotEmpty() } ?: MAIN_ROOT
     }
 
     fun root(): String = currentRoot
@@ -41,6 +52,9 @@ object StoragePaths {
         val to = File(normalized)
 
         if (from.exists()) {
+            // 配置随目录一起搬：这里只是"先铺一份到目标"，真正的落盘在 setRoot 之后
+            migrateActiveConfig(from, to)
+
             val copied = try {
                 copyRecursivelyNoOverwrite(from, to)
             } catch (e: Exception) {
@@ -57,12 +71,43 @@ object StoragePaths {
                 AppLog.d(TAG, "迁移校验未通过（源 $srcCount / 目标 $dstCount），保留原目录")
                 return false
             }
+        }
+
+        // 顺序：先让新根生效且标记落盘成功，再删旧目录。
+        // 反过来的话，标记写失败时 App 会指向一个已经被删掉的旧根，数据就真的没了。
+        if (!setRoot(context, normalized)) {
+            AppLog.d(TAG, "存储根标记写入失败，保留原目录: $normalized")
+            return false
+        }
+
+        if (from.exists() && from.absolutePath != to.absolutePath) {
             runCatching { from.deleteRecursively() }
                 .onFailure { AppLog.d(TAG, "删除旧存储目录失败: ${it.message}") }
         }
-
-        setRoot(context, normalized)
         return true
+    }
+
+    /**
+     * 把配置文件搬到新根。
+     *
+     * 两个要点：
+     * 1. 必须先搬再复制目录，否则 [copyRecursivelyNoOverwrite] 会因为目标已存在而跳过，
+     *    留下旧根那份过期的配置；
+     * 2. 必须用 [AtomicFileWriter]，不能直接 `copyTo`：中途被杀会留下截断的 JSON，
+     *    [RootPrefs] 只会把它判定为"损坏"然后从空配置启动，用户的设置全丢。
+     */
+    private fun migrateActiveConfig(from: File, to: File) {
+        val rel = PrefsManager.CONFIG_REL_PATH
+        val src = File(from, rel)
+        if (!src.isFile) return
+        val dst = File(to, rel)
+        val text = runCatching { src.readText() }.getOrElse {
+            AppLog.d(TAG, "读取待迁移配置失败: ${it.message}")
+            return
+        }
+        if (!AtomicFileWriter.writeText(dst, text)) {
+            AppLog.d(TAG, "迁移配置文件失败: ${dst.absolutePath}")
+        }
     }
 
     private fun countFiles(dir: File): Int {
@@ -78,9 +123,10 @@ object StoragePaths {
         return count
     }
 
-    private fun setRoot(context: Context, newRoot: String) {
+    private fun setRoot(context: Context, newRoot: String): Boolean {
+        if (!PrefsManager.reinit(context, newRoot)) return false
         currentRoot = newRoot
-        SpUtils.saveStorageRoot(context, newRoot)
+        return true
     }
 
     fun copyFileTo(sourcePath: String, destPath: String): Boolean {

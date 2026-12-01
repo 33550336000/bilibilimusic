@@ -1,5 +1,9 @@
 package com.tilixibiesi.ui.page
 
+import com.tilixibiesi.data.LocalizedResources
+import com.tilixibiesi.ui.LocalizedViewFactory
+import com.tilixibiesi.util.ViewUtils
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -17,10 +21,28 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import com.tilixibiesi.data.LocalizedResources
-import com.tilixibiesi.ui.LocalizedViewFactory
-import com.tilixibiesi.util.ViewUtils
 
+/**
+ * 五个主界面（歌单/歌曲/搜索/我的/设置）的共同基类。
+ *
+ * ## 为什么继承 ContextWrapper 而不是 Fragment
+ * 每个页面被塞进 [com.tilixibiesi.ui.widget.HorizontalPager] 的一个 View 里，但同时
+ * 又要能像 Activity 一样拿到 Context 去 inflate、取资源、发广播、启动 Activity。
+ * 继承 ContextWrapper 让 [SongsPage] 这类页面可以直接 `Intent(this, XxxService::class.java)`，
+ * 而不用到处传 Activity。
+ *
+ * ## 生命周期
+ * 页面不是系统组件，生命周期由 [performCreate] 手动驱动：
+ * `performCreate`（创建一次）→ `onPageShow`/`onPageHide`（左右切页时反复触发）
+ * → `onResume`/`onPause`（跟随宿主 Activity）。宿主通过 [PageHost] 回调实现。
+ *
+ * ## 资源本地化
+ * 覆写 [getResources] 返回 [LocalizedResources]，[layoutInflater] 里装了
+ * [LocalizedViewFactory]，因此本页所有 XML 里的 `android:text` 都会被远程语言包替换。
+ *
+ * ## 广播接收器
+ * 用 [registerPageReceiver] 注册的接收器会在 [onDestroy] 自动注销，避免页面销毁后泄漏。
+ */
 abstract class BasePage(base: Context) : ContextWrapper(base) {
 
     val activity: Activity

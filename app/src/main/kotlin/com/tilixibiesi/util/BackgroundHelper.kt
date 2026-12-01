@@ -1,6 +1,6 @@
 package com.tilixibiesi.util
 import com.tilixibiesi.R
-import com.tilixibiesi.data.StoragePaths
+import com.tilixibiesi.data.AppPaths
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -10,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -36,7 +37,9 @@ object BackgroundHelper {
         val existing = (rootView as? ViewGroup)
             ?.findViewWithTag<View>(TAG_BG_VIDEO) as? BackgroundVideoView
 
-        val defaultBgDir = StoragePaths.resolveRead("system/axeron/long/Android/default_bg/")
+        // 背景图只按"当前存储根下的 default_bg 目录"解析，不直接信任设置里存的值：
+        // 存储根可以被用户搬走，任何缓存下来的绝对路径都会随之失效。
+        val defaultBgDir = AppPaths.defaultBackgroundDir()
         var defaultBgFile: File? = null
         if (defaultBgDir.exists() && defaultBgDir.isDirectory) {
             defaultBgFile = defaultBgDir.listFiles()?.firstOrNull { file ->

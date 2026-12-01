@@ -1,12 +1,12 @@
 package com.tilixibiesi.bili
 
-import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.DialogHelper
-import com.tilixibiesi.R
 
 import android.app.AlertDialog
 import android.content.Context
@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+
 import java.io.*
 import java.net.HttpURLConnection
 import java.net.URL
@@ -67,76 +68,76 @@ object BiliDownloadManager {
         return Pair(dialog, progressBar)
     }
 
-fun downloadVideoWithQuality(
-    context: Context,
-    title: String,
-    videoUrl: String,
-    audioUrl: String,
-    desc: String
-) {
-    if (videoUrl.isEmpty()) {
-        Toast.makeText(context, LanguageUtils.getString(context, R.string.video_url_not_available), Toast.LENGTH_SHORT).show()
-        return
-    }
-    val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
-    AppExecutors.io.execute {
-        try {
-            val dir = AppPaths.mp4DownloadDir()
-            dir.mkdirs()
-            val safeName = title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + "_$desc.mp4"
-            val target = File(dir, safeName)
-            val vTemp = File(dir, ".tmp_video_${System.currentTimeMillis()}")
-            val videoOk = downloadFileWithProgress(context, videoUrl, vTemp, progressBar, 0, if (audioUrl.isNotEmpty()) 40 else 100)
-            if (!videoOk) {
-                vTemp.delete()
-                handler.post { dialog.dismiss() }
-                return@execute
-            }
-            var aTemp: File? = null
-            if (audioUrl.isNotEmpty()) {
-                aTemp = File(dir, ".tmp_audio_${System.currentTimeMillis()}")
-                val audioOk = downloadFileWithProgress(context, audioUrl, aTemp, progressBar, 40, 80)
-                if (!audioOk) {
-                    aTemp.delete()
+    fun downloadVideoWithQuality(
+        context: Context,
+        title: String,
+        videoUrl: String,
+        audioUrl: String,
+        desc: String
+    ) {
+        if (videoUrl.isEmpty()) {
+            Toast.makeText(context, LanguageUtils.getString(context, R.string.video_url_not_available), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
+        AppExecutors.io.execute {
+            try {
+                val dir = AppPaths.mp4DownloadDir()
+                dir.mkdirs()
+                val safeName = title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + "_$desc.mp4"
+                val target = File(dir, safeName)
+                val vTemp = File(dir, ".tmp_video_${System.currentTimeMillis()}")
+                val videoOk = downloadFileWithProgress(context, videoUrl, vTemp, progressBar, 0, if (audioUrl.isNotEmpty()) 40 else 100)
+                if (!videoOk) {
                     vTemp.delete()
                     handler.post { dialog.dismiss() }
                     return@execute
                 }
-            }
+                var aTemp: File? = null
+                if (audioUrl.isNotEmpty()) {
+                    aTemp = File(dir, ".tmp_audio_${System.currentTimeMillis()}")
+                    val audioOk = downloadFileWithProgress(context, audioUrl, aTemp, progressBar, 40, 80)
+                    if (!audioOk) {
+                        aTemp.delete()
+                        vTemp.delete()
+                        handler.post { dialog.dismiss() }
+                        return@execute
+                    }
+                }
 
-            val success: Boolean
-            val message: String
-            if (aTemp != null && aTemp.exists()) {
-                if (muxVideoAndAudio(vTemp, aTemp, target)) {
-                    vTemp.delete()
-                    aTemp.delete()
-                    success = true
-                    message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
+                val success: Boolean
+                val message: String
+                if (aTemp != null && aTemp.exists()) {
+                    if (muxVideoAndAudio(vTemp, aTemp, target)) {
+                        vTemp.delete()
+                        aTemp.delete()
+                        success = true
+                        message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
+                    } else {
+                        vTemp.renameTo(target)
+                        aTemp.delete()
+                        success = false
+                        message = LanguageUtils.getString(context, R.string.mux_failed_keep_video, safeName)
+                    }
                 } else {
                     vTemp.renameTo(target)
-                    aTemp.delete()
-                    success = false
-                    message = LanguageUtils.getString(context, R.string.mux_failed_keep_video, safeName)
+                    success = true
+                    message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
                 }
-            } else {
-                vTemp.renameTo(target)
-                success = true
-                message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
-            }
 
-            handler.post {
-                dialog.dismiss()
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "下载封面失败: ${e.message}")
-            handler.post {
-                dialog.dismiss()
-                Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
+                handler.post {
+                    dialog.dismiss()
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                AppLog.d(TAG, "下载封面失败: ${e.message}")
+                handler.post {
+                    dialog.dismiss()
+                    Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
-}
     fun downloadAudioOnly(
         context: Context,
         title: String,
@@ -273,76 +274,76 @@ fun downloadVideoWithQuality(
         }
     }
 
-private fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): Boolean {
-    var videoExtractor: MediaExtractor? = null
-    var audioExtractor: MediaExtractor? = null
-    var muxer: MediaMuxer? = null
+    private fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): Boolean {
+        var videoExtractor: MediaExtractor? = null
+        var audioExtractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
 
-    try {
-        videoExtractor = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
-        audioExtractor = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
+        try {
+            videoExtractor = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
+            audioExtractor = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
 
-        val videoTrackIndex = (0 until videoExtractor.trackCount).firstOrNull {
-            videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-        } ?: return false
-        val audioTrackIndex = (0 until audioExtractor.trackCount).firstOrNull {
-            audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-        } ?: return false
+            val videoTrackIndex = (0 until videoExtractor.trackCount).firstOrNull {
+                videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: return false
+            val audioTrackIndex = (0 until audioExtractor.trackCount).firstOrNull {
+                audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return false
 
-        videoExtractor.selectTrack(videoTrackIndex)
-        audioExtractor.selectTrack(audioTrackIndex)
+            videoExtractor.selectTrack(videoTrackIndex)
+            audioExtractor.selectTrack(audioTrackIndex)
 
-        val videoFormat = videoExtractor.getTrackFormat(videoTrackIndex)
-        val audioFormat = audioExtractor.getTrackFormat(audioTrackIndex)
+            val videoFormat = videoExtractor.getTrackFormat(videoTrackIndex)
+            val audioFormat = audioExtractor.getTrackFormat(audioTrackIndex)
 
-        muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val outVideoTrack = muxer.addTrack(videoFormat)
-        val outAudioTrack = muxer.addTrack(audioFormat)
-        muxer.start()
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outVideoTrack = muxer.addTrack(videoFormat)
+            val outAudioTrack = muxer.addTrack(audioFormat)
+            muxer.start()
 
-        val buffer = ByteArray(256 * 1024)
-        val bufferInfo = MediaCodec.BufferInfo()
+            val buffer = ByteArray(256 * 1024)
+            val bufferInfo = MediaCodec.BufferInfo()
 
-        fun readVideoSample(): Boolean {
-            val size = videoExtractor.readSampleData(ByteBuffer.wrap(buffer), 0)
-            if (size < 0) return false
-            bufferInfo.size = size
-            bufferInfo.presentationTimeUs = videoExtractor.sampleTime
-            bufferInfo.flags = if ((videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
-                MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-            muxer.writeSampleData(outVideoTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
-            videoExtractor.advance()
-            return true
-        }
-
-        fun readAudioSample(): Boolean {
-            val size = audioExtractor.readSampleData(ByteBuffer.wrap(buffer), 0)
-            if (size < 0) return false
-            bufferInfo.size = size
-            bufferInfo.presentationTimeUs = audioExtractor.sampleTime
-            bufferInfo.flags = 0
-            muxer.writeSampleData(outAudioTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
-            audioExtractor.advance()
-            return true
-        }
-
-        var hasVideo = videoExtractor.sampleTime in 0..Long.MAX_VALUE
-        var hasAudio = audioExtractor.sampleTime in 0..Long.MAX_VALUE
-        while (hasVideo || hasAudio) {
-            when {
-                hasVideo && (!hasAudio || videoExtractor.sampleTime <= audioExtractor.sampleTime) ->
-                    hasVideo = readVideoSample()
-                hasAudio -> hasAudio = readAudioSample()
+            fun readVideoSample(): Boolean {
+                val size = videoExtractor.readSampleData(ByteBuffer.wrap(buffer), 0)
+                if (size < 0) return false
+                bufferInfo.size = size
+                bufferInfo.presentationTimeUs = videoExtractor.sampleTime
+                bufferInfo.flags = if ((videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(outVideoTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
+                videoExtractor.advance()
+                return true
             }
-        }
 
-        return true
-    } catch (e: Exception) {
-        return false
-    } finally {
-        try { videoExtractor?.release() } catch (e: Exception) { AppLog.d(TAG, "释放视频解复用器失败: ${e.message}") }
-        try { audioExtractor?.release() } catch (e: Exception) { AppLog.d(TAG, "释放音频解复用器失败: ${e.message}") }
-        try { muxer?.stop(); muxer?.release() } catch (e: Exception) { AppLog.d(TAG, "释放混流器失败: ${e.message}") }
+            fun readAudioSample(): Boolean {
+                val size = audioExtractor.readSampleData(ByteBuffer.wrap(buffer), 0)
+                if (size < 0) return false
+                bufferInfo.size = size
+                bufferInfo.presentationTimeUs = audioExtractor.sampleTime
+                bufferInfo.flags = 0
+                muxer.writeSampleData(outAudioTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
+                audioExtractor.advance()
+                return true
+            }
+
+            var hasVideo = videoExtractor.sampleTime in 0..Long.MAX_VALUE
+            var hasAudio = audioExtractor.sampleTime in 0..Long.MAX_VALUE
+            while (hasVideo || hasAudio) {
+                when {
+                    hasVideo && (!hasAudio || videoExtractor.sampleTime <= audioExtractor.sampleTime) ->
+                        hasVideo = readVideoSample()
+                    hasAudio -> hasAudio = readAudioSample()
+                }
+            }
+
+            return true
+        } catch (e: Exception) {
+            return false
+        } finally {
+            try { videoExtractor?.release() } catch (e: Exception) { AppLog.d(TAG, "释放视频解复用器失败: ${e.message}") }
+            try { audioExtractor?.release() } catch (e: Exception) { AppLog.d(TAG, "释放音频解复用器失败: ${e.message}") }
+            try { muxer?.stop(); muxer?.release() } catch (e: Exception) { AppLog.d(TAG, "释放混流器失败: ${e.message}") }
+        }
     }
-}
 }

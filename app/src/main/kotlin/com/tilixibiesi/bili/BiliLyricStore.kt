@@ -1,8 +1,7 @@
 package com.tilixibiesi.bili
 
-import com.tilixibiesi.util.AppLog
-
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 
 import java.io.File

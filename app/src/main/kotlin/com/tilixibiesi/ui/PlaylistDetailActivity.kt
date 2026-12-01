@@ -1,21 +1,20 @@
 package com.tilixibiesi.ui
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.model.PlaylistBean
-import com.tilixibiesi.data.PlaylistManager
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.StoragePaths
+import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.R
 import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.PlaylistManager
 import com.tilixibiesi.data.ProtectedWords
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.model.PlaylistBean
+import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.ui.adapter.MusicAdapter
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.WindowUtils
-import com.tilixibiesi.ui.adapter.MusicAdapter
-import com.tilixibiesi.service.MusicPlayerService
-import com.tilixibiesi.ui.SelectMusicActivity
-import com.tilixibiesi.R
 
 import android.app.AlertDialog
 import android.content.Intent
@@ -25,13 +24,23 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.*
-import android.widget.*
-import java.io.File
-import java.util.Collections
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.widget.*
+
+import java.io.File
+import java.util.Collections
+/**
+ * 单个歌单的详情页：查看/排序/移除其中的歌曲。
+ *
+ * 与 [MusicPlayerService] 的交互方式和主界面一致——把列表推给服务，然后发
+ * `ACTION_PLAY`。
+ *
+ * **注意**：这里推给服务的只是"本次要播放的队列"，不要把它写回
+ * `music.txt`。`music.txt` 是主界面「歌曲」页的歌曲库，歌单只是它上面的一层
+ * 组织方式；往那里写歌单，会让用户播一首歌就丢掉整个歌曲库。
+ */
 class PlaylistDetailActivity : BaseActivity() {
-    private val MUSIC_DIR_REL = "system/axeron/long/Android/TilixiBiesiMusic"
     private lateinit var lvMusic: ListView
     private lateinit var musicAdapter: MusicAdapter
     private lateinit var musicList: MutableList<MusicBean>
@@ -55,74 +64,73 @@ class PlaylistDetailActivity : BaseActivity() {
         private const val REQUEST_SELECT_MUSIC = 1001
     }
 
-override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    setContentView(R.layout.activity_playlist_detail)
-    setFullScreen()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_playlist_detail)
+        setFullScreen()
 
-    bgHost = findViewById(R.id.detail_bg_host)
-    lvMusic = findViewById(R.id.lv_music_detail)
-    etSearch = findViewById(R.id.et_search)
-    etSearch.setTextColor(FontUtils.color(this))
-    etSearch.setHintTextColor(FontUtils.dimmed(this))
-    val lvSubPlaylist = findViewById<ListView>(R.id.lv_sub_playlist)
-    val btnAddPlaylist = findViewById<ImageButton>(R.id.btn_add_playlist)
-    btnAddPlaylist.setOnClickListener { showCreateSubPlaylistDialog() }
+        bgHost = findViewById(R.id.detail_bg_host)
+        lvMusic = findViewById(R.id.lv_music_detail)
+        etSearch = findViewById(R.id.et_search)
+        etSearch.setTextColor(FontUtils.color(this))
+        etSearch.setHintTextColor(FontUtils.dimmed(this))
+        val lvSubPlaylist = findViewById<ListView>(R.id.lv_sub_playlist)
+        val btnAddPlaylist = findViewById<ImageButton>(R.id.btn_add_playlist)
+        btnAddPlaylist.setOnClickListener { showCreateSubPlaylistDialog() }
 
-    playlistId = intent.getStringExtra("playlist_id")
-    refreshMusicList()
+        playlistId = intent.getStringExtra("playlist_id")
+        refreshMusicList()
 
-    applyBackground()
+        applyBackground()
 
-    musicAdapter = MusicAdapter(this, filteredMusicList).apply {
-        showDeleteButton = true
-        showMoveButton = true
-        onMoveClickListener = object : MusicAdapter.OnMoveClickListener {
-            override fun onMoveClick(position: Int, musicBean: MusicBean) {
-                showLongPressActionDialog(musicBean)
+        musicAdapter = MusicAdapter(this, filteredMusicList).apply {
+            showDeleteButton = true
+            showMoveButton = true
+            onMoveClickListener = object : MusicAdapter.OnMoveClickListener {
+                override fun onMoveClick(position: Int, musicBean: MusicBean) {
+                    showLongPressActionDialog(musicBean)
+                }
             }
         }
-    }
-    lvMusic.adapter = musicAdapter
+        lvMusic.adapter = musicAdapter
 
-    etSearch.addTextChangedListener(object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-            filterMusicInPlaylist(s.toString())
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                filterMusicInPlaylist(s.toString())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        lvMusic.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+            val musicBean = filteredMusicList.getOrNull(position) ?: return@OnItemClickListener
+            val realPos = musicList.indexOf(musicBean)
+            if (realPos == -1) return@OnItemClickListener
+            checkLocalFileForBean(musicBean)
+            MusicPlayerService.setMusicList(musicList)
+            val intent = Intent(this@PlaylistDetailActivity, MusicPlayerService::class.java).apply {
+                action = MusicPlayerService.ACTION_PLAY
+                putExtra(MusicPlayerService.EXTRA_POSITION, realPos)
+                putExtra(MusicPlayerService.EXTRA_TOGGLE_IF_CURRENT, true)
+            }
+            startService(intent)
         }
-        override fun afterTextChanged(s: Editable?) {}
-    })
 
-lvMusic.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
-    val musicBean = filteredMusicList.getOrNull(position) ?: return@OnItemClickListener
-    val realPos = musicList.indexOf(musicBean)
-    if (realPos == -1) return@OnItemClickListener
-    checkLocalFileForBean(musicBean)
-    MusicPlayerService.musicList = musicList
-    SpUtils.saveMusicList(this@PlaylistDetailActivity, musicList.filter { !it.isBilibili })
-    val intent = Intent(this@PlaylistDetailActivity, MusicPlayerService::class.java).apply {
-        action = MusicPlayerService.ACTION_PLAY
-        putExtra(MusicPlayerService.EXTRA_POSITION, realPos)
-        putExtra(MusicPlayerService.EXTRA_TOGGLE_IF_CURRENT, true)
-    }
-    startService(intent)
-}
-
-    lvMusic.setOnItemLongClickListener { _, view, position, _ ->
-        if (position >= 0 && position < filteredMusicList.size) {
-            startDrag(view, position)
+        lvMusic.setOnItemLongClickListener { _, view, position, _ ->
+            if (position >= 0 && position < filteredMusicList.size) {
+                startDrag(view, position)
+            }
+            true
         }
-        true
-    }
 
-    musicAdapter.onDeleteClickListener = object : MusicAdapter.OnDeleteClickListener {
-        override fun onDeleteClick(position: Int, musicBean: MusicBean) {
-            confirmRemoveFromPlaylist(musicBean)
+        musicAdapter.onDeleteClickListener = object : MusicAdapter.OnDeleteClickListener {
+            override fun onDeleteClick(position: Int, musicBean: MusicBean) {
+                confirmRemoveFromPlaylist(musicBean)
+            }
         }
-    }
 
-    initSwipeGesture()
-}
+        initSwipeGesture()
+    }
 
     private fun startDrag(itemView: View, position: Int) {
         if (etSearch.text.isNotEmpty()) {
@@ -265,17 +273,17 @@ lvMusic.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, 
         musicAdapter.notifyDataSetChanged()
     }
 
-private fun showLongPressActionDialog(musicBean: MusicBean) {
-    showMaterialDialog(
-        AlertDialog.Builder(this)
-            .setTitle(DataFileUtils.getDisplayName(musicBean.musicName))
-            .setNeutralButton(R.string.now_playing_share) { _, _ ->
-                ShareHelper.shareMusic(this@PlaylistDetailActivity, musicBean)
-            }
-            .setNegativeButton(R.string.rename_button) { _, _ -> showRenameDialog(musicBean) }
-            .setPositiveButton(R.string.remove) { _, _ -> confirmRemoveFromPlaylist(musicBean) }
-    )
-}
+    private fun showLongPressActionDialog(musicBean: MusicBean) {
+        showMaterialDialog(
+            AlertDialog.Builder(this)
+                .setTitle(DataFileUtils.getDisplayName(musicBean.musicName))
+                .setNeutralButton(R.string.now_playing_share) { _, _ ->
+                    ShareHelper.shareMusic(this@PlaylistDetailActivity, musicBean)
+                }
+                .setNegativeButton(R.string.rename_button) { _, _ -> showRenameDialog(musicBean) }
+                .setPositiveButton(R.string.remove) { _, _ -> confirmRemoveFromPlaylist(musicBean) }
+        )
+    }
 
     private fun refreshMusicList() {
         val currentPlaylist = playlistId?.let { PlaylistManager.getPlaylistById(this, it) }
@@ -336,127 +344,128 @@ private fun showLongPressActionDialog(musicBean: MusicBean) {
         }
     }
 
-private fun confirmRemoveFromPlaylist(musicBean: MusicBean) {
-    showMaterialDialog(
-        AlertDialog.Builder(this)
-            .setTitle(R.string.delete_song_title)
-            .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.remove_from_playlist_message, DataFileUtils.getDisplayName(musicBean.musicName)))
-            .setPositiveButton(R.string.delete) { _, _ ->
-                PlaylistManager.removeMusicFromPlaylist(this, playlistId!!, musicBean)
-                refreshMusicList()
-                Toast.makeText(this, R.string.removed_from_playlist, Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
-
-private fun showRenameDialog(musicBean: MusicBean) {
-    val original = musicBean.musicName
-    val currentDisplay = DataFileUtils.getDisplayName(original)
-    showMaterialDialog(
-        AlertDialog.Builder(this)
-            .setTitle(R.string.rename_song_title)
-            .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_current_name, currentDisplay))
-            .setPositiveButton(R.string.rename_button) { _, _ -> showRenameInputDialog(original) }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
-
-private fun showRenameInputDialog(originalName: String) {
-    val input = EditText(this).apply {
-        setText(DataFileUtils.getDisplayName(originalName))
-        setSelection(text.length)
-        setTextColor(FontUtils.color(this@PlaylistDetailActivity))
-        setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
-        background = resources.getDrawable(R.drawable.edittext_bg, null)
-    }
-    showMaterialDialog(
-        AlertDialog.Builder(this)
-            .setTitle(R.string.rename_input_title)
-            .setView(input)
-            .setPositiveButton(R.string.btn_ok) { _, _ ->
-                val newName = input.text.toString().trim()
-                if (newName.isEmpty()) {
-                    Toast.makeText(this, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
+    private fun confirmRemoveFromPlaylist(musicBean: MusicBean) {
+        showMaterialDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.delete_song_title)
+                .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.remove_from_playlist_message, DataFileUtils.getDisplayName(musicBean.musicName)))
+                .setPositiveButton(R.string.delete) { _, _ ->
+                    val targetId = playlistId ?: return@setPositiveButton
+                    PlaylistManager.removeMusicFromPlaylist(this, targetId, musicBean)
+                    refreshMusicList()
+                    Toast.makeText(this, R.string.removed_from_playlist, Toast.LENGTH_SHORT).show()
                 }
-                for (keyword in ProtectedWords.KEYWORDS) {
-                    if (originalName.contains(keyword)) {
-                        showMaterialDialog(
-                            AlertDialog.Builder(this)
-                                .setTitle(R.string.delete_restricted_title)
-                                .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_restricted_message, DataFileUtils.getDisplayName(originalName)))
-                                .setPositiveButton(R.string.btn_ok, null)
-                        )
+                .setNegativeButton(R.string.btn_cancel, null)
+        )
+    }
+
+    private fun showRenameDialog(musicBean: MusicBean) {
+        val original = musicBean.musicName
+        val currentDisplay = DataFileUtils.getDisplayName(original)
+        showMaterialDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.rename_song_title)
+                .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_current_name, currentDisplay))
+                .setPositiveButton(R.string.rename_button) { _, _ -> showRenameInputDialog(original) }
+                .setNegativeButton(R.string.btn_cancel, null)
+        )
+    }
+
+    private fun showRenameInputDialog(originalName: String) {
+        val input = EditText(this).apply {
+            setText(DataFileUtils.getDisplayName(originalName))
+            setSelection(text.length)
+            setTextColor(FontUtils.color(this@PlaylistDetailActivity))
+            setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
+            background = resources.getDrawable(R.drawable.edittext_bg, null)
+        }
+        showMaterialDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.rename_input_title)
+                .setView(input)
+                .setPositiveButton(R.string.btn_ok) { _, _ ->
+                    val newName = input.text.toString().trim()
+                    if (newName.isEmpty()) {
+                        Toast.makeText(this, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
                         return@setPositiveButton
                     }
+                    for (keyword in ProtectedWords.KEYWORDS) {
+                        if (originalName.contains(keyword)) {
+                            showMaterialDialog(
+                                AlertDialog.Builder(this)
+                                    .setTitle(R.string.delete_restricted_title)
+                                    .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_restricted_message, DataFileUtils.getDisplayName(originalName)))
+                                    .setPositiveButton(R.string.btn_ok, null)
+                            )
+                            return@setPositiveButton
+                        }
+                    }
+                    DataFileUtils.saveRenameEntry(originalName, newName)
+                    musicAdapter.notifyDataSetChanged()
+                    Toast.makeText(this, R.string.rename_success, Toast.LENGTH_SHORT).show()
                 }
-                DataFileUtils.saveRenameEntry(originalName, newName)
-                musicAdapter.notifyDataSetChanged()
-                Toast.makeText(this, R.string.rename_success, Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
-private fun showCreateSubPlaylistDialog() {
-    val input = EditText(this).apply {
-        hint = LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_name_hint)
-        setTextColor(FontUtils.color(this@PlaylistDetailActivity))
-        setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
-        background = resources.getDrawable(R.drawable.edittext_bg, null)
+                .setNegativeButton(R.string.btn_cancel, null)
+        )
     }
-    showMaterialDialog(
-        AlertDialog.Builder(this)
-            .setTitle(R.string.create_sub_playlist_title)
-            .setView(input)
-            .setPositiveButton(R.string.create) { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isEmpty()) {
-                    Toast.makeText(this, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
+    private fun showCreateSubPlaylistDialog() {
+        val input = EditText(this).apply {
+            hint = LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_name_hint)
+            setTextColor(FontUtils.color(this@PlaylistDetailActivity))
+            setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
+            background = resources.getDrawable(R.drawable.edittext_bg, null)
+        }
+        showMaterialDialog(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.create_sub_playlist_title)
+                .setView(input)
+                .setPositiveButton(R.string.create) { _, _ ->
+                    val name = input.text.toString().trim()
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    val parentId = playlistId ?: run {
+                        Toast.makeText(this, R.string.playlist_info_error, Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    PlaylistManager.addSubPlaylist(this, parentId, name)
+                    Toast.makeText(this, LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_created, name), Toast.LENGTH_SHORT).show()
+                    refreshSubPlaylists()
                 }
-                val parentId = playlistId ?: run {
-                    Toast.makeText(this, R.string.playlist_info_error, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                PlaylistManager.addSubPlaylist(this, parentId, name)
-                Toast.makeText(this, LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_created, name), Toast.LENGTH_SHORT).show()
-                refreshSubPlaylists()
-            }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
-private fun setFullScreen() {
-        WindowUtils.setFullScreen(this)
+                .setNegativeButton(R.string.btn_cancel, null)
+        )
+    }
+    private fun setFullScreen() {
+            WindowUtils.setFullScreen(this)
     }
 
-private fun initSwipeGesture() {
-    gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-        private val SWIPE_THRESHOLD = 100
-        private val SWIPE_VELOCITY_THRESHOLD = 100
-        override fun onDown(e: MotionEvent): Boolean = true
-        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            if (e1 == null) return false
-            val diffX = e2.x - e1.x
-            val diffY = e2.y - e1.y
-            if (Math.abs(diffX) > Math.abs(diffY) * 1.5 &&
-                Math.abs(diffX) > SWIPE_THRESHOLD &&
-                Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD
-            ) {
-                finish()
-                if (diffX > 0) {
-                    overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
-                } else {
-                    overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
+    private fun initSwipeGesture() {
+        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            private val SWIPE_THRESHOLD = 100
+            private val SWIPE_VELOCITY_THRESHOLD = 100
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                if (e1 == null) return false
+                val diffX = e2.x - e1.x
+                val diffY = e2.y - e1.y
+                if (Math.abs(diffX) > Math.abs(diffY) * 1.5 &&
+                    Math.abs(diffX) > SWIPE_THRESHOLD &&
+                    Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD
+                ) {
+                    finish()
+                    if (diffX > 0) {
+                        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+                    } else {
+                        overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
+                    }
+                    return true
                 }
-                return true
+                return false
             }
-            return false
-        }
-    })
-}
+        })
+    }
     private fun checkLocalFileForBean(bean: MusicBean) {
-        val musicDir = StoragePaths.resolveWrite(MUSIC_DIR_REL)
+        val musicDir = AppPaths.musicDir()
         if (!musicDir.exists()) return
         val localFile = File(musicDir, bean.musicName)
         if (localFile.exists()) {
@@ -470,22 +479,23 @@ private fun initSwipeGesture() {
         BackgroundHelper.applyBackground(this, bgHost, alphaPercent)
     }
 
-@Deprecated("Deprecated in Java")
-override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-    super.onActivityResult(requestCode, resultCode, data)
-    if (requestCode == REQUEST_SELECT_MUSIC && resultCode == RESULT_OK && data != null) {
-        @Suppress("UNCHECKED_CAST")
-        val selectedMusic = data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
-        if (selectedMusic != null && selectedMusic.isNotEmpty() && pendingSubPlaylistId != null) {
-            for (music in selectedMusic) {
-                PlaylistManager.addMusicToPlaylist(this, pendingSubPlaylistId!!, music)
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SELECT_MUSIC && resultCode == RESULT_OK && data != null) {
+            @Suppress("UNCHECKED_CAST")
+            val selectedMusic = data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
+            val targetSubPlaylist = pendingSubPlaylistId
+            if (selectedMusic != null && selectedMusic.isNotEmpty() && targetSubPlaylist != null) {
+                for (music in selectedMusic) {
+                    PlaylistManager.addMusicToPlaylist(this, targetSubPlaylist, music)
+                }
+                refreshMusicList()
+                Toast.makeText(this, LanguageUtils.getString(this@PlaylistDetailActivity, R.string.songs_added_format, selectedMusic.size), Toast.LENGTH_SHORT).show()
             }
-            refreshMusicList()
-            Toast.makeText(this, LanguageUtils.getString(this@PlaylistDetailActivity, R.string.songs_added_format, selectedMusic.size), Toast.LENGTH_SHORT).show()
+            pendingSubPlaylistId = null
         }
-        pendingSubPlaylistId = null
     }
-}
     override fun onResume() {
         super.onResume()
         refreshMusicList()
@@ -507,128 +517,128 @@ override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) 
         return DialogHelper.createStyledDialog(this, builder)
     }
 
-class ViewHolder(val tvName: TextView, val btnAdd: ImageButton)
-inner class SubPlaylistAdapter(
-    private val context: android.content.Context,
-    private val list: List<PlaylistBean>
-) : BaseAdapter() {
+    class ViewHolder(val tvName: TextView, val btnAdd: ImageButton)
+    inner class SubPlaylistAdapter(
+        private val context: android.content.Context,
+        private val list: List<PlaylistBean>
+    ) : BaseAdapter() {
 
-    private val inflater = LayoutInflater.from(context)
+        private val inflater = LayoutInflater.from(context)
 
-    override fun getCount(): Int = list.size
-    override fun getItem(pos: Int): Any = list[pos]
-    override fun getItemId(pos: Int): Long = pos.toLong()
+        override fun getCount(): Int = list.size
+        override fun getItem(pos: Int): Any = list[pos]
+        override fun getItemId(pos: Int): Long = pos.toLong()
 
-    override fun getView(pos: Int, convertView: View?, parent: ViewGroup): View {
-        var view = convertView
-        val holder: ViewHolder
-        if (view == null) {
-            view = inflater.inflate(R.layout.item_playlist, parent, false)
-            holder = ViewHolder(
-                tvName = view.findViewById(R.id.tv_playlist_name),
-                btnAdd = view.findViewById(R.id.btn_add_to_playlist)
-            )
-            view.tag = holder
-        } else {
-            holder = view.tag as ViewHolder
+        override fun getView(pos: Int, convertView: View?, parent: ViewGroup): View {
+            var view = convertView
+            val holder: ViewHolder
+            if (view == null) {
+                view = inflater.inflate(R.layout.item_playlist, parent, false)
+                holder = ViewHolder(
+                    tvName = view.findViewById(R.id.tv_playlist_name),
+                    btnAdd = view.findViewById(R.id.btn_add_to_playlist)
+                )
+                view.tag = holder
+            } else {
+                holder = view.tag as ViewHolder
+            }
+
+            val sub = list[pos]
+            holder.tvName.text = LanguageUtils.getString(context, R.string.playlist_item_format, sub.name, sub.musicList.size)
+
+            holder.tvName.setTextColor(FontUtils.color(context))
+            holder.tvName.textSize = (SpUtils.getFontSize(context) + 2).toFloat()
+
+            view!!.setOnClickListener {
+                val intent = Intent(context, PlaylistDetailActivity::class.java)
+                intent.putExtra("playlist_id", sub.id)
+                startActivity(intent)
+            }
+
+            view.setOnLongClickListener {
+                showSubPlaylistOptionsDialog(sub)
+                true
+            }
+
+            holder.btnAdd.setOnClickListener {
+                pendingSubPlaylistId = sub.id
+                val intent = Intent(context, SelectMusicActivity::class.java)
+                intent.putExtra(SelectMusicActivity.EXTRA_PLAYLIST_ID, sub.id)
+                startActivityForResult(intent, REQUEST_SELECT_MUSIC)
+            }
+
+            return view
         }
 
-        val sub = list[pos]
-        holder.tvName.text = LanguageUtils.getString(context, R.string.playlist_item_format, sub.name, sub.musicList.size)
-
-        holder.tvName.setTextColor(FontUtils.color(context))
-        holder.tvName.textSize = (SpUtils.getFontSize(context) + 2).toFloat()
-
-        view!!.setOnClickListener {
-            val intent = Intent(context, PlaylistDetailActivity::class.java)
-            intent.putExtra("playlist_id", sub.id)
-            startActivity(intent)
-        }
-
-        view.setOnLongClickListener {
-            showSubPlaylistOptionsDialog(sub)
-            true
-        }
-
-        holder.btnAdd.setOnClickListener {
-            pendingSubPlaylistId = sub.id
-            val intent = Intent(context, SelectMusicActivity::class.java)
-            intent.putExtra(SelectMusicActivity.EXTRA_PLAYLIST_ID, sub.id)
-            startActivityForResult(intent, REQUEST_SELECT_MUSIC)
-        }
-
-        return view
-    }
-
-    private fun showSubPlaylistOptionsDialog(sub: PlaylistBean) {
-        this@PlaylistDetailActivity.showMaterialDialog(
-            AlertDialog.Builder(context)
-                .setTitle(sub.name)
-                .setItems(arrayOf(
-                    LanguageUtils.getString(this@PlaylistDetailActivity, R.string.now_playing_share),
-                    LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_delete),
-                    LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_button)
-                )) { _, which ->
-                    when (which) {
-                        0 -> ShareHelper.sharePlaylist(this@PlaylistDetailActivity, sub)
-                        1 -> showSubPlaylistDeleteConfirm(sub)
-                        else -> showSubPlaylistRenameDialog(sub)
+        private fun showSubPlaylistOptionsDialog(sub: PlaylistBean) {
+            this@PlaylistDetailActivity.showMaterialDialog(
+                AlertDialog.Builder(context)
+                    .setTitle(sub.name)
+                    .setItems(arrayOf(
+                        LanguageUtils.getString(this@PlaylistDetailActivity, R.string.now_playing_share),
+                        LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_delete),
+                        LanguageUtils.getString(this@PlaylistDetailActivity, R.string.rename_button)
+                    )) { _, which ->
+                        when (which) {
+                            0 -> ShareHelper.sharePlaylist(this@PlaylistDetailActivity, sub)
+                            1 -> showSubPlaylistDeleteConfirm(sub)
+                            else -> showSubPlaylistRenameDialog(sub)
+                        }
                     }
-                }
-        )
-    }
+            )
+        }
 
-private fun showSubPlaylistDeleteConfirm(sub: PlaylistBean) {
-    this@PlaylistDetailActivity.showMaterialDialog(
-        AlertDialog.Builder(context)
-            .setTitle(R.string.sub_playlist_delete)
-            .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_delete_message, sub.name))
-            .setPositiveButton(R.string.delete) { _, _ ->
-                val parentId = playlistId ?: return@setPositiveButton
-                val allPlaylists = PlaylistManager.getPlaylists(context)
-                val parent = findPlaylistById(allPlaylists, parentId)
-                parent?.subPlaylists?.removeAll { it.id == sub.id }
+        private fun showSubPlaylistDeleteConfirm(sub: PlaylistBean) {
+            this@PlaylistDetailActivity.showMaterialDialog(
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.sub_playlist_delete)
+                    .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_delete_message, sub.name))
+                    .setPositiveButton(R.string.delete) { _, _ ->
+                        val parentId = playlistId ?: return@setPositiveButton
+                        val allPlaylists = PlaylistManager.getPlaylists(context)
+                        val parent = findPlaylistById(allPlaylists, parentId)
+                        parent?.subPlaylists?.removeAll { it.id == sub.id }
 
-                PlaylistManager.savePlaylists(context, allPlaylists)
+                        PlaylistManager.savePlaylists(context, allPlaylists)
 
-                refreshSubPlaylists()
-                Toast.makeText(context, R.string.sub_playlist_deleted, Toast.LENGTH_SHORT).show()
+                        refreshSubPlaylists()
+                        Toast.makeText(context, R.string.sub_playlist_deleted, Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+            )
+        }
+
+        private fun showSubPlaylistRenameDialog(sub: PlaylistBean) {
+            val input = EditText(this@PlaylistDetailActivity).apply {
+                setText(sub.name)
+                setSelection(text.length)
+                setTextColor(FontUtils.color(this@PlaylistDetailActivity))
+                setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
+                background = resources.getDrawable(R.drawable.edittext_bg, null)
             }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
+            this@PlaylistDetailActivity.showMaterialDialog(
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.rename_playlist_title)
+                    .setView(input)
+                    .setPositiveButton(R.string.btn_ok) { _, _ ->
+                        val newName = input.text.toString().trim()
+                        if (newName.isEmpty()) {
+                            Toast.makeText(context, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
+                            return@setPositiveButton
+                        }
 
-private fun showSubPlaylistRenameDialog(sub: PlaylistBean) {
-    val input = EditText(this@PlaylistDetailActivity).apply {
-        setText(sub.name)
-        setSelection(text.length)
-        setTextColor(FontUtils.color(this@PlaylistDetailActivity))
-        setHintTextColor(FontUtils.dimmed(this@PlaylistDetailActivity))
-        background = resources.getDrawable(R.drawable.edittext_bg, null)
+                        val parentId = playlistId ?: return@setPositiveButton
+                        val allPlaylists = PlaylistManager.getPlaylists(context)
+                        val parent = findPlaylistById(allPlaylists, parentId)
+                        parent?.subPlaylists?.find { it.id == sub.id }?.name = newName
+
+                        PlaylistManager.savePlaylists(context, allPlaylists)
+
+                        refreshSubPlaylists()
+                        Toast.makeText(context, R.string.rename_success, Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+            )
+        }
     }
-    this@PlaylistDetailActivity.showMaterialDialog(
-        AlertDialog.Builder(context)
-            .setTitle(R.string.rename_playlist_title)
-            .setView(input)
-            .setPositiveButton(R.string.btn_ok) { _, _ ->
-                val newName = input.text.toString().trim()
-                if (newName.isEmpty()) {
-                    Toast.makeText(context, R.string.rename_empty_error, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-
-                val parentId = playlistId ?: return@setPositiveButton
-                val allPlaylists = PlaylistManager.getPlaylists(context)
-                val parent = findPlaylistById(allPlaylists, parentId)
-                parent?.subPlaylists?.find { it.id == sub.id }?.name = newName
-
-                PlaylistManager.savePlaylists(context, allPlaylists)
-
-                refreshSubPlaylists()
-                Toast.makeText(context, R.string.rename_success, Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(R.string.btn_cancel, null)
-    )
-}
-}
 }

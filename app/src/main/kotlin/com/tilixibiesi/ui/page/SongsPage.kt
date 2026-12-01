@@ -1,9 +1,35 @@
 package com.tilixibiesi.ui.page
 
-import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.R
+import com.tilixibiesi.bili.BiliCoverLoader
+import com.tilixibiesi.bili.BiliHistoryHelper
+import com.tilixibiesi.bili.BiliMusicZone
+import com.tilixibiesi.bili.BiliVideoPlayer
+import com.tilixibiesi.data.AppPermissionsBridge
+import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.PlaybackStatsManager
+import com.tilixibiesi.data.PlaylistManager
+import com.tilixibiesi.data.ProtectedWords
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.StoragePaths
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.network.HttpUtils
+import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.ui.AccessibleTextView
+import com.tilixibiesi.ui.MainPagerActivity
+import com.tilixibiesi.ui.NowPlayingPage
 import com.tilixibiesi.ui.SongDetailDialogs
+import com.tilixibiesi.ui.adapter.MusicAdapter
+import com.tilixibiesi.ui.widget.PullToRefreshLayout
+import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.PlayTimer
 import com.tilixibiesi.util.PlaylistDialogHelper
+import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
 
 import android.app.AlertDialog
@@ -28,34 +54,21 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
-import com.tilixibiesi.R
-import com.tilixibiesi.bili.BiliHistoryHelper
-import com.tilixibiesi.bili.BiliMusicZone
-import com.tilixibiesi.bili.BiliVideoPlayer
-import com.tilixibiesi.bili.BiliCoverLoader
-import com.tilixibiesi.data.AppPermissionsBridge
-import com.tilixibiesi.data.DataFileUtils
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.data.PlaybackStatsManager
-import com.tilixibiesi.data.PlaylistManager
-import com.tilixibiesi.data.ProtectedWords
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.StoragePaths
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.network.HttpUtils
-import com.tilixibiesi.service.MusicPlayerService
-import com.tilixibiesi.ui.AccessibleTextView
-import com.tilixibiesi.ui.MainPagerActivity
-import com.tilixibiesi.ui.NowPlayingPage
-import com.tilixibiesi.ui.adapter.MusicAdapter
-import com.tilixibiesi.ui.widget.PullToRefreshLayout
-import com.tilixibiesi.util.AppExecutors
-import com.tilixibiesi.util.DialogHelper
-import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.ShareHelper
+
 import java.io.File
 import java.lang.ref.WeakReference
 
+/**
+ * 主页面 2「歌曲」——应用的主界面，列表 + 底部播放条 + 悬浮搜索按钮。
+ *
+ * 数据源由设置决定，可切换成 B 站音乐区；列表渲染后通过
+ * [MusicPlayerService.setMusicList] 推给播放服务，之后所有播放操作都只是发
+ * `ACTION_*` 命令，本页面**不直接持有 MediaPlayer**。
+ *
+ * 播放状态通过 [MusicPlayerService.BROADCAST_PLAY_STATE] 广播异步回传，
+ * 由内部的 PlayStateReceiver 更新进度条与按钮——所以界面上的"正在播放"
+ * 可能比实际播放晚一个广播周期，这是有意的（避免每次点击都同步查询服务）。
+ */
 class SongsPage(base: Context) : BasePage(base) {
 
     companion object {
@@ -65,8 +78,6 @@ class SongsPage(base: Context) : BasePage(base) {
         internal var pendingAdjustMode: Boolean = false
 
         var musicList = mutableListOf<MusicBean>()
-
-        private const val MUSIC_DIR_REL = "system/axeron/long/Android/TilixiBiesiMusic"
 
         private val IC_PLAY = R.drawable.ic_media_play
         private val IC_PAUSE = R.drawable.ic_media_pause
@@ -280,6 +291,13 @@ class SongsPage(base: Context) : BasePage(base) {
         startForegroundService(Intent(this, MusicPlayerService::class.java))
     }
 
+    /**
+     * 绑定主界面控件并挂上交互监听。
+     *
+     * 这里做的事很杂，但都属于"初始化时一次性装配"，拆成多个方法反而要来回传十几个
+     * lateinit 字段，因此保留为整体。阅读时可按注释分成四段：控件绑定 → 样式应用 →
+     * 列表与下拉刷新 → 播放条与搜索悬浮按钮。
+     */
     private fun initView() {
         lvMusic = findViewById(R.id.lv_music)!!
         pullRefresh = findViewById(R.id.pull_refresh)!!
@@ -438,6 +456,14 @@ class SongsPage(base: Context) : BasePage(base) {
         registerPageReceiver(playStateReceiver, filter)
     }
 
+    /**
+     * 加载主列表。数据源由设置项「主界面数据源」决定：
+     * - B 站音乐区：[loadBiliZoneMusicList]（带 24 小时缓存）
+     * - 默认：本地 `music.txt` + 远程目录列表 + B 站观看历史
+     *
+     * 缓存命中与否只影响"要不要顺带刷新远程列表"，本地列表总是先渲染出来，
+     * 保证冷启动时界面立刻有内容。
+     */
     private fun loadMusicList() {
         if (SpUtils.isMainSourceBiliZone(this)) {
             loadBiliZoneMusicList()
@@ -474,8 +500,9 @@ class SongsPage(base: Context) : BasePage(base) {
                 runOnUiThread {
                     val filtered = musicList.toMutableList()
                     DataFileUtils.removeInvisible(filtered)
+                    // applyMusicListUpdate 内部已经负责落盘（走 persistLocalMusicList），
+                    // 这里再写一次会把 B 站条目也写进 music.txt，且多一次无谓的文件写入。
                     applyMusicListUpdate(filtered)
-                    DataFileUtils.saveMusicList(filtered)
                     checkLocalFiles()
                     musicAdapter.notifyDataSetChanged()
                     ToastUtils.show(this@SongsPage,
@@ -623,7 +650,7 @@ class SongsPage(base: Context) : BasePage(base) {
         val visible = DataFileUtils.filterBlocked(newList, DataFileUtils.loadBlockedWords())
         musicList.clear()
         musicList.addAll(visible)
-        MusicPlayerService.musicList = musicList
+        MusicPlayerService.setMusicList(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
             if (newPos != -1) {
@@ -643,23 +670,34 @@ class SongsPage(base: Context) : BasePage(base) {
             .filter { key -> key.biliKey?.let { it !in existing } ?: false }
         if (added.isEmpty()) return
         musicList.addAll(added)
-        MusicPlayerService.musicList = musicList
+        MusicPlayerService.setMusicList(musicList)
         musicAdapter.notifyDataSetChanged()
+    }
+
+    /**
+     * 按"用户真实修改了歌曲库"的语义落盘。
+     *
+     * 主界面列表在音乐区模式下全部是 B 站条目（`isBilibili = true`），
+     * 过滤后必然为空。以前这里直接把空列表写进 `music.txt`，等于清空用户歌曲库；
+     * 现在统一走这一个入口，空列表由 [DataFileUtils.saveMusicList] 的守卫挡掉。
+     *
+     * @param allowEmpty 用户**主动删掉**了最后一首歌时必须传 true，
+     *   否则守卫会拦住这次删除，重启后删掉的歌又回来了。
+     */
+    private fun persistLocalMusicList(allowEmpty: Boolean = false) {
+        if (SpUtils.isMainSourceBiliZone(this)) return
+        DataFileUtils.saveMusicList(musicList.filter { !it.isBilibili }, allowEmpty = allowEmpty)
     }
 
     private fun applyMusicListUpdate(newList: List<MusicBean>) {
         musicList.clear()
         musicList.addAll(newList)
-        MusicPlayerService.musicList = musicList
-
-        if (SpUtils.isMainSourceBiliZone(this)) return
-        val pureList = musicList.filter { !it.isBilibili }
-        SpUtils.saveMusicList(this, pureList)
-        DataFileUtils.saveMusicList(pureList)
+        MusicPlayerService.setMusicList(musicList)
+        persistLocalMusicList()
     }
 
     private fun checkLocalFiles() {
-        StoragePaths.resolveWrite(MUSIC_DIR_REL).listFiles()?.forEach { f ->
+        AppPaths.musicDir().listFiles()?.forEach { f ->
             musicList.find { it.musicName == f.name }?.apply {
                 isDownloaded = true
                 localPath = f.absolutePath
@@ -705,7 +743,7 @@ class SongsPage(base: Context) : BasePage(base) {
         val visibleBili = DataFileUtils.filterBlocked(biliBeans, DataFileUtils.loadBlockedWords())
         musicList.removeAll { it.isBilibili }
         musicList.addAll(0, visibleBili)
-        MusicPlayerService.musicList = musicList
+        MusicPlayerService.setMusicList(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
             if (newPos != -1) {
@@ -737,8 +775,8 @@ class SongsPage(base: Context) : BasePage(base) {
             DataFileUtils.getDisplayName(bean.musicName) == MusicPlayerService.currentPlayingName
         for (b in musicList) b.isPlaying = false
         bean.isPlaying = true
-        MusicPlayerService.musicList = list.toMutableList()
-        SpUtils.saveMusicList(this, list.filter { !it.isBilibili })
+        MusicPlayerService.setMusicList(list)
+        persistLocalMusicList()
         sendServiceAction(
             MusicPlayerService.ACTION_PLAY,
             MusicPlayerService.EXTRA_POSITION to position,
@@ -774,18 +812,37 @@ class SongsPage(base: Context) : BasePage(base) {
         (activity as? MainPagerActivity)?.setFloatingPlayerBarVisible(visible)
     }
 
+    /**
+     * 向 [MusicPlayerService] 发一条命令。
+     *
+     * 本项目和播放服务之间**没有 bindService**，全部靠 `startService(action=...)` 通信，
+     * 所以这里是 UI 侧唯一的命令出口；服务侧对应 [MusicPlayerService.onStartCommand]。
+     *
+     * [extras] 用 `Pair<String, Any>` 传递是为了让调用点读起来像具名参数
+     * （如 `EXTRA_POSITION to 3`）。注意这里只支持 Int / Boolean / String / Long / Float /
+     * 可序列化对象（Bundle 的 `putExtra` 重载所限）；传入其它类型会打日志并丢弃，
+     * 不会静默消失——历史上这里用的是无 else 分支的 when，新增类型会被悄悄吞掉。
+     */
     private fun sendServiceAction(action: String, vararg extras: Pair<String, Any>) {
         val intent = Intent(this, MusicPlayerService::class.java).apply {
             this.action = action
-            extras.forEach { (key, value) ->
-                when (value) {
-                    is Int -> putExtra(key, value)
-                    is Boolean -> putExtra(key, value)
-                    is String -> putExtra(key, value)
-                }
-            }
+            extras.forEach { (key, value) -> putExtraSafely(this, key, value) }
         }
         startService(intent)
+    }
+
+    private fun putExtraSafely(intent: Intent, key: String, value: Any) {
+        when (value) {
+            is Boolean -> intent.putExtra(key, value)
+            is Int -> intent.putExtra(key, value)
+            is Long -> intent.putExtra(key, value)
+            is Float -> intent.putExtra(key, value)
+            is String -> intent.putExtra(key, value)
+            else -> AppLog.d(
+                TAG,
+                "sendServiceAction 不支持参数类型 ${value.javaClass.simpleName}（key=$key），该参数已丢弃"
+            )
+        }
     }
 
     private fun updatePlayPauseButton(playing: Boolean) {
@@ -1257,6 +1314,7 @@ class SongsPage(base: Context) : BasePage(base) {
             bean.bvid?.let { removeBiliEntryFromHistory(it) }
             musicList.remove(bean)
             PlaylistManager.getPlaylists(this).forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
+            syncServiceMusicListAfterRemoval()
             if (MusicPlayerService.currentPlayingName == displayName) {
                 sendServiceAction(MusicPlayerService.ACTION_STOP)
                 refreshPlayerUIForStop()
@@ -1271,17 +1329,28 @@ class SongsPage(base: Context) : BasePage(base) {
         PlaylistManager.getPlaylists(this).forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
         PlaylistManager.savePlaylists(this, PlaylistManager.getPlaylists(this))
 
+        syncServiceMusicListAfterRemoval()
         if (MusicPlayerService.currentPlayingName == displayName) {
             sendServiceAction(MusicPlayerService.ACTION_STOP)
             refreshPlayerUIForStop()
         }
         musicAdapter.notifyDataSetChanged()
 
-        val pureList = musicList.filter { !it.isBilibili }
-        DataFileUtils.saveMusicList(pureList)
-        SpUtils.saveMusicList(this, pureList)
+        // 用户主动删歌：允许写成空列表，否则删掉最后一首会被守卫拦下、重启后又出现
+        persistLocalMusicList(allowEmpty = true)
 
         ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.delete_success, displayName))
+    }
+
+    /**
+     * 从列表里删掉条目后，把新列表同步给播放服务。
+     *
+     * [MusicPlayerService.setMusicList] 内部会拷贝一份列表（避免 UI 层与播放进度相互影响），
+     * 所以页面上的 `musicList.remove(...)` 服务那边是看不到的。不同步的话，
+     * 删掉正在播放的歌曲再按"下一首"，服务会拿着旧副本和过期下标继续解析。
+     */
+    private fun syncServiceMusicListAfterRemoval() {
+        MusicPlayerService.setMusicList(musicList)
     }
 
     private fun removeBiliEntryFromHistory(bvid: String) {

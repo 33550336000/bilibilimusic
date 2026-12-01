@@ -1,15 +1,16 @@
 package com.tilixibiesi.data
 
+import com.tilixibiesi.R
 import com.tilixibiesi.util.AppLog
 
 import android.content.Context
-import com.tilixibiesi.R
+
 import java.io.FileWriter
 
 object FootprintUtils {
 
     private const val TAG = "FootprintUtils"
-    private const val BASE_DIR_REL = "system/axeron/long/Android/Appdata"
+    private const val BASE_DIR_REL = AppPaths.APPDATA_REL
     private const val PLAYLIST_FOOTPRINT_FILE_REL = "$BASE_DIR_REL/Playlist List Footprints.txt"
 
     fun recordPlaylistEvent(event: String) = appendLine(PLAYLIST_FOOTPRINT_FILE_REL, event)

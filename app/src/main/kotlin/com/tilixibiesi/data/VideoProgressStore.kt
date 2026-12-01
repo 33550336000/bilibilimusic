@@ -1,11 +1,11 @@
 package com.tilixibiesi.data
 
 import com.tilixibiesi.util.AppLog
-
 import com.tilixibiesi.util.AtomicFileWriter
+import org.json.JSONObject
 
 import android.content.Context
-import org.json.JSONObject
+
 import java.io.File
 
 object VideoProgressStore {

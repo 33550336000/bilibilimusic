@@ -1,20 +1,30 @@
 package com.tilixibiesi.data
 
-import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.R
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.model.PlaylistBean
-import com.tilixibiesi.R
-import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
+import org.json.JSONArray
+import org.json.JSONObject
 
+import android.app.AlertDialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.app.AlertDialog
-import org.json.JSONArray
-import org.json.JSONObject
+
 import java.io.*
 
+/**
+ * Appdata 目录下各类业务数据的读写门面：歌曲列表、歌单、删除记录、重命名映射、屏蔽词。
+ *
+ * 这些数据都直接落在用户可见的 Appdata 目录下的 txt 文件里（不是 App 私有目录），用户可以
+ * 手动编辑或备份。因此：
+ * - 写文件统一走 [AtomicFileWriter]，避免写一半断电留下坏文件
+ * - 读文件全部容错，解析失败就返回空集合，不让 App 起不来
+ * - 文件名相关的逻辑（去后缀、重命名映射）集中在 `getDisplayName` 系列方法，
+ *   其它地方不要自己 `substringBeforeLast('.')`
+ */
 object DataFileUtils {
 
     private const val TAG = "DataFileUtils"
@@ -22,7 +32,7 @@ object DataFileUtils {
         ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".opus", ".wma"
     )
 
-    private const val APPDATA_REL = "system/axeron/long/Android/Appdata"
+    private const val APPDATA_REL = AppPaths.APPDATA_REL
     private const val MUSIC_FILE_REL = "music.txt"
     private const val PLAYLIST_FILE_REL = "$APPDATA_REL/Playlist.txt"
     private const val DELETE_FILE_REL = "$APPDATA_REL/Delete.txt"
@@ -170,8 +180,29 @@ object DataFileUtils {
         return true
     }
 
-    fun saveMusicList(list: List<MusicBean>) {
-        try {
+    /**
+     * 主界面的歌曲列表只以本方法落盘（[MUSIC_FILE_REL]）。
+     *
+     * 历史上有第二条通路 `SpUtils.saveMusicList`，它把列表塞进偏好设置文件、而且
+     * 只保存 5 个字段（丢 bvid / author / coverUrl / duration），于是同一个列表出现
+     * "UI 读到的是全字段、播放服务读到的是残字段"的分裂。现在 SpUtils 一侧已经删除，
+     * 需要修改列表的代码请只调用本方法写入。
+     *
+     * @param allowEmpty 是否允许写入空列表。
+     *
+     * **默认不允许**：空列表绝大多数是"数据源暂时为空"而不是"用户清空了歌曲库"
+     * （例如 B 站音乐区里的条目全部 `isBilibili = true`，过滤后必然为空）。
+     * 一旦写进 `[]`，就等于把用户的整个歌曲库覆盖掉，而且 mtime 会刷新，
+     * 主界面还会把它当成有效缓存。确实需要清空时（用户主动清空）显式传 true。
+     *
+     * @return 是否真的写入了文件；被跳过的空列表也算成功（没有破坏任何数据）。
+     */
+    fun saveMusicList(list: List<MusicBean>, allowEmpty: Boolean = false): Boolean {
+        if (list.isEmpty() && !allowEmpty) {
+            AppLog.d(TAG, "拒绝用空列表覆盖歌曲列表（如确需清空请传 allowEmpty = true）")
+            return true
+        }
+        return try {
             val dir = relWrite(APPDATA_REL)
             if (!dir.exists()) dir.mkdirs()
             val arr = JSONArray()
@@ -181,23 +212,43 @@ object DataFileUtils {
             AtomicFileWriter.writeText(relWrite(MUSIC_FILE_REL), arr.toString())
         } catch (e: Exception) {
             AppLog.d(TAG, "保存歌曲列表失败: ${e.message}")
+            false
         }
     }
 
+    /**
+     * 读取主界面歌曲列表。
+     *
+     * 解析失败时**不**返回空列表：文件会被改名成 `music.txt.bad` 留档，
+     * 然后按"没有歌曲列表"处理。否则下一次 [saveMusicList] 会把用户
+     * 还能人工抢救的内容直接覆盖掉。
+     */
     fun loadMusicList(): List<MusicBean> {
         val list = mutableListOf<MusicBean>()
         try {
             val file = relRead(MUSIC_FILE_REL)
-            if (!file.exists()) return list
-            val jsonStr = BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).readText()
-            val arr = JSONArray(jsonStr)
-            for (i in 0 until arr.length()) {
-                list.add(jsonToMusicBean(arr.getJSONObject(i)))
+            if (file.isFile) {
+                val jsonStr = BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).readText()
+                val arr = JSONArray(jsonStr)
+                for (i in 0 until arr.length()) {
+                    list.add(jsonToMusicBean(arr.getJSONObject(i)))
+                }
             }
         } catch (e: Exception) {
             AppLog.d(TAG, "读取歌曲列表失败: ${e.message}")
+            backupCorruptFile(relRead(MUSIC_FILE_REL))
         }
         return list
+    }
+
+    /** 把损坏的数据文件改名留档，避免被后续写入覆盖。 */
+    private fun backupCorruptFile(file: File) {
+        if (!file.isFile) return
+        runCatching {
+            val backup = File(file.parentFile, file.name + ".bad")
+            if (backup.exists()) backup.delete()
+            file.renameTo(backup)
+        }.onFailure { AppLog.d(TAG, "备份损坏文件失败: ${it.message}") }
     }
 
     fun savePlaylists(playlists: List<PlaylistBean>) {

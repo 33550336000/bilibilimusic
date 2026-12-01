@@ -1,12 +1,13 @@
 package com.tilixibiesi.data
 
+import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 
 import android.app.Application
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppExecutors
+
 import java.io.File
 import java.nio.file.Files
 
@@ -18,6 +19,8 @@ object WebViewMetricsCleaner {
 
     private const val SHARED_PREFS_DIR = "shared_prefs"
 
+    private const val FILES_DIR = "files"
+
     val APP_PREFS = arrayOf(
         "MusicPlayerPrefs.xml",
         "app_settings.xml",
@@ -25,6 +28,14 @@ object WebViewMetricsCleaner {
     )
     private val KEEP = APP_PREFS.toSet()
 
+    /*
+     * 清理节奏的取值理由：
+     * WebView 的内核进程在 App 退到后台后还会继续写各自的 metrics/prefs 目录，
+     * 过早删除会被它重新写出来，所以采用"短间隔、多轮次、连续空转就停"的轮询：
+     * - FIRST_DELAY_MS 800ms：等 WebView 先写完第一波
+     * - INTERVAL_MS 3s + MAX_ROUNDS 24：最长盯 72 秒左右
+     * - IDLE_ROUNDS 4：连续 4 轮没东西可删就认为写完了，提前收工
+     */
     private const val INTERVAL_MS = 3_000L
     private const val MAX_ROUNDS = 24
     private const val IDLE_ROUNDS = 4
@@ -114,7 +125,28 @@ object WebViewMetricsCleaner {
                 continue
             }
             if (isSymlink(child)) continue
+            if (child.name == FILES_DIR) {
+                if (sweepFilesDir(child)) deleted = true
+                continue
+            }
             if (deleteNode(child)) deleted = true
+        }
+        return deleted
+    }
+
+    /**
+     * `files/` 里只有存储根标记（[PrefsManager.SWITCH_RECORD_FILE_NAME]）需要保住。
+     *
+     * 本类会把 `dataDir` 的子项整个删掉。用户切换过存储根之后，标记一旦被删，
+     * 下次启动会回落到默认根 `/sdcard/.Path`——用户会觉得数据凭空消失。
+     * 所以这里不整目录删，只删掉除标记以外的子项。
+     */
+    private fun sweepFilesDir(dir: File): Boolean {
+        val files = dir.listFiles() ?: return false
+        var deleted = false
+        for (f in files) {
+            if (f.name == PrefsManager.SWITCH_RECORD_FILE_NAME) continue
+            if (deleteNode(f)) deleted = true
         }
         return deleted
     }

@@ -1,6 +1,7 @@
 package com.tilixibiesi.util
 
 import android.app.Activity
+
 import java.lang.ref.WeakReference
 
 object ActivityTracker {

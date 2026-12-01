@@ -1,27 +1,27 @@
 package com.tilixibiesi.ui.page
-import com.tilixibiesi.util.AppLog
-import com.tilixibiesi.util.ToastUtils
-
-import com.tilixibiesi.data.SettingsStore
-import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.R
 import com.tilixibiesi.data.FootprintUtils
 import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.util.DialogHelper
-import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.ui.widget.HsvColorPicker
+import com.tilixibiesi.data.SettingsStore
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.service.VideoPlaybackService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.SettingsToggleDialogs
 import com.tilixibiesi.ui.StorageDialogs
+import com.tilixibiesi.ui.widget.HsvColorPicker
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
-import com.tilixibiesi.R
-import com.tilixibiesi.service.MusicPlayerService
-import com.tilixibiesi.service.VideoPlaybackService
+import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.ToastUtils
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -29,12 +29,28 @@ import android.text.TextWatcher
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
-import java.util.Locale
-import android.graphics.Typeface
 
+import java.util.Locale
+
+/**
+ * 主页面 5「设置」。功能按主题拆到同包的几个扩展文件里，本文件只剩装配与状态：
+ *
+ * | 文件 | 负责 |
+ * |---|---|
+ * | `SettingsPage.kt` | 控件绑定、分段折叠、开关/滑块区块的初始化 |
+ * | `SettingsPageApply.kt` | 把 [SpUtils] 里的值刷到界面上 |
+ * | `SettingsPageActions.kt` | 导出日志、选默认背景、恢复默认设置等动作 |
+ * | `SettingsPageWidgets.kt` | 可折叠卡片、悬浮标签、开关按钮等自定义控件 |
+ * | `SettingsPageLanguage.kt` | 语言选择与语言包下载 |
+ * | `SettingsPageNotification.kt` | 自定义通知测试 |
+ *
+ * 设置项的**真实存储**在 [SpUtils]（立即写文件），本页面只负责展示和触发修改。
+ * 需要"导出/恢复默认"的项还要同步登记到 [SettingsStore]，否则不会生效。
+ */
 class SettingsPage(base: Context) : BasePage(base) {
-    private val TAG = "SettingsPage"
     companion object {
+        private const val TAG = "SettingsPage"
+
         private const val CARD_CORNER_DP = 32f
         private const val CARD_BLUR_DP = 5f
 
@@ -311,6 +327,12 @@ class SettingsPage(base: Context) : BasePage(base) {
         }
     }
 
+    /**
+     * 初始化「开关类」设置项：音质、音量键切歌、底部导航、液态玻璃、点击特效等等。
+     *
+     * 每个开关都是同一个套路：取控件 → 按当前偏好设置文案 → 挂点击弹选择框。
+     * 真正的持久化在 [SettingsToggleDialogs] 里，这里只负责装配。
+     */
     private fun initSwitchSection() {
         val btnBiliAudioQuality = findViewById<Button>(R.id.btn_bili_audio_quality)!!
         toggleDialogs.updateBiliAudioQualityButtonText(btnBiliAudioQuality)
@@ -471,6 +493,12 @@ class SettingsPage(base: Context) : BasePage(base) {
         btnSwitchPlayMode.setOnClickListener { toggleDialogs.showSwitchPlayModeDialog(btnSwitchPlayMode) }
     }
 
+    /**
+     * 初始化「滑块类」设置项：字号、背景透明度、弹窗透明度等。
+     *
+     * 滑块的特点是拖动过程中要实时预览（改字号要立刻看到效果），但频繁落盘没有意义，
+     * 所以这里是"拖动只更新界面，松手才保存"，保存动作在 onStopTrackingTouch 里。
+     */
     private fun initSliderSection() {
         sbFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {

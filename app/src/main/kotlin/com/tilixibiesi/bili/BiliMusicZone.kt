@@ -1,20 +1,44 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.network.HttpUtils
-import com.tilixibiesi.util.AtomicFileWriter
-
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.AtomicFileWriter
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * B 站音乐区（首页「B 站音乐」数据源）。
+ *
+ * ## 为什么要"关键词 × 排序"组合翻页
+ * B 站搜索接口单个关键词最多只给很少的页，翻到底就没内容了。为了让列表能无限
+ * 往下滚，这里把 [KEYWORDS]（8 个）和 [ORDER_BY]（6 种排序）两两组合成
+ * [COMBO_COUNT] = 48 个"虚拟频道"，每个频道只取前 [PAGES_PER_COMBO] = 8 页，
+ * 于是总共 [MAX_PAGES] = 384 页。翻页编号到虚拟频道编号的换算是：
+ *
+ * ```
+ * comboIndex  = (pageIndex - 1) / PAGES_PER_COMBO
+ * pageInCombo = (pageIndex - 1) % PAGES_PER_COMBO + 1
+ * kwIndex     = comboIndex % KEYWORDS.size
+ * orderIndex  = comboIndex / KEYWORDS.size
+ * ```
+ *
+ * 全部频道翻完后 [nextRefreshStart] 会绕回第 1 页重新拉一遍，靠缓存 TTL
+ * （[CACHE_TTL_MS]，24 小时）过滤掉重复内容。
+ *
+ * ## 缓存
+ * 缓存文件是 `Appdata/bilibili/music_zone.json`，格式为
+ * `{"nextPage": N, "items": [...]}`。老版本直接存了一个裸 JSONArray，
+ * 没有 nextPage 字段——[loadCacheState] 两种格式都认，`nextPage` 按
+ * `items.length / PAGE_SIZE + 1` 反推。
+ */
 object BiliMusicZone {
 
     private const val TAG = "BiliMusicZone"
 
-    private const val ZONE_FILE_REL =
-        "system/axeron/long/Android/Appdata/bilibili/music_zone.json"
+    private const val ZONE_FILE_REL = AppPaths.APPDATA_REL + "/bilibili/music_zone.json"
 
     private const val PAGE_SIZE = 20
     private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L
@@ -51,41 +75,57 @@ object BiliMusicZone {
 
     fun loadCachedNextPage(): Int = loadCacheState().second
 
+    /**
+     * 读取缓存，返回 (歌曲列表, 下一页页码)。
+     * 文件不存在或解析失败时返回 (空列表, 1)，调用方据此决定是否重新拉取。
+     */
     private fun loadCacheState(): Pair<List<MusicBean>, Int> {
         val file = cacheFile()
         if (!file.exists()) return emptyList<MusicBean>() to 1
         return try {
-            val text = file.readText().trim()
-            val arr: JSONArray
-            var nextPage = 1
-            if (text.startsWith("{")) {
-                val root = JSONObject(text)
-                arr = root.optJSONArray("items") ?: JSONArray()
-                nextPage = root.optInt("nextPage", 1).coerceAtLeast(1)
-            } else {
-                arr = JSONArray(text)
-                nextPage = arr.length() / PAGE_SIZE + 1
-            }
-            val list = ArrayList<MusicBean>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val bvid = obj.optString("bvid", "")
-                if (bvid.isEmpty()) continue
-                list.add(
-                    MusicBean(obj.optString("title", ""), "").apply {
-                        isBilibili = true
-                        this.bvid = bvid
-                        author = obj.optString("author", "").ifEmpty { null }
-                        duration = obj.optInt("duration", 0)
-                        coverUrl = obj.optString("coverUrl", "").ifEmpty { null }
-                    }
-                )
-            }
-            list to nextPage
+            val (arr, nextPage) = readCacheDocument(file.readText().trim())
+            parseCachedItems(arr) to nextPage
         } catch (e: Exception) {
             AppLog.d(TAG, "读取音乐列表缓存失败: ${e.message}")
             emptyList<MusicBean>() to 1
         }
+    }
+
+    /**
+     * 兼容两种历史缓存格式，统一取出 items 数组与下一页页码。
+     *
+     * - 新格式：`{"nextPage": 12, "items": [...]}`，直接读字段
+     * - 老格式：裸数组 `[...]`，没有页码字段，按已缓存条数除以每页大小反推
+     */
+    private fun readCacheDocument(text: String): Pair<JSONArray, Int> {
+        if (!text.startsWith("{")) {
+            val legacy = JSONArray(text)
+            return legacy to (legacy.length() / PAGE_SIZE + 1)
+        }
+        val root = JSONObject(text)
+        val items = root.optJSONArray("items") ?: JSONArray()
+        val nextPage = root.optInt("nextPage", 1).coerceAtLeast(1)
+        return items to nextPage
+    }
+
+    /** 把缓存里的 JSON 对象逐条转成 [MusicBean]，缺 bvid 的条目直接跳过。 */
+    private fun parseCachedItems(arr: JSONArray): List<MusicBean> {
+        val list = ArrayList<MusicBean>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val bvid = obj.optString("bvid", "")
+            if (bvid.isEmpty()) continue
+            list.add(
+                MusicBean(obj.optString("title", ""), "").apply {
+                    isBilibili = true
+                    this.bvid = bvid
+                    author = obj.optString("author", "").ifEmpty { null }
+                    duration = obj.optInt("duration", 0)
+                    coverUrl = obj.optString("coverUrl", "").ifEmpty { null }
+                }
+            )
+        }
+        return list
     }
 
     fun fetchPage(pageIndex: Int, cookie: String = ""): List<MusicBean> {
@@ -197,12 +237,7 @@ object BiliMusicZone {
         }
     }
 
-    private fun normalizeCover(url: String): String? = when {
-        url.isEmpty() -> null
-        url.startsWith("//") -> "https:$url"
-        url.startsWith("http://") -> "https://" + url.removePrefix("http://")
-        else -> url
-    }
+    private fun normalizeCover(url: String): String? = BiliUrls.normalizeOrNull(url)
 
     private fun encode(s: String): String =
         try {

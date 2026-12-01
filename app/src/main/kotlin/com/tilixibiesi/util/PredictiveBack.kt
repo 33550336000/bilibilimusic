@@ -10,7 +10,18 @@ import android.window.OnBackInvokedDispatcher
 
 import java.util.WeakHashMap
 
+/**
+ * 拦截 Android 13+ 的"预测性返回"手势，让页面可以自己做返回动画。
+ *
+ * 每个需要处理的界面用 [TAG_PAGER] / [TAG_NOW_PLAYING] 之类的标签注册一个回调，
+ * 按栈的顺序（后注册的先处理）询问"这次返回你消费吗"。返回 true 表示已处理，
+ * 手势到此为止；都不处理则交还系统默认行为。
+ *
+ * Activity 销毁时必须 [clearAll]，否则会持有已销毁界面的引用。
+ */
 object PredictiveBack {
+
+    private const val TAG = "PredictiveBack"
 
     const val TAG_PAGER = "pager"
     const val TAG_NOW_PLAYING = "now_playing"
@@ -118,7 +129,7 @@ object PredictiveBack {
                 runCatching {
                     activity.onBackInvokedDispatcher
                         .unregisterOnBackInvokedCallback(callback)
-                }
+                }.onFailure { AppLog.d(TAG, "注销返回回调失败(tag=${tag}): ${it.message}") }
             }
         }
     }
@@ -134,7 +145,7 @@ object PredictiveBack {
             runCatching {
                 activity.onBackInvokedDispatcher
                     .unregisterOnBackInvokedCallback(callback)
-            }
+            }.onFailure { AppLog.d(TAG, "批量注销返回回调失败: ${it.message}") }
         }
     }
 }

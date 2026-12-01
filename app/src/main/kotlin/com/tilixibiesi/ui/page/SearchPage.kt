@@ -1,34 +1,33 @@
 package com.tilixibiesi.ui.page
 
+import com.tilixibiesi.R
+import com.tilixibiesi.bili.BiliDownloadManager
+import com.tilixibiesi.bili.BiliHistoryHelper
+import com.tilixibiesi.bili.BiliLoginHelper
+import com.tilixibiesi.bili.BiliSearchHelper
+import com.tilixibiesi.bili.BiliSubtitleHelper
+import com.tilixibiesi.bili.BiliSubtitleTrack
+import com.tilixibiesi.bili.BiliVideoGridAdapter
+import com.tilixibiesi.bili.BiliVideoPlayer
+import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.SearchHistoryStore
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.ui.BaseActivity
+import com.tilixibiesi.ui.MainPagerActivity
+import com.tilixibiesi.ui.adapter.MusicAdapter
+import com.tilixibiesi.ui.widget.DanmakuView
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
+import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ToastUtils
-
-import com.tilixibiesi.bili.BiliHistoryHelper
-import com.tilixibiesi.bili.BiliLoginHelper
-import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.model.BiliVideo
-import com.tilixibiesi.bili.BiliVideoPlayer
-import com.tilixibiesi.bili.BiliSearchHelper
-import com.tilixibiesi.bili.BiliDownloadManager
-import com.tilixibiesi.bili.BiliVideoGridAdapter
-import com.tilixibiesi.bili.BiliSubtitleHelper
-import com.tilixibiesi.bili.BiliSubtitleTrack
-import com.tilixibiesi.ui.widget.DanmakuView
-import com.tilixibiesi.ui.widget.LiquidGlassLayout
-import com.tilixibiesi.util.DialogHelper
-import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.WindowUtils
-import com.tilixibiesi.ui.adapter.MusicAdapter
-import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.SearchHistoryStore
-import com.tilixibiesi.data.DataFileUtils
-import com.tilixibiesi.ui.BaseActivity
-import com.tilixibiesi.ui.MainPagerActivity
-import com.tilixibiesi.R
 
 import android.app.AlertDialog
 import android.content.Context
@@ -63,9 +62,21 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * 主页面 3「搜索」：搜索歌曲、搜索 B 站视频、全屏播放、下载。
+ *
+ * 两套结果共用一个输入框，由设置项 `search_mode` 决定展示哪一种。
+ * 搜索结果是分页的（[currentPage] / [hasMorePage]），滚动到底部自动加载下一页；
+ * 命中的标题会过一遍 [DataFileUtils.loadBlockedWords] 做屏蔽词过滤。
+ *
+ * 页面里有一块"全屏视频层"，它叠在整个主界面之上而不是新建 Activity——
+ * 这样切到后台再回来时播放器不用重建。全屏状态会影响 [HorizontalPager] 的手势
+ * （见 [isVideoFullscreenActive] 与 MainPagerActivity 的 dragGuard）。
+ */
 class SearchPage(base: Context) : BasePage(base) {
 
     @Suppress("unused")
@@ -181,10 +192,14 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     override fun onDestroy() {
-
         runCatching { dismissSearchHistory() }
+            .onFailure { AppLog.d("SearchPage", "销毁时关闭搜索历史失败: ${it.message}") }
         runCatching { BiliVideoPlayer.stopCurrentVideo() }
-        if (::biliVideoAdapter.isInitialized) runCatching { biliVideoAdapter.shutdown() }
+            .onFailure { AppLog.d("SearchPage", "销毁时停止视频失败: ${it.message}") }
+        if (::biliVideoAdapter.isInitialized) {
+            runCatching { biliVideoAdapter.shutdown() }
+                .onFailure { AppLog.d("SearchPage", "销毁时释放视频适配器失败: ${it.message}") }
+        }
         super.onDestroy()
     }
 
@@ -339,6 +354,13 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
+    /**
+     * 装配搜索结果页里的全屏视频层。
+     *
+     * 这个层叠在主界面之上，包含 TextureView、标题、进度条、控制按钮和弹幕层。
+     * 真正的播放逻辑在 [BiliVideoPlayer] 里，这里只做"控件 → 播放器"的接线，
+     * 以及全屏状态下的沉浸式系统栏切换（通过 [BiliVideoPlayer.Callback] 回传）。
+     */
     private fun initFullscreenVideo() {
         val layout = findViewById<FrameLayout>(R.id.layout_fullscreen_video)!!
         val vv = findViewById<TextureView>(R.id.vv_fullscreen)!!
@@ -792,138 +814,312 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
+    /**
+     * 弹出"选择下载清晰度/字幕"对话框。
+     *
+     * 流程分三段，任何一段失败都只提示并中止，不抛异常：
+     * 1. 取视频详情（拿 cid、标题）
+     * 2. **并发**取播放地址与字幕轨道——两者互不依赖，串行会白白多等一个网络往返
+     * 3. 回主线程拼装勾选框并展示
+     *
+     * 勾选规则：视频最多选 1 个、音频最多选 1 个（互斥，选中新的自动取消旧的），
+     * 字幕可以多选。只选字幕也允许——那就是"只下载字幕"。
+     */
     private fun doShowDownloadQualityDialog(video: BiliVideo, cookie: String) {
-        val dialog = DialogHelper.createLoadingDialog(this, LanguageUtils.getString(this@SearchPage, R.string.loading_fetch_quality))
-        dialog.show()
+        val loading = DialogHelper.createLoadingDialog(
+            this, LanguageUtils.getString(this@SearchPage, R.string.loading_fetch_quality)
+        )
+        loading.show()
         AppExecutors.io.execute {
-            val detail = BiliSearchHelper.getVideoDetail(video.bvid, cookie) ?: run {
-                handler.post { dialog.dismiss(); ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.video_info_fail)) }
-                return@execute
-            }
-            val latch = CountDownLatch(2)
-            var urls: BiliSearchHelper.PlayUrlResult? = null
-            var subtitleTracks: List<BiliSubtitleTrack> = emptyList()
-            AppExecutors.io.execute {
-                try {
-                    urls = BiliSearchHelper.getPlayUrls(detail.bvid, detail.cid, cookie)
-                } finally { latch.countDown() }
-            }
-            AppExecutors.io.execute {
-                try {
-                    subtitleTracks = BiliSubtitleHelper.fetchTracks(detail.bvid, detail.cid, cookie)
-                } finally { latch.countDown() }
-            }
-            try { latch.await() } catch (_: InterruptedException) { AppLog.d(TAG, "等待并发请求被中断，继续使用已就绪的数据") }
-            val playUrls = urls ?: run {
-                handler.post { dialog.dismiss(); ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.quality_fetch_fail)) }
-                return@execute
-            }
-            handler.post {
-                dialog.dismiss()
-                data class QualityTag(val isVideo: Boolean, val index: Int, val description: String, val isSubtitle: Boolean = false)
-                val videoQualities = playUrls.videoQualities
-                val audioQualities = playUrls.audioQualities
-                val items = mutableListOf<Pair<String, QualityTag>>()
-                videoQualities.forEachIndexed { i, q -> items.add(LanguageUtils.getString(this@SearchPage, R.string.video_quality_format, q.description) to QualityTag(true, i, q.description)) }
-                if (audioQualities.isNotEmpty()) {
-                    items.add(LanguageUtils.getString(this@SearchPage, R.string.separator_audio) to QualityTag(false, -1, ""))
-                    audioQualities.forEachIndexed { i, q -> items.add(LanguageUtils.getString(this@SearchPage, R.string.audio_quality_format, q.description) to QualityTag(false, i, q.description)) }
+            val detail = BiliSearchHelper.getVideoDetail(video.bvid, cookie)
+            if (detail == null) {
+                handler.post {
+                    loading.dismiss()
+                    ToastUtils.show(
+                        this@SearchPage,
+                        LanguageUtils.getString(this@SearchPage, R.string.video_info_fail)
+                    )
                 }
-                items.add(LanguageUtils.getString(this@SearchPage, R.string.subtitle_separator) to QualityTag(false, -1, ""))
-                if (subtitleTracks.isEmpty()) {
-                    items.add(LanguageUtils.getString(this@SearchPage, R.string.subtitle_none) to QualityTag(false, -1, "", isSubtitle = true))
+                return@execute
+            }
+
+            val fetched = fetchPlayUrlsAndSubtitles(detail, cookie)
+            if (fetched == null) {
+                handler.post {
+                    loading.dismiss()
+                    ToastUtils.show(
+                        this@SearchPage,
+                        LanguageUtils.getString(this@SearchPage, R.string.quality_fetch_fail)
+                    )
+                }
+                return@execute
+            }
+
+            handler.post {
+                loading.dismiss()
+                showQualityChoices(detail, fetched, cookie)
+            }
+        }
+    }
+
+    /**
+     * 并发拉取播放地址与字幕轨道，任一失败返回 null。
+     *
+     * 播放地址是必需项（拿不到就没法下载），字幕是附加项（失败按空处理）。
+     * 用 [CountDownLatch] 等两路都返回后再继续，等价于一次 `awaitAll`；
+     * 被中断时保留已就绪的结果继续，不抛给上层。
+     */
+    private fun fetchPlayUrlsAndSubtitles(
+        detail: BiliSearchHelper.VideoDetail,
+        cookie: String
+    ): QualityChoices? {
+        val latch = CountDownLatch(2)
+        var urls: BiliSearchHelper.PlayUrlResult? = null
+        var subtitleTracks: List<BiliSubtitleTrack> = emptyList()
+
+        AppExecutors.io.execute {
+            try {
+                urls = BiliSearchHelper.getPlayUrls(detail.bvid, detail.cid, cookie)
+            } finally {
+                latch.countDown()
+            }
+        }
+        AppExecutors.io.execute {
+            try {
+                subtitleTracks = BiliSubtitleHelper.fetchTracks(detail.bvid, detail.cid, cookie)
+            } finally {
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await()
+        } catch (_: InterruptedException) {
+            AppLog.d(TAG, "等待并发请求被中断，继续使用已就绪的数据")
+        }
+
+        val playUrls = urls ?: return null
+        return QualityChoices(playUrls.videoQualities, playUrls.audioQualities, subtitleTracks)
+    }
+
+    /** 一次可见清晰度/字幕选择的结果集，避免在多个函数间传四个参数。 */
+    private class QualityChoices(
+        val videoQualities: List<BiliSearchHelper.QualityOption>,
+        val audioQualities: List<BiliSearchHelper.QualityOption>,
+        val subtitleTracks: List<BiliSubtitleTrack>
+    )
+
+    /** 勾选框上挂的数据。`index` 为 -1 表示这一行是分隔标题，不可点。 */
+    private class QualityTag(
+        val kind: QualityKind,
+        val index: Int,
+        val description: String
+    )
+
+    /** 一行勾选框属于哪一类。 */
+    private enum class QualityKind { VIDEO, AUDIO, SUBTITLE, HEADER }
+
+    /** 用户在对话框里的勾选状态。视频、音频各自单选，字幕可多选。 */
+    private class QualitySelection {
+        var videoIndex = -1
+        var audioIndex = -1
+        val subtitleIndices = mutableSetOf<Int>()
+    }
+
+    /** 在主线程拼装并展示选择对话框。 */
+    private fun showQualityChoices(
+        detail: BiliSearchHelper.VideoDetail,
+        choices: QualityChoices,
+        cookie: String
+    ) {
+        val rows = buildQualityRows(choices)
+        val selection = QualitySelection()
+        val checkBoxes = mutableListOf<CheckBox>()
+        // 预先声明，供勾选框回调内部互相引用（单选互斥需要回访其它勾选框）
+        lateinit var listenerFactory: (CheckBox, QualityTag) -> CompoundButton.OnCheckedChangeListener
+
+        listenerFactory = { cb, tag ->
+            CompoundButton.OnCheckedChangeListener { _, isChecked ->
+                if (isChecked) {
+                    selectTag(tag, selection, checkBoxes, listenerFactory)
                 } else {
-                    subtitleTracks.forEachIndexed { i, t ->
-                        items.add(
-                            LanguageUtils.getString(this@SearchPage, R.string.subtitle_option, t.displayName)
-                                to QualityTag(false, i, "", isSubtitle = true)
+                    unselectTag(tag, selection)
+                }
+            }
+        }
+
+        val dialogView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 8, 16, 8)
+        }
+        val fontColor = DialogHelper.fontColor(this)
+        for ((label, tag) in rows) {
+            val isHeader = tag.kind == QualityKind.HEADER
+            val cb = CheckBox(this).apply {
+                text = label
+                setTextColor(fontColor)
+                isEnabled = !isHeader
+                this.tag = tag
+                if (!isHeader) setOnCheckedChangeListener(listenerFactory(this, tag))
+            }
+            checkBoxes.add(cb)
+            dialogView.addView(cb)
+        }
+
+        val scrollView = ScrollView(this).apply { addView(dialogView) }
+        DialogHelper.createStyledDialog(activity,
+            AlertDialog.Builder(this)
+                .setTitle(R.string.quality_select_title)
+                .setView(scrollView)
+                .setPositiveButton(R.string.btn_ok) { _, _ ->
+                    if (selection.subtitleIndices.isNotEmpty()) {
+                        downloadSubtitles(
+                            detail.title,
+                            choices.subtitleTracks,
+                            selection.subtitleIndices.sorted(),
+                            cookie
                         )
                     }
+                    startDownload(detail.title, choices, selection)
                 }
-                var selectedVideoIndex = -1
-                var selectedAudioIndex = -1
-                val selectedSubtitleIndices = mutableSetOf<Int>()
-                val checkBoxes = mutableListOf<CheckBox>()
-                fun createListener(cb: CheckBox, tag: QualityTag): CompoundButton.OnCheckedChangeListener {
-                    return CompoundButton.OnCheckedChangeListener { _, isChecked ->
-                        if (!isChecked) {
-                            when {
-                                tag.isVideo -> selectedVideoIndex = -1
-                                tag.isSubtitle -> selectedSubtitleIndices.remove(tag.index)
-                                tag.index >= 0 -> selectedAudioIndex = -1
-                            }
-                            return@OnCheckedChangeListener
-                        }
-                        if (tag.isSubtitle) {
-                            selectedSubtitleIndices.add(tag.index)
-                            return@OnCheckedChangeListener
-                        }
-                        if (tag.isVideo) {
-                            if (selectedVideoIndex != -1) {
-                                for (prevCb in checkBoxes) {
-                                    val prevTag = prevCb.tag as? QualityTag ?: continue
-                                    if (prevTag.isVideo && prevTag.index == selectedVideoIndex) {
-                                        prevCb.setOnCheckedChangeListener(null); prevCb.isChecked = false
-                                        prevCb.setOnCheckedChangeListener(createListener(prevCb, prevTag)); break
-                                    }
-                                }
-                            }
-                            selectedVideoIndex = tag.index
-                        } else if (tag.index >= 0) {
-                            if (selectedAudioIndex != -1) {
-                                for (prevCb in checkBoxes) {
-                                    val prevTag = prevCb.tag as? QualityTag ?: continue
-                                    if (!prevTag.isVideo && prevTag.index == selectedAudioIndex) {
-                                        prevCb.setOnCheckedChangeListener(null); prevCb.isChecked = false
-                                        prevCb.setOnCheckedChangeListener(createListener(prevCb, prevTag)); break
-                                    }
-                                }
-                            }
-                            selectedAudioIndex = tag.index
-                        }
-                    }
-                }
-                val dialogView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 8, 16, 8) }
-                val fontColor = DialogHelper.fontColor(this)
-                for ((label, tag) in items) {
-                    val cb = CheckBox(this).apply {
-                        text = label; setTextColor(fontColor); isEnabled = tag.index != -1; this.tag = tag
-                        setOnCheckedChangeListener(createListener(this, tag))
-                    }
-                    checkBoxes.add(cb); dialogView.addView(cb)
-                }
-                val scrollView = ScrollView(this).apply { addView(dialogView) }
-                DialogHelper.createStyledDialog(activity,
-                    AlertDialog.Builder(this)
-                        .setTitle(R.string.quality_select_title)
-                        .setView(scrollView)
-                        .setPositiveButton(R.string.btn_ok) { _, _ ->
-                            if (selectedSubtitleIndices.isNotEmpty()) {
-                                downloadSubtitles(detail.title, subtitleTracks, selectedSubtitleIndices.sorted(), cookie)
-                            }
-                            when {
-                                selectedVideoIndex != -1 && selectedAudioIndex != -1 -> {
-                                    val vq = videoQualities[selectedVideoIndex]; val aq = audioQualities[selectedAudioIndex]
-                                    if (vq.videoUrl.isNullOrEmpty() || aq.audioUrl.isNullOrEmpty()) { ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.url_not_available)); return@setPositiveButton }
-                                    BiliDownloadManager.downloadVideoWithQuality(this, detail.title, vq.videoUrl, aq.audioUrl, "${vq.description}+${aq.description}")
-                                }
-                                selectedVideoIndex != -1 -> {
-                                    val vq = videoQualities[selectedVideoIndex]
-                                    if (vq.videoUrl.isNullOrEmpty()) { ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.video_url_not_available)); return@setPositiveButton }
-                                    BiliDownloadManager.downloadVideoWithQuality(this, detail.title, vq.videoUrl, "", vq.description)
-                                }
-                                selectedAudioIndex != -1 -> {
-                                    val aq = audioQualities[selectedAudioIndex]
-                                    if (aq.audioUrl.isNullOrEmpty()) { ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.audio_url_not_available)); return@setPositiveButton }
-                                    BiliDownloadManager.downloadAudioOnly(this, detail.title, aq.audioUrl, aq.description)
-                                }
-                                selectedSubtitleIndices.isEmpty() ->
-                                    ToastUtils.show(this@SearchPage, LanguageUtils.getString(this@SearchPage, R.string.select_at_least_one_quality))
-                            }
-                        }
-                        .setNegativeButton(R.string.btn_cancel, null)
+                .setNegativeButton(R.string.btn_cancel, null)
+        )
+    }
+
+    /**
+     * 把清晰度与字幕拍平成"显示文本 → 标签"的行列表。
+     * 分隔标题（视频/音频/字幕）也占一行，但在对话框里不可选中。
+     */
+    private fun buildQualityRows(choices: QualityChoices): List<Pair<String, QualityTag>> {
+        val rows = mutableListOf<Pair<String, QualityTag>>()
+        choices.videoQualities.forEachIndexed { i, q ->
+            rows.add(
+                LanguageUtils.getString(this, R.string.video_quality_format, q.description) to
+                    QualityTag(QualityKind.VIDEO, i, q.description)
+            )
+        }
+        if (choices.audioQualities.isNotEmpty()) {
+            rows.add(
+                LanguageUtils.getString(this, R.string.separator_audio) to
+                    QualityTag(QualityKind.HEADER, -1, "")
+            )
+            choices.audioQualities.forEachIndexed { i, q ->
+                rows.add(
+                    LanguageUtils.getString(this, R.string.audio_quality_format, q.description) to
+                        QualityTag(QualityKind.AUDIO, i, q.description)
                 )
             }
+        }
+        rows.add(
+            LanguageUtils.getString(this, R.string.subtitle_separator) to
+                QualityTag(QualityKind.HEADER, -1, "")
+        )
+        if (choices.subtitleTracks.isEmpty()) {
+            rows.add(
+                LanguageUtils.getString(this, R.string.subtitle_none) to
+                    QualityTag(QualityKind.HEADER, -1, "")
+            )
+        } else {
+            choices.subtitleTracks.forEachIndexed { i, t ->
+                rows.add(
+                    LanguageUtils.getString(this, R.string.subtitle_option, t.displayName) to
+                        QualityTag(QualityKind.SUBTITLE, i, "")
+                )
+            }
+        }
+        return rows
+    }
+
+    /**
+     * 处理"勾上某一行"。
+     *
+     * 视频和音频是单选：勾新的之前要把同类旧的那个程序化取消。
+     * 取消时会触发它的监听器、进而错误地清空 selection，所以这里必须先摘掉
+     * 监听器再改 `isChecked`，改完再把监听器挂回去——这就是 [listenerFactory]
+     * 需要能自我引用的原因。
+     */
+    private fun selectTag(
+        tag: QualityTag,
+        selection: QualitySelection,
+        checkBoxes: List<CheckBox>,
+        listenerFactory: (CheckBox, QualityTag) -> CompoundButton.OnCheckedChangeListener
+    ) {
+        when (tag.kind) {
+            QualityKind.SUBTITLE -> selection.subtitleIndices.add(tag.index)
+            QualityKind.VIDEO -> {
+                deselectPrevious(QualityKind.VIDEO, selection.videoIndex, checkBoxes, listenerFactory)
+                selection.videoIndex = tag.index
+            }
+            QualityKind.AUDIO -> {
+                deselectPrevious(QualityKind.AUDIO, selection.audioIndex, checkBoxes, listenerFactory)
+                selection.audioIndex = tag.index
+            }
+            QualityKind.HEADER -> Unit
+        }
+    }
+
+    /** 处理"取消勾选某一行"。 */
+    private fun unselectTag(tag: QualityTag, selection: QualitySelection) {
+        when (tag.kind) {
+            QualityKind.VIDEO -> selection.videoIndex = -1
+            QualityKind.AUDIO -> selection.audioIndex = -1
+            QualityKind.SUBTITLE -> selection.subtitleIndices.remove(tag.index)
+            QualityKind.HEADER -> Unit
+        }
+    }
+
+    /** 把同类中上一个被勾选的行静默取消勾选。 */
+    private fun deselectPrevious(
+        kind: QualityKind,
+        previousIndex: Int,
+        checkBoxes: List<CheckBox>,
+        listenerFactory: (CheckBox, QualityTag) -> CompoundButton.OnCheckedChangeListener
+    ) {
+        if (previousIndex == -1) return
+        for (cb in checkBoxes) {
+            val tag = cb.tag as? QualityTag ?: continue
+            if (tag.kind != kind || tag.index != previousIndex) continue
+            cb.setOnCheckedChangeListener(null)
+            cb.isChecked = false
+            cb.setOnCheckedChangeListener(listenerFactory(cb, tag))
+            return
+        }
+    }
+
+    /** 按勾选结果发起下载；什么都没选时提示用户。 */
+    private fun startDownload(
+        title: String,
+        choices: QualityChoices,
+        selection: QualitySelection
+    ) {
+        val video = choices.videoQualities.getOrNull(selection.videoIndex)
+        val audio = choices.audioQualities.getOrNull(selection.audioIndex)
+        when {
+            video != null && audio != null -> {
+                if (video.videoUrl.isNullOrEmpty() || audio.audioUrl.isNullOrEmpty()) {
+                    ToastUtils.show(this, LanguageUtils.getString(this, R.string.url_not_available))
+                    return
+                }
+                BiliDownloadManager.downloadVideoWithQuality(
+                    this, title, video.videoUrl, audio.audioUrl,
+                    "${video.description}+${audio.description}"
+                )
+            }
+            video != null -> {
+                if (video.videoUrl.isNullOrEmpty()) {
+                    ToastUtils.show(this, LanguageUtils.getString(this, R.string.video_url_not_available))
+                    return
+                }
+                BiliDownloadManager.downloadVideoWithQuality(this, title, video.videoUrl, "", video.description)
+            }
+            audio != null -> {
+                if (audio.audioUrl.isNullOrEmpty()) {
+                    ToastUtils.show(this, LanguageUtils.getString(this, R.string.audio_url_not_available))
+                    return
+                }
+                BiliDownloadManager.downloadAudioOnly(this, title, audio.audioUrl, audio.description)
+            }
+            selection.subtitleIndices.isEmpty() ->
+                ToastUtils.show(this, LanguageUtils.getString(this, R.string.select_at_least_one_quality))
         }
     }
 

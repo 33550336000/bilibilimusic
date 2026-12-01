@@ -46,6 +46,18 @@ object DialogHelper {
         }
     }
 
+    /**
+     * 创建符合本项目视觉风格的 [AlertDialog]。
+     *
+     * 统一处理了所有弹窗的外观：透明窗口背景、圆角卡片背景、字体颜色/字号、
+     * 可选的整体加粗斜体、以及列表项文字颜色。
+     *
+     * 三个布尔参数是历史遗留的"逐层加需求"痕迹：
+     * - [makeMessageBoldItalic] 只作用于 message 文本
+     * - [boldItalicAllViews] 作用于整棵视图树
+     * - [overrideListViewItemColors] 专门给带 ListView 的弹窗改列表文字颜色
+     * 一般直接调无参版本即可，需要特殊外观时才传。
+     */
     @SuppressLint("DiscouragedApi")
     fun createStyledDialog(
         activity: Activity,

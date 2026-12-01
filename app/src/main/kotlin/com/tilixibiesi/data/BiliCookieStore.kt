@@ -1,12 +1,14 @@
 package com.tilixibiesi.data
 
-import android.content.Context
 import com.tilixibiesi.util.AtomicFileWriter
+
+import android.content.Context
+
 import java.io.File
 
 object BiliCookieStore {
 
-    private const val COOKIE_DIR_REL = "system/axeron/long/Android/Appdata/cookie"
+    private const val COOKIE_DIR_REL = AppPaths.COOKIE_DIR_REL
 
     private const val COOKIE_FILE_REL = "$COOKIE_DIR_REL/bilibili.txt"
 

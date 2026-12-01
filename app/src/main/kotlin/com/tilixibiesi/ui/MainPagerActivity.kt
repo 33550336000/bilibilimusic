@@ -1,21 +1,12 @@
 package com.tilixibiesi.ui
 
 import com.tilixibiesi.R
-
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.view.MotionEvent
-import android.content.res.Configuration
-import android.os.Build
-import android.os.Bundle
-import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
-import android.widget.ImageView
-import android.widget.FrameLayout
-import com.tilixibiesi.data.AppPermissionsBridge
 import com.tilixibiesi.bili.BiliLoginHelper
+import com.tilixibiesi.data.AppBackgroundListener
+import com.tilixibiesi.data.AppPermissionsBridge
+import com.tilixibiesi.data.ClickFxManager
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.ui.page.BasePage
 import com.tilixibiesi.ui.page.MePage
 import com.tilixibiesi.ui.page.PageHost
@@ -23,9 +14,6 @@ import com.tilixibiesi.ui.page.PlaylistPage
 import com.tilixibiesi.ui.page.SearchPage
 import com.tilixibiesi.ui.page.SettingsPage
 import com.tilixibiesi.ui.page.SongsPage
-import com.tilixibiesi.data.ClickFxManager
-import com.tilixibiesi.data.AppBackgroundListener
-import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.ui.widget.ClickFxOverlay
 import com.tilixibiesi.ui.widget.HorizontalPager
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
@@ -33,6 +21,32 @@ import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.WindowUtils
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+
+/**
+ * 应用主界面：一个横向翻页容器，装着五个 [BasePage]（歌单 / 歌曲 / 搜索 / 我的 / 设置）。
+ *
+ * 这个 Activity 只负责"框架"：
+ * - 创建并持有五个页面实例，通过 [PageHost] 把切页、请求权限、startActivityForResult
+ *   等能力转交给页面
+ * - 维护背景层（[backgroundLayer]）、悬浮播放条、点击特效层等跨页面共用的视图
+ * - 处理 VideoPlayer 全屏时的返回键拦截
+ *
+ * 各页面自己的 UI 与逻辑都在 `ui/page/` 下，这里不要写业务代码。
+ *
+ * 页面下标见 [PAGE_PLAYLIST] 等常量；外部跳转到某个页面时用
+ * [EXTRA_TARGET_PAGE] 传下标即可。
+ */
 class MainPagerActivity : BaseActivity(), PageHost {
 
     companion object {

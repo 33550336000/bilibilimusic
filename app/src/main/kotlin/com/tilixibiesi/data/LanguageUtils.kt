@@ -1,8 +1,9 @@
 package com.tilixibiesi.data
 
-import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
+import org.json.JSONObject
 
 import android.app.Activity
 import android.content.Context
@@ -10,16 +11,35 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
-import org.json.JSONObject
+
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+/**
+ * 多语言支持。语言包不是编译进 APK 的 res，而是从服务器按需下载的 JSON。
+ *
+ * ## 为什么这么做
+ * 项目要支持 60+ 种语言，若全部打成 res/values-xx 会让 APK 体积翻几倍，而且每次
+ * 改一句翻译都要重新发版。所以改成：内置简体中文作为兜底，其它语言在用户第一次
+ * 选中时下载 `{code}.json` 到 `language/` 目录，进程启动时读进内存映射。
+ *
+ * ## 两层替换
+ * 1. **拿字符串时**：所有代码都用 [getString] 而不是 `context.getString`。
+ *    它先查内存映射（按 string 资源名匹配），查不到才回落到内置 res。
+ * 2. **inflate 布局时**：[com.tilixibiesi.ui.LocalizedViewFactory] 钩住
+ *    LayoutInflater，把 XML 里的 `android:text` / `hint` / `contentDescription`
+ *    也过一遍 [lookupOverlay]，这样布局文件里写死的中文也能被替换。
+ *
+ * ## 与系统语言无关
+ * 用户选择的语言存在偏好设置的 `app_language` 键里，空串表示跟随系统。
+ * 切换时通过 [wrapContext] 给 Activity 包一层配置好的 Context，并广播
+ * [ACTION_LANGUAGE_UPDATED] 让所有已打开的界面 recreate。
+ */
 object LanguageUtils {
 
     private const val TAG = "LanguageUtils"
 
-    private const val PREFS_NAME = "language_prefs"
     private const val KEY_LANGUAGE = "app_language"
     const val FOLLOW_SYSTEM = ""
 
@@ -27,7 +47,7 @@ object LanguageUtils {
 
     private const val LANG_BASE_URL = "https://language.tibao.dpdns.org/"
 
-    const val LANG_DIR_REL = "system/axeron/long/Android/language/"
+    const val LANG_DIR_REL = AppPaths.LANG_DIR_REL
 
     @Volatile
     var currentLanguageMap: Map<String, String>? = null
@@ -266,6 +286,14 @@ object LanguageUtils {
         return resolveSystemLanguageCode()
     }
 
+    /**
+     * 把系统 Locale 映射到本项目支持的语言代码，映射不到返回 null（走内置中文）。
+     *
+     * 分三步，顺序不能反：
+     * 1. 先看是不是"地区变体"（如 `zh-HK` 要优先于 `zh-TW`）
+     * 2. 再看语言主体（`zh` 还要再分简繁）
+     * 3. 都没有就返回 null
+     */
     private fun resolveSystemLanguageCode(): String? {
         val locale = systemLocale() ?: return null
         resolveRegionalVariant(locale)?.let { return it }
@@ -394,18 +422,15 @@ object LanguageUtils {
     }
 
     fun saveLanguage(context: Context, languageCode: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        PrefsManager.language()
             .edit()
             .putString(KEY_LANGUAGE, languageCode)
             .apply()
         refreshLanguageMap(context)
     }
 
-    fun getLanguage(context: Context): String {
-        val lang = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_LANGUAGE, FOLLOW_SYSTEM) ?: FOLLOW_SYSTEM
-        return lang
-    }
+    fun getLanguage(context: Context): String =
+        PrefsManager.language().getString(KEY_LANGUAGE, FOLLOW_SYSTEM) ?: FOLLOW_SYSTEM
 
     fun wrapContext(context: Context): Context {
         refreshLanguageMap(context)
@@ -432,8 +457,8 @@ object LanguageUtils {
             return res
         }
     }
-fun setAppLanguage(activity: Activity, languageCode: String) {
-    saveLanguage(activity, languageCode)
-    activity.recreate()
-}
+    fun setAppLanguage(activity: Activity, languageCode: String) {
+        saveLanguage(activity, languageCode)
+        activity.recreate()
+    }
 }

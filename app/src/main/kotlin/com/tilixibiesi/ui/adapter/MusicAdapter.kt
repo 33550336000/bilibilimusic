@@ -1,10 +1,11 @@
 package com.tilixibiesi.ui.adapter
-import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.R
+import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.data.DataFileUtils
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.ViewUtils
-import com.tilixibiesi.R
 
 import android.content.Context
 import android.graphics.Color
@@ -15,16 +16,18 @@ import android.widget.BaseAdapter
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import com.tilixibiesi.bili.BiliCoverLoader
 
 class MusicAdapter(
     private val context: Context,
     private val musicList: MutableList<MusicBean>
 ) : BaseAdapter() {
-    private val TAG = "MusicAdapter"
+
+    companion object {
+        private const val TAG = "MusicAdapter"
+    }
+
     var showMoveButton: Boolean = false
     var onMoveClickListener: OnMoveClickListener? = null
-    var onItemLongClickListener: OnItemLongClickListener? = null
     var onAddToPlaylistClickListener: OnAddToPlaylistClickListener? = null
     var onDeleteClickListener: OnDeleteClickListener? = null
     var showAddButton: Boolean = true
@@ -61,6 +64,13 @@ class MusicAdapter(
     override fun getItem(position: Int): Any = musicList[position]
     override fun getItemId(position: Int): Long = position.toLong()
 
+    /**
+     * 渲染一行歌曲。标准 ViewHolder 复用写法，每行按设置项决定显示哪些按钮：
+     * 序号/封面、歌名、作者、加入歌单、删除、移动。
+     *
+     * 主题色（字体颜色/字号）每次 `notifyDataSetChanged` 后重新读取一次，
+     * 因为用户可能在设置页改了字号再切回来。
+     */
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         var view = convertView
         val holder: ViewHolder
@@ -160,10 +170,6 @@ class MusicAdapter(
 
     interface OnMoveClickListener {
         fun onMoveClick(position: Int, musicBean: MusicBean)
-    }
-
-    interface OnItemLongClickListener {
-        fun onItemLongClick(position: Int, musicBean: MusicBean)
     }
 
     interface OnAddToPlaylistClickListener {

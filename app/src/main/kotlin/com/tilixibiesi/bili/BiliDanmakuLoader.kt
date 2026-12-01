@@ -1,8 +1,7 @@
 package com.tilixibiesi.bili
 
-import com.tilixibiesi.util.AppLog
-
 import com.tilixibiesi.network.HttpUtils
+import com.tilixibiesi.util.AppLog
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

@@ -10,6 +10,13 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * App 内共享的后台线程池，替代散落的 `Thread{}.start()`。
+ *
+ * 线程数按 CPU 核数缩放（核心 4~12、上限 8~24），队列 256，全部是守护线程，
+ * 这样主进程结束时不会被后台任务拖住。网络请求、文件读写、封面解码都提交到 [io]；
+ * 需要结果回到主线程时由调用方自己 `handler.post`。
+ */
 object AppExecutors {
 
     private const val TAG = "AppExecutors"

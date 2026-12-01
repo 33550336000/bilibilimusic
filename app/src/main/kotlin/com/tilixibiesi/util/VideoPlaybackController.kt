@@ -2,6 +2,8 @@ package com.tilixibiesi.util
 
 object VideoPlaybackController {
 
+    private const val TAG = "VideoPlaybackController"
+
     interface Target {
         fun isPlaying(): Boolean
         fun pause()
@@ -30,20 +32,24 @@ object VideoPlaybackController {
 
     fun pause() {
         runCatching { target?.pause() }
+            .onFailure { AppLog.d(TAG, "暂停视频失败: ${it.message}") }
     }
 
     fun resume() {
         runCatching { target?.resume() }
+            .onFailure { AppLog.d(TAG, "恢复视频失败: ${it.message}") }
     }
 
     fun isPlaying(): Boolean = runCatching { target?.isPlaying() == true }.getOrDefault(false)
 
     fun switchPrevious() {
         runCatching { target?.switchPrevious() }
+            .onFailure { AppLog.d(TAG, "切上一个视频失败: ${it.message}") }
     }
 
     fun switchNext() {
         runCatching { target?.switchNext() }
+            .onFailure { AppLog.d(TAG, "切下一个视频失败: ${it.message}") }
     }
 
     fun getPosition(): Int = runCatching { target?.getPosition() ?: 0 }.getOrDefault(0)
@@ -52,5 +58,6 @@ object VideoPlaybackController {
 
     fun seekTo(positionMs: Int) {
         runCatching { target?.seekTo(positionMs) }
+            .onFailure { AppLog.d(TAG, "视频跳转失败(${positionMs}ms): ${it.message}") }
     }
 }

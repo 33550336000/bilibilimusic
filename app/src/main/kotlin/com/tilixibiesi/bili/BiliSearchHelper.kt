@@ -1,12 +1,25 @@
 package com.tilixibiesi.bili
-import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.model.BiliVideo
-
-import android.text.Html
+import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
 import org.json.JSONObject
+
+import android.text.Html
+
 import java.net.URLEncoder
 
+/**
+ * B 站 Web 接口的读取封装：搜索、视频详情、播放地址。
+ *
+ * 接口本身是公开的 `api.bilibili.com`，但有两道坎：
+ * 1. **风控**：必须带 Referer/UA，高频请求会返回 412。失败一律交给
+ *    [BiliRateLimit] 记账，进入限流状态后调用方会跳过请求直接用缓存。
+ * 2. **地址形态不统一**：`pic`/`durl`/`baseUrl` 里可能是 `//` 开头的协议相对地址、
+ *    可能是 `http://`、可能带 `@480w.webp` 缩放后缀，统一走 [BiliUrls] 规整。
+ *
+ * 所有方法都是同步阻塞的，必须在后台线程调用。
+ * 未登录也能搜到视频，但拿不到高清晰度播放地址（只能拿到 360P）。
+ */
 object BiliSearchHelper {
     private const val TAG = "BiliSearchHelper"
     private const val AUDIO_RESOLVE_TIMEOUT_MS = 8_000
@@ -137,11 +150,7 @@ object BiliSearchHelper {
         }
     }
 
-    private fun normalizeUrl(u: String): String = when {
-        u.startsWith("//") -> "https:$u"
-        u.startsWith("http://") -> "https://" + u.removePrefix("http://")
-        else -> u
-    }
+    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
     fun searchVideosPage(
         keyword: String,

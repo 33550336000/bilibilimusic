@@ -12,13 +12,13 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.ui.widget.SquareLayout
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ViewUtils
-import com.tilixibiesi.ui.widget.SquareLayout
 
 import android.content.Context
 import android.content.res.Configuration
@@ -39,14 +39,22 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+
 import java.util.Locale
 
+/**
+ * 「正在播放」全屏页。由 [com.tilixibiesi.ui.page.SongsPage] 懒加载创建并持有。
+ *
+ * 组件刻意不直接操作播放器：所有播放/暂停/切歌/拖动都由 [Commands] 回调给
+ * 宿主页面，再由宿主转成 [com.tilixibiesi.service.MusicPlayerService] 的命令。
+ * 这样这个页面只关心"长什么样"和"手势怎么走"，不关心播放器状态从哪来。
+ *
+ * 页面由两个可横向切换的 Pane 组成（播放器 / 歌词），[ANIM_MS] 是切换动画时长。
+ */
 class NowPlayingPage(
     private val activity: android.app.Activity,
     private val commands: Commands
 ) {
-    private val TAG = "NowPlayingPage"
-
     interface Commands {
         fun onPlayPause()
         fun onPrev()
@@ -55,6 +63,8 @@ class NowPlayingPage(
     }
 
     companion object {
+        private const val TAG = "NowPlayingPage"
+
         private const val ANIM_MS = 220L
 
         private const val BLUR_SAMPLE_WIDTH = 40
@@ -217,6 +227,13 @@ class NowPlayingPage(
         applyOrientationLayout(landscape)
     }
 
+    /**
+     * 按横竖屏重排「正在播放」页。
+     *
+     * 竖屏是"封面在上、信息在下"的纵向堆叠；横屏改成左右两栏（左封面右信息+控制），
+     * 并把封面尺寸改成按高度比例缩放，避免横屏时封面把控制栏挤出屏幕。
+     * 所有尺寸都用比例/比例因子表达，因此不需要为不同屏幕写 dp 特例。
+     */
     private fun applyOrientationLayout(landscape: Boolean) {
         if (landscape) {
             npContent.orientation = LinearLayout.HORIZONTAL

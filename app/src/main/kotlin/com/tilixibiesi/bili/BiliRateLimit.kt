@@ -1,8 +1,9 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.StoragePaths
-import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.AtomicFileWriter
 
 import java.io.File
 
@@ -10,7 +11,7 @@ object BiliRateLimit {
 
     private const val TAG = "BiliRateLimit"
 
-    private const val FILE_REL = "system/axeron/long/Android/Appdata/cookie/state/state.txt"
+    private const val FILE_REL = AppPaths.COOKIE_DIR_REL + "/state/state.txt"
 
     const val TEXT_OK = "0"
 

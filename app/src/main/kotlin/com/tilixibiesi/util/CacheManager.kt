@@ -1,5 +1,6 @@
 package com.tilixibiesi.util
 
+import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliApiHelper
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliCoverLoader
@@ -9,10 +10,10 @@ import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.R
+import org.json.JSONObject
 
 import android.content.Context
-import org.json.JSONObject
+
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -72,9 +73,8 @@ class CacheManager {
     fun startBackgroundCache(musicBean: MusicBean, context: Context, audioUrl: String) {
         if (!SpUtils.isAutoCacheEnabled(context)) return
         if (audioUrl.isEmpty() || !audioUrl.startsWith("http")) return
-        if (musicBean.isDownloaded && musicBean.localPath != null &&
-            File(musicBean.localPath!!).exists()
-        ) return
+        val cachedPath = musicBean.localPath
+        if (musicBean.isDownloaded && cachedPath != null && File(cachedPath).exists()) return
         synchronized(downloadingKeys) {
             if (!downloadingKeys.add(musicBean.musicName)) return
         }
@@ -179,7 +179,7 @@ class CacheManager {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             )
             conn.setRequestProperty("Accept", "*/*")
-            if (BiliApiHelper.isBiliUrl(url)) {
+            if (BiliApiHelper.needsBiliHeaders(url)) {
                 conn.setRequestProperty("Referer", "https://www.bilibili.com/")
                 conn.setRequestProperty("Origin", "https://www.bilibili.com")
             }
@@ -224,10 +224,10 @@ class CacheManager {
         if (bvid == null && musicBean.coverUrl.isNullOrEmpty()) return
         val baseName = baseNameOf(musicBean)
 
-        val coverUrl = BiliCoverLoader.highestQualityUrl(
-            musicBean.coverUrl?.takeIf { it.isNotEmpty() }
-                ?: BiliSearchHelper.getVideoDetail(bvid!!)?.coverUrl.orEmpty()
-        )
+        val cachedCover = musicBean.coverUrl?.takeIf { it.isNotEmpty() }
+        val remoteCover = cachedCover
+            ?: bvid?.let { BiliSearchHelper.getVideoDetail(it)?.coverUrl }.orEmpty()
+        val coverUrl = BiliCoverLoader.highestQualityUrl(remoteCover)
         if (coverUrl.isEmpty()) return
 
         val dir = AppPaths.biliCoverDir()

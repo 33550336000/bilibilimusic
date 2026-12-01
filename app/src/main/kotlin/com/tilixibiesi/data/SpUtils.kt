@@ -1,20 +1,33 @@
 package com.tilixibiesi.data
 
-import com.tilixibiesi.util.AppLog
-import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.os.Build
-import org.json.JSONArray
-import org.json.JSONObject
+
+import java.io.File
+/**
+ * 全部**应用设置项**的读写门面（名字沿用自早期用 SharedPreferences 的时期）。
+ *
+ * 每个设置项一对方法：`getXxx(context)` 带默认值，`saveXxx(context, v)` 写入。
+ * 底层不是 SharedPreferences，而是 [PrefsManager] 提供的 JSON 文件（见 [RootPrefs]）；
+ * `context` 参数只是为了调用点统一，绝大多数方法并不会真的用它。
+ *
+ * ## 加新设置项的步骤
+ * 1. 在这里加一个 `KEY_*` 常量
+ * 2. 加 get/save 一对方法，get 一定给默认值（老版本配置文件里没有这个键）
+ * 3. 如果要支持"导出/恢复默认设置"，再去 [SettingsStore] 的
+ *    `saveToFile` / `applyJson` 里各加一行映射
+ *
+ * ## 注意
+ * 歌曲列表**不在这里**，已统一到 `DataFileUtils.saveMusicList/loadMusicList`。
+ * 旧版把列表写在偏好设置 `music_list` 键里的格式已不再支持（v14 起停用迁移）。
+ */
 object SpUtils {
 
     private const val TAG = "SpUtils"
-    private const val PREFS_NAME = "MusicPlayerPrefs"
-    private const val KEY_MUSIC_LIST = "music_list"
     private const val KEY_CURRENT_MUSIC_NAME = "current_music_name"
     private const val KEY_IS_PLAYING = "is_playing"
     private const val KEY_PLAY_MODE = "play_mode"
@@ -42,7 +55,6 @@ object SpUtils {
     private const val KEY_CLICK_FX_ENABLED = "click_fx_enabled"
     private const val KEY_APP_ORIENTATION = "app_orientation"
     private const val KEY_COLLAPSED_SECTIONS = "collapsed_sections"
-    private const val KEY_STORAGE_ROOT = "storage_root"
     private const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
     private const val KEY_VIDEO_NOTIFY_PROGRESS = "video_notify_progress"
     const val AUDIO_FOCUS_CALL_LEVEL = 0
@@ -51,47 +63,9 @@ object SpUtils {
 
     const val DEFAULT_FONT_COLOR = "#1A1B21"
 
-    private fun getSp(context: Context): SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun saveMusicList(context: Context, list: List<MusicBean>) {
-        if (list.isEmpty()) return
-        try {
-            val jsonArray = JSONArray()
-            for (bean in list) {
-                val json = JSONObject()
-                json.put("musicName", bean.musicName)
-                json.put("musicUrl", bean.musicUrl)
-                json.put("localPath", bean.localPath ?: "")
-                json.put("isDownloaded", bean.isDownloaded)
-                json.put("isPlaying", bean.isPlaying)
-                jsonArray.put(json)
-            }
-            getSp(context).edit().putString(KEY_MUSIC_LIST, jsonArray.toString()).apply()
-        } catch (e: Exception) {
-            AppLog.d(TAG, "保存歌曲列表失败: ${e.message}")
-        }
-    }
-
-    fun getMusicList(context: Context): List<MusicBean> {
-        val list = mutableListOf<MusicBean>()
-        try {
-            val jsonStr = getSp(context).getString(KEY_MUSIC_LIST, "") ?: ""
-            if (jsonStr.isEmpty()) return list
-            val jsonArray = JSONArray(jsonStr)
-            for (i in 0 until jsonArray.length()) {
-                val json = jsonArray.getJSONObject(i)
-                val bean = MusicBean(json.getString("musicName"), json.getString("musicUrl"))
-                bean.localPath = json.getString("localPath").ifEmpty { null }
-                bean.isDownloaded = json.getBoolean("isDownloaded")
-                bean.isPlaying = json.getBoolean("isPlaying")
-                list.add(bean)
-            }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "读取歌曲列表失败: ${e.message}")
-        }
-        return list
-    }
+    /** 偏好读写统一走 [PrefsManager]；context 参数只是为了保持调用点签名一致，实际未使用。 */
+    private fun getSp(@Suppress("UNUSED_PARAMETER") context: Context?): Prefs =
+        PrefsManager.main()
 
     fun savePlayState(context: Context, musicName: String?, isPlaying: Boolean) {
         getSp(context).edit()
@@ -210,12 +184,6 @@ object SpUtils {
         getSp(context).edit().putStringSet(KEY_COLLAPSED_SECTIONS, sections).apply()
     }
 
-    fun saveStorageRoot(context: Context, root: String) {
-        getSp(context).edit().putString(KEY_STORAGE_ROOT, root).apply()
-    }
-    fun getStorageRoot(context: Context): String? =
-        getSp(context).getString(KEY_STORAGE_ROOT, null)
-
     fun clearAll(context: Context) {
         val defaultBg = getDefaultBackgroundPath(context)
         getSp(context).edit().clear().apply()
@@ -229,11 +197,9 @@ object SpUtils {
     }
 
     fun getVolumeKeySwitch(context: Context): Boolean =
-        context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-            .getBoolean("volume_key_switch", false)
+        getSp(context).getBoolean("volume_key_switch", false)
     fun saveVolumeKeySwitch(context: Context, enabled: Boolean) {
-        context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-            .edit().putBoolean("volume_key_switch", enabled).apply()
+        getSp(context).edit().putBoolean("volume_key_switch", enabled).apply()
     }
 
     fun saveSearchButtonPosition(context: Context, x: Float, y: Float) {
@@ -244,8 +210,15 @@ object SpUtils {
     fun getSearchButtonY(context: Context): Float =
         getSp(context).getFloat("search_btn_y", -1f)
 
+    /**
+     * 默认背景只存**文件名**（如 `default_background.jpg`），不存绝对路径。
+     *
+     * 绝对路径绑死了当时的存储根：用户换根之后它会指向旧目录（图就"没了"），
+     * 导出到别的设备上也还原不了。解析统一走 [AppPaths.defaultBackgroundDir]。
+     */
     fun saveDefaultBackgroundPath(context: Context, path: String) {
-        getSp(context).edit().putString(KEY_DEFAULT_BACKGROUND, path).apply()
+        val name = if (path.contains('/')) File(path).name else path
+        getSp(context).edit().putString(KEY_DEFAULT_BACKGROUND, name).apply()
     }
     fun getDefaultBackgroundPath(context: Context): String =
         getSp(context).getString(KEY_DEFAULT_BACKGROUND, "") ?: ""
@@ -339,5 +312,5 @@ object SpUtils {
         AppExecutors.io.execute {
             WebViewMetricsCleaner.purgeWebViewArtifacts(context.applicationContext)
         }
-  }
+    }
 }

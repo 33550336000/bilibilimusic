@@ -1,10 +1,10 @@
 package com.tilixibiesi.bili
 
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppLog
 
 object BiliVideoMetaHelper {
     private const val TAG = "BiliVideoMetaHelper"

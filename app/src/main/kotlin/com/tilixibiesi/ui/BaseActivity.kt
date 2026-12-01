@@ -5,6 +5,7 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ViewUtils
 
@@ -19,7 +20,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import com.tilixibiesi.util.AppLog
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+
 import kotlin.math.roundToInt
 
 open class BaseActivity : Activity() {

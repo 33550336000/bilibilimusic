@@ -1,8 +1,9 @@
 package com.tilixibiesi.data
 
-import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.R
+import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.PlaybackStatsWriter
 
@@ -10,9 +11,9 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import com.tilixibiesi.util.AppLog
 import android.view.View
 import android.widget.TextView
+
 import java.lang.ref.WeakReference
 
 object PlaybackStatsManager {

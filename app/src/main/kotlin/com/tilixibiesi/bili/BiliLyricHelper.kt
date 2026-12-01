@@ -192,9 +192,5 @@ object BiliLyricHelper {
         return last <= durationSec + 120f
     }
 
-    private fun normalizeUrl(u: String): String = when {
-        u.startsWith("//") -> "https:$u"
-        u.startsWith("http://") -> "https://" + u.removePrefix("http://")
-        else -> u
-    }
+    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 }

@@ -5,6 +5,7 @@ import com.tilixibiesi.bili.BiliLyric
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.MainPagerActivity
+import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.NotificationHelper
 import com.tilixibiesi.util.VideoPlaybackController
 
@@ -99,7 +100,7 @@ class VideoPlaybackService : Service() {
             runCatching {
                 if (asForeground) context.startForegroundService(intent)
                 else context.startService(intent)
-            }
+            }.onFailure { AppLog.d("VideoPlaybackService", "启动播放服务失败: ${it.message}") }
         }
     }
 
@@ -257,7 +258,7 @@ class VideoPlaybackService : Service() {
             runCatching {
                 session.isActive = false
                 session.release()
-            }
+            }.onFailure { AppLog.d("VideoPlaybackService", "释放媒体会话失败: ${it.message}") }
         }
         mediaSession = null
         sessionLastTitle = null

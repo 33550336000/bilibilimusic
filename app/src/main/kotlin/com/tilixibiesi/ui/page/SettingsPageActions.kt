@@ -20,6 +20,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
+
 import java.util.Locale
 
 private const val TAG = "SettingsPageActions"

@@ -14,6 +14,7 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
+import org.json.JSONObject
 
 import android.app.AlertDialog
 import android.content.Context
@@ -23,14 +24,20 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
-import org.json.JSONObject
+
 import java.net.HttpURLConnection
 import java.net.URL
 
+/**
+ * 主页面 4「我的」：B 站账号（扫码登录 / 头像 / 昵称）、播放足迹、缓存管理等入口。
+ *
+ * 登录态用 Cookie 存在 `Appdata/cookie/bilibili.txt`（见 [BiliCookieStore]），
+ * 本页只负责展示与触发登录流程，实际网络交互在 [BiliLoginHelper]。
+ */
 class MePage(base: Context) : BasePage(base) {
-    private val TAG = "MePage"
-
     private companion object {
+        private const val TAG = "MePage"
+
         const val NAV_API = "https://api.bilibili.com/x/web-interface/nav"
 
         const val CODE_OK = 0

@@ -46,6 +46,7 @@ class LogFileProvider : ContentProvider() {
                 AppLog.d(TAG, "写日志管道失败: ${e.message}")
             } finally {
                 runCatching { out.close() }
+                    .onFailure { AppLog.d(TAG, "关闭日志输出流失败: ${it.message}") }
             }
         }
         return readFd

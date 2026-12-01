@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "com.tilixibiesi"
     compileSdk = 37
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.tilixibiesi"
