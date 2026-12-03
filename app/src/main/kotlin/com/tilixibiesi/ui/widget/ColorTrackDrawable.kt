@@ -9,6 +9,12 @@ import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
+/**
+ * 一条横向线性渐变轨道，用作 [android.widget.SeekBar] 的 `progressDrawable`。
+ *
+ * 渐变按 View 当前宽度懒构建，并缓存宽度 [shaderWidth]：宽度不变就复用同一个
+ * [LinearGradient]，变了才重建。设置新颜色（[setColors]）会主动让缓存失效。
+ */
 class ColorTrackDrawable(private val cornerRadiusPx: Float) : Drawable() {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)

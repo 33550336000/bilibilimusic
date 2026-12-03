@@ -15,6 +15,17 @@ import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 
+/**
+ * 下拉刷新容器：包住一个 [AbsListView]，手指下拉超过 [triggerDistance] 后松手触发刷新。
+ *
+ * 三个距离参数的含义：[triggerDistance] 是「松手即刷新」的阈值，
+ * [maxPull] 是能拉出的最大距离（超出后阻尼加大，不再线性跟手），
+ * `touchSlop` 用来区分「竖直下拉」和「列表本来就在滚」——
+ * 只有当列表已经到顶、且竖直位移超过 slop 时才开始接管手势。
+ *
+ * [labelArmed] 记录当前是否已越过阈值，避免每帧重复设置提示文案（文案切换有开销）。
+ * 刷新进行中时 [refreshEnabled] 与 `refreshing` 共同决定是否还响应手势。
+ */
 class PullToRefreshLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

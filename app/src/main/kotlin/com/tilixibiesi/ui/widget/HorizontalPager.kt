@@ -26,6 +26,20 @@ import kotlin.math.roundToInt
  *
  * 页面由 [Adapter.instantiateView] 懒创建并缓存，不做销毁复用——本项目一共就五个页面，
  * 复用带来的复杂度不值得。
+ *
+ * ## 可用的页是可变的（temporaryVisible）
+ * 哪些页「存在」不只看 [Adapter.getCount]，还受 `pageAvailability` 与
+ * [markTemporaryVisible] 两者共同决定：
+ *
+ * - 设置页在用户开启某些选项前是**隐藏**的，隐藏页不参与翻页序列（[visibleOrder] 会重建）。
+ * - [markTemporaryVisible] 让一个本来不可用的页**临时**进入序列，典型用途是
+ *   「从别处跳进搜索页」——跳过去时它需要存在，离开后应当自动收回。
+ * - [requestClearTemporaryVisible] 负责收回。它**不会立刻收**：若当前正停在该页，
+ *   先取消收回；若正在滑动中（非 IDLE），把请求挂到 [pendingClearTemporary]，
+ *   等滚动停下来再处理，否则滑动过程中页面突然消失会错位。
+ *
+ * 因此 `isEnabled()` 的判定是「临时可见 或 pageAvailability 认可」，
+ * 见 `page in temporaryVisible || ...` 那一行；新增可用性逻辑时要同时改这里。
  */
 class HorizontalPager @JvmOverloads constructor(
     context: Context,

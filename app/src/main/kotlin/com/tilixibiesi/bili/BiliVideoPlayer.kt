@@ -170,6 +170,9 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         private const val GESTURE_SLOP_PX = 30f
         private const val HIDE_CONTROLS_DELAY_MS = 1500L
 
+        /** 长按进入倍速播放的触发时长。 */
+        private const val LONG_PRESS_DELAY_MS = 800L
+
         private const val DANMAKU_SYNC_INTERVAL_MS = 50L
 
         @Volatile
@@ -352,161 +355,211 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     private val singleClickRunnable = Runnable {
         toggleControlsVisibility()
     }
+
     /**
-     * 全屏播放器的手势状态机。返回 true 表示事件已被本控件消费。
+     * 全屏播放器的手势总入口。返回 true 表示事件已被本控件消费。
      *
      * 只有全屏层可见时才接管手势，落在控件（进度条、按钮）上的事件直接放行。
-     * 一个手势从按下到抬起只会属于下列模式之一，由 [seekGestureMode] 记录：
+     * 本方法只做两件前置判断，然后把四种 action 分派给 [handleGestureDown] /
+     * [handleGestureMove] / [handleGestureCancel] / [handleGestureUp]。
+     *
+     * ## 手势状态机
+     * 一次完整的触摸会经历 `DOWN →（MOVE*）→ UP | CANCEL`，状态由几个字段共同描述：
+     *
+     * - [gestureActive]：本次触摸序列是否仍被本控件接管。置 false 后后续 MOVE/UP 直接吞掉。
+     * - [longPressTriggered]：长按（倍速）是否已触发。触发后模式被**锁定**，
+     *   不再切换到横滑/竖滑，直到 UP/CANCEL 复位 playbackSpeed。
+     * - [seekGestureMode]：`NONE` 尚未判定方向 → `SEEK`（横滑）/ `VERTICAL`（竖滑）。
+     *   方向在第一次 MOVE 超过 [GESTURE_SLOP_PX] 且主轴达到次轴的 1.2 倍时才确定，
+     *   一旦确定就不再改变，避免斜着划时来回抖。
+     * - [lastSeekTarget]：横滑 seek 的预览位置，用 `Int.MIN_VALUE` 表示「本次还没开始 seek」，
+     *   首次出现有效值时才记录锚点 [seekAnchorX] / [seekAnchorPos] 并接管进度条。
+     *
+     * 各模式的行为：
      *
      * | 模式 | 触发方式 | 行为 |
      * |------|----------|------|
      * | [GESTURE_NONE] | 刚按下 | 位移超过 [GESTURE_SLOP_PX] 后按主方向判定 |
      * | [GESTURE_SEEK] | 横向滑动 | 以按下点为锚点按屏幕宽度比例换算目标进度，抬起才真正 seek |
      * | [GESTURE_VERTICAL] | 纵向滑动 | 交给 [switcher] 上下切换上一个/下一个视频 |
-     * | 长按 | 按住 800ms 且正在播放 | 倍速播放，松手恢复 1.0x |
-     * | 单击/双击 | 位移 < 10px | 250ms 内点两次算双击（暂停/播放），否则算单击（切换控制栏） |
+     * | 长按 | 按住 [LONG_PRESS_DELAY_MS] 且正在播放 | 倍速播放，松手恢复 1.0x |
+     * | 单击/双击 | 位移 < 10px | [doubleTapInterval] 内点两次算双击（暂停/播放），否则算单击（切换控制栏） |
      *
-     * 方向判定用了 1.2 倍的阈值差，避免斜向滑动在横竖之间反复横跳。
+     * ## 优先级
+     * 长按 > 竖滑（[switcher]）> 横滑 seek > 单击/双击。
+     * 手指落在顶部阈值区（状态栏下方 100dp 内）时不启动长按。
+     *
+     * @return 本控件是否消费了这次事件。
      */
     fun handleTouchEvent(ev: MotionEvent): Boolean {
         if (layoutFullscreen.visibility != View.VISIBLE) return false
         if (isTouchOnControl(ev)) return false
 
-        val topThreshold = getStatusBarHeight() + dpToPx(100)
-
         when (ev.action) {
-            MotionEvent.ACTION_DOWN -> {
-                touchDownRawY = ev.rawY
-                touchStartX = ev.x
-                touchStartY = ev.y
-                longPressTriggered = false
-                seekGestureMode = GESTURE_NONE
-                lastSeekTarget = Int.MIN_VALUE
-                isSeekingByGesture = false
-                gestureActive = true
-                switcher.reset()
-                handler.removeCallbacks(hideControlsAfterSeekRunnable)
-                if (touchDownRawY < topThreshold) {
-                } else if (mediaPlayer?.isPlaying == true) {
-                    handler.postDelayed(longPressRunnable, 800)
-                }
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                if (!gestureActive) return true
-                val dx = ev.x - touchStartX
-                val dy = ev.y - touchStartY
-                if (Math.abs(dx) > GESTURE_SLOP_PX || Math.abs(dy) > GESTURE_SLOP_PX) {
-                    handler.removeCallbacks(longPressRunnable)
-                }
-                if (longPressTriggered) return true
-                if (seekGestureMode == GESTURE_NONE) {
-                    when {
-                        Math.abs(dx) > GESTURE_SLOP_PX && Math.abs(dx) > Math.abs(dy) * 1.2f ->
-                            seekGestureMode = GESTURE_SEEK
-                        Math.abs(dy) > GESTURE_SLOP_PX && Math.abs(dy) > Math.abs(dx) * 1.2f ->
-                            seekGestureMode = GESTURE_VERTICAL
-                    }
-                }
-                if (seekGestureMode == GESTURE_VERTICAL) {
-                    switcher.onDrag(dy)
-                    return true
-                }
-                if (seekGestureMode == GESTURE_SEEK) {
-                    val duration = mediaPlayer?.duration ?: 0
-                    if (duration > 0) {
-                        if (lastSeekTarget == Int.MIN_VALUE) {
-                            isSeekingByGesture = true
-                            seekAnchorX = touchStartX
-                            seekAnchorPos = mediaPlayer?.currentPosition ?: 0
-                            controlsVisibleBeforeSeek = isControlsVisible
-                            if (!isControlsVisible) showAllControls()
-                        }
-                        val viewWidth = textureView.width.takeIf { it > 0 } ?: return true
-                        val travel = ev.x - seekAnchorX
-                        val newPos = (seekAnchorPos + travel / viewWidth * duration).toInt()
-                            .coerceIn(0, duration)
-                        lastSeekTarget = newPos
-                        updateSeekPreview(newPos, duration)
-                    }
-                }
-            }
-
-            MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacks(longPressRunnable)
-                if (longPressTriggered) {
-                    setPlaybackSpeed(1.0f)
-                    longPressTriggered = false
-                }
-                switcher.onCancel()
-                cancelGestureState()
-                gestureActive = false
-                return true
-            }
-
-            MotionEvent.ACTION_UP -> {
-                handler.removeCallbacks(longPressRunnable)
-                if (!gestureActive) return true
-                gestureActive = false
-                val wasLongPress = longPressTriggered
-                if (wasLongPress) {
-                    setPlaybackSpeed(1.0f)
-                    longPressTriggered = false
-                }
-
-                val dx = ev.x - touchStartX
-                val dy = ev.y - touchStartY
-
-                if (seekGestureMode == GESTURE_VERTICAL) {
-                    switcher.onRelease(dy)
-                    return true
-                }
-
-                if (wasLongPress) {
-                    lastSeekTarget = Int.MIN_VALUE
-                    seekGestureMode = GESTURE_NONE
-                    isSeekingByGesture = false
-                    return true
-                }
-
-                if (seekGestureMode == GESTURE_SEEK && lastSeekTarget != Int.MIN_VALUE) {
-                    val duration = mediaPlayer?.duration ?: 0
-                    if (duration > 0) {
-                        val finalPos = lastSeekTarget.coerceIn(0, duration)
-                        if (finalPos != (mediaPlayer?.currentPosition ?: -1)) {
-                            mediaPlayer?.seekTo(finalPos)
-                        }
-                        updateSeekPreview(finalPos, duration)
-                        danmakuView?.seek(finalPos.toLong())
-                        currentBvid?.let { bvid -> saveProgress(bvid, finalPos) }
-                        flushProgress(sync = true)
-                    }
-                    lastSeekTarget = Int.MIN_VALUE
-                    seekGestureMode = GESTURE_NONE
-                    isSeekingByGesture = false
-                    seekCompleted = false
-                    handler.removeCallbacks(hideControlsAfterSeekRunnable)
-                    if (!controlsVisibleBeforeSeek) {
-                        handler.postDelayed(hideControlsAfterSeekRunnable, HIDE_CONTROLS_DELAY_MS)
-                    }
-                    return true
-                }
-
-                if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastTapTime < doubleTapInterval) {
-                        handler.removeCallbacks(singleClickRunnable)
-                        togglePlayPause()
-                        lastTapTime = 0
-                    } else {
-                        handler.removeCallbacks(singleClickRunnable)
-                        lastTapTime = now
-                        handler.postDelayed(singleClickRunnable, 0)
-                    }
-                }
-            }
+            MotionEvent.ACTION_DOWN -> handleGestureDown(ev)
+            MotionEvent.ACTION_MOVE -> return handleGestureMove(ev)
+            MotionEvent.ACTION_CANCEL -> return handleGestureCancel()
+            MotionEvent.ACTION_UP -> return handleGestureUp(ev)
         }
         return true
+    }
+
+    /** 触摸开始：清空上一次遗留的手势状态，并按落点决定是否排入长按。 */
+    private fun handleGestureDown(ev: MotionEvent) {
+        val topThreshold = getStatusBarHeight() + dpToPx(100)
+        touchDownRawY = ev.rawY
+        touchStartX = ev.x
+        touchStartY = ev.y
+        longPressTriggered = false
+        seekGestureMode = GESTURE_NONE
+        lastSeekTarget = Int.MIN_VALUE
+        isSeekingByGesture = false
+        gestureActive = true
+        switcher.reset()
+        handler.removeCallbacks(hideControlsAfterSeekRunnable)
+        // 顶部阈值区内不触发长按，避免和下拉通知栏/状态栏手势冲突。
+        if (touchDownRawY >= topThreshold && mediaPlayer?.isPlaying == true) {
+            handler.postDelayed(longPressRunnable, LONG_PRESS_DELAY_MS)
+        }
+    }
+
+    /** 移动：先消长按，再判定方向，最后按已锁定的模式分派。 */
+    private fun handleGestureMove(ev: MotionEvent): Boolean {
+        if (!gestureActive) return true
+        val dx = ev.x - touchStartX
+        val dy = ev.y - touchStartY
+        if (Math.abs(dx) > GESTURE_SLOP_PX || Math.abs(dy) > GESTURE_SLOP_PX) {
+            handler.removeCallbacks(longPressRunnable)
+        }
+        if (longPressTriggered) return true
+        if (seekGestureMode == GESTURE_NONE) {
+            when {
+                Math.abs(dx) > GESTURE_SLOP_PX && Math.abs(dx) > Math.abs(dy) * 1.2f ->
+                    seekGestureMode = GESTURE_SEEK
+                Math.abs(dy) > GESTURE_SLOP_PX && Math.abs(dy) > Math.abs(dx) * 1.2f ->
+                    seekGestureMode = GESTURE_VERTICAL
+            }
+        }
+        if (seekGestureMode == GESTURE_VERTICAL) {
+            switcher.onDrag(dy)
+            return true
+        }
+        if (seekGestureMode == GESTURE_SEEK) {
+            updateSeekByGesture(ev.x)
+        }
+        return true
+    }
+
+    /**
+     * 横滑 seek 的实时预览。首次调用时记录锚点（起点位置与起始播放进度），
+     * 之后的位移都相对锚点换算，避免累加误差。
+     */
+    private fun updateSeekByGesture(currentX: Float) {
+        val duration = mediaPlayer?.duration ?: 0
+        if (duration <= 0) return
+        if (lastSeekTarget == Int.MIN_VALUE) {
+            isSeekingByGesture = true
+            seekAnchorX = touchStartX
+            seekAnchorPos = mediaPlayer?.currentPosition ?: 0
+            controlsVisibleBeforeSeek = isControlsVisible
+            if (!isControlsVisible) showAllControls()
+        }
+        val viewWidth = textureView.width.takeIf { it > 0 } ?: return
+        val travel = currentX - seekAnchorX
+        val newPos = (seekAnchorPos + travel / viewWidth * duration).toInt()
+            .coerceIn(0, duration)
+        lastSeekTarget = newPos
+        updateSeekPreview(newPos, duration)
+    }
+
+    /** 取消：回滚预览、复位长按倍速与手势状态，不落盘。 */
+    private fun handleGestureCancel(): Boolean {
+        handler.removeCallbacks(longPressRunnable)
+        if (longPressTriggered) {
+            setPlaybackSpeed(1.0f)
+            longPressTriggered = false
+        }
+        switcher.onCancel()
+        cancelGestureState()
+        gestureActive = false
+        return true
+    }
+
+    /** 抬起：按优先级依次处理 竖滑 > 长按 > 横滑 seek > 单击/双击。 */
+    private fun handleGestureUp(ev: MotionEvent): Boolean {
+        handler.removeCallbacks(longPressRunnable)
+        if (!gestureActive) return true
+        gestureActive = false
+        val wasLongPress = longPressTriggered
+        if (wasLongPress) {
+            setPlaybackSpeed(1.0f)
+            longPressTriggered = false
+        }
+
+        val dx = ev.x - touchStartX
+        val dy = ev.y - touchStartY
+
+        if (seekGestureMode == GESTURE_VERTICAL) {
+            switcher.onRelease(dy)
+            return true
+        }
+
+        if (wasLongPress) {
+            resetSeekGesture()
+            return true
+        }
+
+        if (seekGestureMode == GESTURE_SEEK && lastSeekTarget != Int.MIN_VALUE) {
+            commitSeekGesture()
+            return true
+        }
+
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+            handleTap()
+        }
+        return true
+    }
+
+    /** 确认横滑 seek：真正跳转、同步弹幕/进度并落下进度条。 */
+    private fun commitSeekGesture() {
+        val duration = mediaPlayer?.duration ?: 0
+        if (duration > 0) {
+            val finalPos = lastSeekTarget.coerceIn(0, duration)
+            if (finalPos != (mediaPlayer?.currentPosition ?: -1)) {
+                mediaPlayer?.seekTo(finalPos)
+            }
+            updateSeekPreview(finalPos, duration)
+            danmakuView?.seek(finalPos.toLong())
+            currentBvid?.let { bvid -> saveProgress(bvid, finalPos) }
+            flushProgress(sync = true)
+        }
+        resetSeekGesture()
+        seekCompleted = false
+        handler.removeCallbacks(hideControlsAfterSeekRunnable)
+        if (!controlsVisibleBeforeSeek) {
+            handler.postDelayed(hideControlsAfterSeekRunnable, HIDE_CONTROLS_DELAY_MS)
+        }
+    }
+
+    /** 单击/双击判定：与上次点击间隔小于 [doubleTapInterval] 视为双击（暂停/播放）。 */
+    private fun handleTap() {
+        val now = System.currentTimeMillis()
+        if (now - lastTapTime < doubleTapInterval) {
+            handler.removeCallbacks(singleClickRunnable)
+            togglePlayPause()
+            lastTapTime = 0
+        } else {
+            handler.removeCallbacks(singleClickRunnable)
+            lastTapTime = now
+            handler.postDelayed(singleClickRunnable, 0)
+        }
+    }
+
+    /** 只复位 seek 相关的三个字段，不动 [gestureActive]。 */
+    private fun resetSeekGesture() {
+        lastSeekTarget = Int.MIN_VALUE
+        seekGestureMode = GESTURE_NONE
+        isSeekingByGesture = false
     }
     private fun cancelGestureState() {
         if (isSeekingByGesture) {

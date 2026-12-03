@@ -129,7 +129,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             onPageChangeListener = { pos -> handlePageChanged(pos) }
             onScrollStateChanged = { _ -> invalidateGlassBackdrop() }
             dragGuard = { _, _ ->
-                (pages.getOrNull(PAGE_SEARCH) as? SearchPage)?.isVideoFullscreenActive == true
+                pageAt<SearchPage>(PAGE_SEARCH)?.isVideoFullscreenActive == true
             }
         }
         applySearchPageAvailability()
@@ -206,6 +206,20 @@ class MainPagerActivity : BaseActivity(), PageHost {
         fxOverlay?.feed(ev)
         return super.dispatchTouchEvent(ev)
     }
+
+    /**
+     * 按页下标取页面并转型成具体类型。
+     *
+     * [pages] 声明为 `Array<BasePage>`，而宿主需要调用具体页的公开方法
+     * （`SongsPage.enterAdjustModeFromHost`、`SearchPage.isVideoFullscreenActive` 等），
+     * 所以每个调用点都要转型。把「取下标 + 判空 + 安全转型」收敛到这里，
+     * 避免 `(pages.getOrNull(PAGE_X) as? XxxPage)?.foo()` 在全文件重复出现——
+     * 那样改页面类型时得逐个搜索修改。
+     *
+     * @return 指定下标的页面，类型不匹配或下标越界时返回 null。
+     */
+    private inline fun <reified T : BasePage> pageAt(index: Int): T? =
+        pages.getOrNull(index) as? T
 
     override fun onStart() {
         super.onStart()
@@ -399,7 +413,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         intent.getIntExtra(EXTRA_TARGET_PAGE, -1).takeIf { it in 0..pages.size - 1 }
             ?.let { setPage(it, false) }
         if (intent.getBooleanExtra(EXTRA_ADJUST_SEARCH_BUTTON, false)) {
-            (pages.getOrNull(PAGE_SONGS) as? SongsPage)?.enterAdjustModeFromHost()
+            pageAt<SongsPage>(PAGE_SONGS)?.enterAdjustModeFromHost()
         }
     }
 
@@ -452,7 +466,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     private fun handleBackPressed(): Boolean {
-        if ((pages.getOrNull(PAGE_SONGS) as? SongsPage)?.handleNowPlayingBack() == true) return true
+        if (pageAt<SongsPage>(PAGE_SONGS)?.handleNowPlayingBack() == true) return true
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onBackPressed()) return true
         if (currentPosition == PAGE_SETTINGS) {
@@ -513,7 +527,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     fun onMainSourceChanged() {
-        (pages.getOrNull(PAGE_SONGS) as? SongsPage)
+        pageAt<SongsPage>(PAGE_SONGS)
             ?.takeIf { it.created }
             ?.onMainSourceChanged()
     }

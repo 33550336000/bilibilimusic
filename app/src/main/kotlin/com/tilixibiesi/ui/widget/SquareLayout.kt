@@ -4,6 +4,13 @@ import android.content.Context
 import android.util.AttributeSet
 import android.widget.FrameLayout
 
+/**
+ * 按比例约束子 View 尺寸的容器：最终边长 = `宽 × sizeRatio`，
+ * 且不超过 `可用高 × maxHeightFraction`。
+ *
+ * 用于封面图这类「希望是正方形但要在小屏上自动缩小」的场景。
+ * 测量时把宽高两个 MeasureSpec 都强制成同一个 EXACTLY 值，因此子 View 一定是正方形。
+ */
 class SquareLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

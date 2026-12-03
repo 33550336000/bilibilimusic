@@ -34,6 +34,36 @@ import android.widget.LinearLayout
 
 import kotlin.math.abs
 
+/**
+ * 「液态玻璃」容器：把**下层内容**模糊、折射后绘制成一块圆角玻璃，盖在自己的子 View 之下。
+ *
+ * ## 渲染流程
+ * 玻璃效果不是靠 Overlay 或系统模糊，而是每帧自己重画一次背景，链路是：
+ *
+ * 1. [refreshBackdropIfNeeded]：把 `backdropSource`（默认是父容器）用 `draw()` 画进一张
+ *    **缩小 [DOWNSCALE] 倍**的离屏 Bitmap。缩小的目的是把模糊成本降到 1/9。
+ *    绘制前要做坐标换算——`getLocationInWindow` 求两者偏移，再 `clipRect` + `scale` + `translate`，
+ *    把源 View 的内容对齐到自己这块画布上（含 `scrollX/scrollY`，否则列表滚动时背景会错位）。
+ * 2. [recordBlurNode] / [ensureShaderEffect]：用 `RenderNode` + `RenderEffect.createBlurEffect`
+ *    对这张 Bitmap 做模糊；Android 13+ 且 AGSL 可用时才走 [RuntimeShader]。
+ * 3. [drawShaderPass]：把模糊结果作为 `uBackdrop` 纹理喂给 [AGSL] 着色器，逐像素做圆角折射、
+ *    边缘高光与色调适配；不支持时降级到 [drawFallback]（只有模糊 + 简单渐变）。
+ *
+ * ## 两个容易踩的点
+ * - **重入保护**：捕获背景时会把「父容器」画一遍，而父容器里又包含本 View，
+ *   于是 `draw()` 会递归回到 [onDraw]。用 [captureDepth] / [capturingBackdrop] 打断递归，
+ *   命中时由 [drawCaptureProxy] 画占位内容而不是再捕获一次。
+ * - **失效判断**：不是每帧都重新捕获。用 [backdropSignature] 与 [scrollSignature]
+ *   （源 View 尺寸、滚动位置等的轻量摘要）与上次比较，没变就复用旧纹理，
+ *   否则滚动时每帧全量重绘会直接掉帧。
+ *
+ * ## 与前台的交互
+ * [trackPress] 跟踪按压、[updateTiltSensor] 依据陀螺仪做倾斜视差，
+ * 按压时着色器里的 `uPress` / `uTilt` 会变化，表现为玻璃被压薄与反光位移。
+ * 传感器在 [onDetachedFromWindow] 中注销，避免页面销毁后继续收数据。
+ *
+ * 是否启用由设置项「液态玻璃」控制；[isAvailable] 返回当前设备能否走着色器路径。
+ */
 class LiquidGlassLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

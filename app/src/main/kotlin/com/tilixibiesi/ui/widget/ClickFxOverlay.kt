@@ -18,6 +18,30 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
+/**
+ * 点击特效层：一个**透明、不拦截触摸**的 WebView，用来承载外部特效页面。
+ *
+ * ## 为什么是 WebView
+ * 特效本身不是用 Canvas 画的，而是由 [AppPaths.clickFxFile] 指向的一个本地 HTML/JS 页面
+ * 渲染（一套叫 MIRA API 的协议）。本类只负责三件事：
+ *
+ * 1. [load] 把该文件加载进来；文件不存在或为空时保持 `ready = false`，一切输入都被丢弃。
+ * 2. [markReady] 页面加载完成后，通过 `postMessage` 告诉页面「你被放到了哪个原点」以及
+ *    设备像素比、帧率上限，页面据此初始化自己的坐标系。
+ * 3. [feed] 把触摸事件转成紧凑的二进制帧（[pointerBuffer]）喂给页面。
+ *
+ * ## 三个必须知道的约束
+ * - **永远不消费触摸**：[dispatchTouchEvent]/[onTouchEvent]/[onInterceptTouchEvent]
+ *   全部返回 false，事件由宿主主动调用 [feed] 旁路送入。所以这一层对用户交互是透明的，
+ *   不会抢走底下按钮的点击。
+ * - **[feed] 自带节流**：同一指针在 [FRAME_INTERVAL_MS] 内的连续移动会被合并，
+ *   `stateChanged`（按下/抬起/换手指）则一定立刻发送。否则高频 MOVE 会把 JS 侧打爆。
+ * - **ready 有超时兜底**：[load] 注册了 [READY_FALLBACK_MS] 的定时器，
+ *   即使 `onPageFinished` 没触发也会强制置为就绪，避免特效永久失效。
+ *
+ * 尺寸变化后调 [syncBounds] 让页面重新测量；换文件时用 [loadAgain] 而不是 [load]，
+ * 后者不会重置上一条指针的状态缓存。
+ */
 class ClickFxOverlay(context: Context) : WebView(context) {
 
     private val handler = Handler(Looper.getMainLooper())

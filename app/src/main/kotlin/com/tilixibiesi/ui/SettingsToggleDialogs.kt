@@ -63,6 +63,7 @@ class SettingsToggleDialogs(
         showDialog(
             AlertDialog.Builder(context)
                 .setTitle(str(R.string.dialog_title_click_fx))
+                // 文案按「即将变成的状态」取：当前开着 -> 问是否关闭（已关闭的陈述）。
                 .setMessage(
                     if (current) str(R.string.dialog_msg_click_fx_off)
                     else str(R.string.dialog_msg_click_fx_on)

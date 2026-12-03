@@ -3,6 +3,17 @@ package com.tilixibiesi.ui.widget
 import android.graphics.Color
 import android.widget.SeekBar
 
+/**
+ * 把三个 [SeekBar]（色相 / 饱和度 / 明度）组合成一个 HSV 取色器。
+ *
+ * 三个滑块的轨道都用 [ColorTrackDrawable] 画成渐变色，因此拖动时能直接看到选中的颜色。
+ * 每次任一滑块变化都会调 `refreshTracks()` 重算另外两条轨道的渐变，
+ * 所以轨道总是反映「当前这一组 H/S/V」而不是固定的彩虹条。
+ *
+ * [isApplying] 是**外来赋值时的抑制标志**：程序化地把某个颜色写回滑块时会触发
+ * `onProgressChanged`，若不抑制就会反调 [onColorChanged] 形成回环。
+ * 调用方在批量设置滑块值前后必须把它置 true / false。
+ */
 class HsvColorPicker(
     private val hueBar: SeekBar,
     private val saturationBar: SeekBar,

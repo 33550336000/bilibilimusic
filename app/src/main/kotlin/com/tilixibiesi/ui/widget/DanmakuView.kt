@@ -10,6 +10,30 @@ import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.View
 
+/**
+ * 弹幕层：把一个按时间排好序的 [DanmakuItem] 列表按视频播放进度画到屏幕上。
+ *
+ * ## 时间模型（理解本类的前提）
+ * 本 View **不自己计时**，而是被外部反复告知「现在播到第几毫秒」（[updatePosition]）。
+ * 内部维护一条独立的时钟 [clockMs]，由 [tick] 每帧依据 `SystemClock` 推进，
+ * 因此弹幕滚动是平滑的，不会因为外部回调频率抖动而一顿一顿。
+ * 暂停走 [setPaused]，倍速走 [setPlaybackSpeed]——后者只影响时钟推进速率，不改已有弹幕的进度。
+ *
+ * ## 轨道分配
+ * 弹幕分两种：[makeScroll] 从右往左滚动、[makeFixed] 顶部居中停留。
+ * 滚动弹幕用 [pickScrollTrack] 挑一条「不会追尾」的轨道：
+ * 同轨道上一条弹幕必须已经走出足够距离，否则换下一条轨道，全部被占则丢弃。
+ *
+ * ## 跳转
+ * [seek] 不会重放历史弹幕，而是把游标重置到目标时间之前，由 [rebuildFrom] 重新建立
+ * 正在屏幕上的那批弹幕。列表本身是**按时间有序**的，所以用二分 [lowerBound] 定位游标，
+ * 不必从头扫描。
+ *
+ * ## 帧调度
+ * 用 [Choreographer] 每帧回调，且只在 [running] 时持续调度；
+ * 没有活动弹幕时停止调度（见 [tick] 里的判断），避免空转耗电。
+ * [onDetachedFromWindow] 中取消调度，防止页面销毁后仍在绘制。
+ */
 class DanmakuView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

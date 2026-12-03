@@ -213,46 +213,31 @@ class SettingsPage(base: Context) : BasePage(base) {
         btnSaveAsDefault.setOnClickListener { toggleDialogs.showSaveAsDefaultDialog() }
 
         btnAutoLoadDefault = findViewById<Button>(R.id.btn_auto_load_default)!!
-        btnAutoLoadDefault.text = if (SpUtils.isAutoLoadDefaultEnabled(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_load_default_on)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_load_default_off)
 
-        btnAutoLoadDefault.setOnClickListener {
-            val current = SpUtils.isAutoLoadDefaultEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_auto_load_default_on)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_auto_load_default_off)
-
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_load_default))
-                    .setMessage(message)
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        SpUtils.setAutoLoadDefaultEnabled(this, !current)
-                        btnAutoLoadDefault.text = if (!current)
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_load_default_on)
-                        else
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_load_default_off)
-
-                        if (!current) {
-                            SettingsStore.loadFromFileAsync(this@SettingsPage) {
-                                if (activity.isDestroyed || pageView == null) return@loadFromFileAsync
-                                applySettingsToUI()
-                                reapplyCollapsedSections()
-                                applyBackground()
-                            }
-                        }
-
-                        ToastUtils.show(this@SettingsPage,
-                            if (!current) LanguageUtils.getString(this@SettingsPage, R.string.toast_auto_load_default_enabled)
-                            else LanguageUtils.getString(this@SettingsPage, R.string.toast_auto_load_default_disabled)
-                        )
+        setupToggleButton(
+            buttonId = R.id.btn_auto_load_default,
+            titleRes = R.string.btn_auto_load_default,
+            enabledLabelRes = R.string.btn_auto_load_default_on,
+            disabledLabelRes = R.string.btn_auto_load_default_off,
+            // 两个 message 资源都是「确定…吗？」问句，_on 表示当前已开（问是否关闭）
+            messageWhenTurningOff = R.string.dialog_msg_auto_load_default_on,
+            messageWhenTurningOn = R.string.dialog_msg_auto_load_default_off,
+            toastWhenTurnedOff = R.string.toast_auto_load_default_disabled,
+            toastWhenTurnedOn = R.string.toast_auto_load_default_enabled,
+            isEnabled = { SpUtils.isAutoLoadDefaultEnabled(this) },
+            setEnabled = { SpUtils.setAutoLoadDefaultEnabled(this, it) },
+            onConfirm = { enabled ->
+                // 只有「开启」时才需要立即把配置文件里的设置套到界面上。
+                if (enabled) {
+                    SettingsStore.loadFromFileAsync(this) {
+                        if (activity.isDestroyed || pageView == null) return@loadFromFileAsync
+                        applySettingsToUI()
+                        reapplyCollapsedSections()
+                        applyBackground()
                     }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
+                }
+            }
+        )
     }
 
     private fun initDialogStyleSection() {
@@ -347,79 +332,58 @@ class SettingsPage(base: Context) : BasePage(base) {
             LanguageUtils.getString(this@SettingsPage, R.string.btn_volume_key_switch_off)
         btnVolumeKeySwitch.setOnClickListener { toggleDialogs.showVolumeKeySwitchDialog(btnVolumeKeySwitch) }
 
-        val btnBottomNav = findViewById<Button>(R.id.btn_bottom_nav)!!
-        updateBottomNavButtonText()
-        btnBottomNav.setOnClickListener {
-            val current = SpUtils.getBottomNavEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.toast_bottom_nav_disabled)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.toast_bottom_nav_enabled)
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.btn_bottom_nav))
-                    .setMessage(getString(if (current)
-                        R.string.dialog_msg_bottom_nav_off
-                    else
-                        R.string.dialog_msg_bottom_nav_on))
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        SpUtils.setBottomNavEnabled(this, !current)
-                        updateBottomNavButtonText()
-                        refreshBottomNav()
-                        ToastUtils.show(this@SettingsPage, message)
-                    }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
+        setupToggleButton(
+            buttonId = R.id.btn_bottom_nav,
+            titleRes = R.string.btn_bottom_nav,
+            enabledLabelRes = R.string.btn_bottom_nav_on,
+            disabledLabelRes = R.string.btn_bottom_nav_off,
+            messageWhenTurningOff = R.string.dialog_msg_bottom_nav_off,
+            messageWhenTurningOn = R.string.dialog_msg_bottom_nav_on,
+            toastWhenTurnedOff = R.string.toast_bottom_nav_disabled,
+            toastWhenTurnedOn = R.string.toast_bottom_nav_enabled,
+            isEnabled = { SpUtils.getBottomNavEnabled(this) },
+            setEnabled = { SpUtils.setBottomNavEnabled(this, it) },
+            onConfirm = { refreshBottomNav() }
+        )
 
-        val btnLiquidGlass = findViewById<Button>(R.id.btn_liquid_glass)!!
-        updateLiquidGlassButtonText()
-        btnLiquidGlass.setOnClickListener {
-            val current = SpUtils.getLiquidGlassEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.toast_liquid_glass_disabled)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.toast_liquid_glass_enabled)
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.dialog_title_liquid_glass))
-                    .setMessage(getString(if (current)
-                        R.string.dialog_msg_liquid_glass_off
-                    else
-                        R.string.dialog_msg_liquid_glass_on))
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        SpUtils.setLiquidGlassEnabled(this, !current)
-                        updateLiquidGlassButtonText()
-                        (activity as? MainPagerActivity)?.refreshFloatingPlayerBar()
-                        ToastUtils.show(this@SettingsPage, message)
-                    }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
+        setupToggleButton(
+            buttonId = R.id.btn_liquid_glass,
+            titleRes = R.string.dialog_title_liquid_glass,
+            enabledLabelRes = R.string.btn_liquid_glass_on,
+            disabledLabelRes = R.string.btn_liquid_glass_off,
+            messageWhenTurningOff = R.string.dialog_msg_liquid_glass_off,
+            messageWhenTurningOn = R.string.dialog_msg_liquid_glass_on,
+            toastWhenTurnedOff = R.string.toast_liquid_glass_disabled,
+            toastWhenTurnedOn = R.string.toast_liquid_glass_enabled,
+            isEnabled = { SpUtils.getLiquidGlassEnabled(this) },
+            setEnabled = { SpUtils.setLiquidGlassEnabled(this, it) },
+            onConfirm = { (activity as? MainPagerActivity)?.refreshFloatingPlayerBar() }
+        )
 
         setupToggleButton(
             buttonId = R.id.btn_liquid_glass_cards,
             titleRes = R.string.btn_liquid_glass_cards,
-            onLabelRes = R.string.btn_liquid_glass_cards_on,
-            offLabelRes = R.string.btn_liquid_glass_cards_off,
-            onMessageRes = R.string.dialog_msg_liquid_glass_cards_on,
-            offMessageRes = R.string.dialog_msg_liquid_glass_cards_off,
-            enabledToastRes = R.string.toast_liquid_glass_cards_enabled,
-            disabledToastRes = R.string.toast_liquid_glass_cards_disabled,
+            enabledLabelRes = R.string.btn_liquid_glass_cards_on,
+            disabledLabelRes = R.string.btn_liquid_glass_cards_off,
+            // "是否关闭…？"（关掉时问） / "是否开启…？"（开启时问）
+            messageWhenTurningOff = R.string.dialog_msg_liquid_glass_cards_off,
+            messageWhenTurningOn = R.string.dialog_msg_liquid_glass_cards_on,
+            toastWhenTurnedOff = R.string.toast_liquid_glass_cards_disabled,
+            toastWhenTurnedOn = R.string.toast_liquid_glass_cards_enabled,
             isEnabled = { SpUtils.getLiquidGlassCardsEnabled(this) },
             setEnabled = { SpUtils.setLiquidGlassCardsEnabled(this, it) },
-            onChanged = { applyCardGlass() }
+            onConfirm = { applyCardGlass() }
         )
 
         setupToggleButton(
             buttonId = R.id.btn_main_add_button,
             titleRes = R.string.btn_main_add_button,
-            onLabelRes = R.string.btn_main_add_button_on,
-            offLabelRes = R.string.btn_main_add_button_off,
-            onMessageRes = R.string.dialog_msg_main_add_button_on,
-            offMessageRes = R.string.dialog_msg_main_add_button_off,
-            enabledToastRes = R.string.toast_main_add_button_enabled,
-            disabledToastRes = R.string.toast_main_add_button_disabled,
+            enabledLabelRes = R.string.btn_main_add_button_on,
+            disabledLabelRes = R.string.btn_main_add_button_off,
+            messageWhenTurningOff = R.string.dialog_msg_main_add_button_off,
+            messageWhenTurningOn = R.string.dialog_msg_main_add_button_on,
+            toastWhenTurnedOff = R.string.toast_main_add_button_disabled,
+            toastWhenTurnedOn = R.string.toast_main_add_button_enabled,
             isEnabled = { SpUtils.isMainAddButtonVisible(this) },
             setEnabled = { SpUtils.setMainAddButtonVisible(this, it) }
         )
@@ -427,12 +391,12 @@ class SettingsPage(base: Context) : BasePage(base) {
         setupToggleButton(
             buttonId = R.id.btn_main_delete_button,
             titleRes = R.string.btn_main_delete_button,
-            onLabelRes = R.string.btn_main_delete_button_on,
-            offLabelRes = R.string.btn_main_delete_button_off,
-            onMessageRes = R.string.dialog_msg_main_delete_button_on,
-            offMessageRes = R.string.dialog_msg_main_delete_button_off,
-            enabledToastRes = R.string.toast_main_delete_button_enabled,
-            disabledToastRes = R.string.toast_main_delete_button_disabled,
+            enabledLabelRes = R.string.btn_main_delete_button_on,
+            disabledLabelRes = R.string.btn_main_delete_button_off,
+            messageWhenTurningOff = R.string.dialog_msg_main_delete_button_off,
+            messageWhenTurningOn = R.string.dialog_msg_main_delete_button_on,
+            toastWhenTurnedOff = R.string.toast_main_delete_button_disabled,
+            toastWhenTurnedOn = R.string.toast_main_delete_button_enabled,
             isEnabled = { SpUtils.isMainDeleteButtonVisible(this) },
             setEnabled = { SpUtils.setMainDeleteButtonVisible(this, it) }
         )
@@ -454,6 +418,10 @@ class SettingsPage(base: Context) : BasePage(base) {
             LanguageUtils.getString(this@SettingsPage, R.string.btn_toggle_search_button)
         btnToggleSearchMode.setOnClickListener { toggleDialogs.showSearchModeDialog(btnToggleSearchMode) }
 
+        // 唯一没有接入 setupToggleButton 的二态开关：它的两个提示串叫
+        // dialog_msg_confirm_disable_auto_cache / _enable_auto_cache，
+        // 既不是 _on/_off 也不是问句，套进 helper 会看不出该传哪个参数，
+        // 所以保留手写。想统一的话需要先改这两个资源名。
         btnAutoCache = findViewById<Button>(R.id.btn_auto_cache)!!
         updateAutoCacheButtonText()
         btnAutoCache.setOnClickListener {
@@ -556,70 +524,46 @@ class SettingsPage(base: Context) : BasePage(base) {
         btnSearchBtnStyle.setOnClickListener { toggleDialogs.showSearchBtnStyleDialog() }
         updateSearchBtnStyleButtonText()
 
-        val btnShowTodayDuration = findViewById<Button>(R.id.btn_show_today_duration)!!
-        btnShowTodayDuration.text = if (SpUtils.isShowTodayDurationEnabled(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_show_today_duration_on)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_show_today_duration_off)
-        btnShowTodayDuration.setOnClickListener {
-            val current = SpUtils.isShowTodayDurationEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_today_duration_on)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_today_duration_off)
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.dialog_title_today_duration))
-                    .setMessage(message)
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        SpUtils.setShowTodayDurationEnabled(this, !current)
-                        btnShowTodayDuration.text = if (!current)
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_show_today_duration_on)
-                        else
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_show_today_duration_off)
-                        ToastUtils.show(this@SettingsPage,
-                            if (!current) LanguageUtils.getString(this@SettingsPage, R.string.toast_today_duration_on)
-                            else LanguageUtils.getString(this@SettingsPage, R.string.toast_today_duration_off)
-                        )
-                    }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
+        setupToggleButton(
+            buttonId = R.id.btn_show_today_duration,
+            titleRes = R.string.dialog_title_today_duration,
+            enabledLabelRes = R.string.btn_show_today_duration_on,
+            disabledLabelRes = R.string.btn_show_today_duration_off,
+            // 资源名虽是 _on/_off，但文案是「关闭后…将不再显示」/「开启后…显示」，
+            // 即按当前状态描述后果，所以 _on 对应「即将关闭」。
+            messageWhenTurningOff = R.string.dialog_msg_today_duration_on,
+            messageWhenTurningOn = R.string.dialog_msg_today_duration_off,
+            toastWhenTurnedOff = R.string.toast_today_duration_off,
+            toastWhenTurnedOn = R.string.toast_today_duration_on,
+            isEnabled = { SpUtils.isShowTodayDurationEnabled(this) },
+            setEnabled = { SpUtils.setShowTodayDurationEnabled(this, it) }
+        )
     }
 
+    /**
+     * 「通知栏显示进度」开关。
+     *
+     * 切换后需要通知两个播放服务重建通知，所以副作用放在 onConfirm 里，
+     * 且无论开启还是关闭都要刷新（两处都要调）。
+     */
     private fun initVideoNotifyProgressButton() {
-        val btn = findViewById<Button>(R.id.btn_video_notify_progress) ?: return
-        btn.text = if (SpUtils.isVideoNotifyProgressEnabled(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_video_notify_progress_on)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_video_notify_progress_off)
-        btn.setOnClickListener {
-            val current = SpUtils.isVideoNotifyProgressEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_video_notify_progress_on)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_video_notify_progress_off)
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.dialog_title_video_notify_progress))
-                    .setMessage(message)
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        val newMode = !current
-                        SpUtils.setVideoNotifyProgressEnabled(this, newMode)
-                        btn.text = if (newMode)
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_video_notify_progress_on)
-                        else
-                            LanguageUtils.getString(this@SettingsPage, R.string.btn_video_notify_progress_off)
-                        ToastUtils.show(this@SettingsPage,
-                            if (newMode) LanguageUtils.getString(this@SettingsPage, R.string.toast_video_notify_progress_on)
-                            else LanguageUtils.getString(this@SettingsPage, R.string.toast_video_notify_progress_off)
-                        )
-                        VideoPlaybackService.refreshProgressSetting(this)
-                        MusicPlayerService.refreshProgressSetting(this)
-                    }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
+        setupToggleButton(
+            buttonId = R.id.btn_video_notify_progress,
+            titleRes = R.string.dialog_title_video_notify_progress,
+            enabledLabelRes = R.string.btn_video_notify_progress_on,
+            disabledLabelRes = R.string.btn_video_notify_progress_off,
+            // 两个 message 都是「当前已开启/已关闭:…」的陈述句，按当前状态取。
+            messageWhenTurningOff = R.string.dialog_msg_video_notify_progress_on,
+            messageWhenTurningOn = R.string.dialog_msg_video_notify_progress_off,
+            toastWhenTurnedOff = R.string.toast_video_notify_progress_off,
+            toastWhenTurnedOn = R.string.toast_video_notify_progress_on,
+            isEnabled = { SpUtils.isVideoNotifyProgressEnabled(this) },
+            setEnabled = { SpUtils.setVideoNotifyProgressEnabled(this, it) },
+            onConfirm = {
+                VideoPlaybackService.refreshProgressSetting(this)
+                MusicPlayerService.refreshProgressSetting(this)
+            }
+        )
     }
 
     internal fun applyBackground() {
