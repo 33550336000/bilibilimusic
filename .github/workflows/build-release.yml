@@ -84,10 +84,17 @@ jobs:
 
       - name: Assemble release
         env:
-          # app/build.gradle.kts 通过 providers.gradleProperty("signing.*") 读取
-          ORG_GRADLE_PROJECT_signing.password: ${{ secrets.KEYSTORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_signing.alias: ${{ secrets.KEY_ALIAS }}
-        run: ./gradlew assembleRelease --stacktrace
+          SIGNING_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          # 用命令行 -P 传属性：不依赖带点号的环境变量名在各 runner 上的传递行为
+          if [ -z "$SIGNING_PASSWORD" ] || [ -z "$SIGNING_ALIAS" ]; then
+            echo "::error::Signing secrets are empty"
+            exit 1
+          fi
+          ./gradlew assembleRelease --stacktrace \
+            -Psigning.password="$SIGNING_PASSWORD" \
+            -Psigning.alias="$SIGNING_ALIAS"
 
       - name: Rename APK with timestamp
         id: apk
