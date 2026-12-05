@@ -10,6 +10,8 @@ import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.model.PlaylistBean
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.adapter.MusicAdapter
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
+import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
@@ -20,11 +22,11 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.*
-import android.view.GestureDetector
 import android.view.MotionEvent
 import android.widget.*
 
@@ -34,11 +36,11 @@ import java.util.Collections
  * 单个歌单的详情页：查看/排序/移除其中的歌曲。
  *
  * 与 [MusicPlayerService] 的交互方式和主界面一致——把列表推给服务，然后发
- * `ACTION_PLAY`。
+ * `ACTION_PLAY`；底部播放条与主界面共用同一个 [PlaybackBar] 实现。
  *
- * **注意**：这里推给服务的只是"本次要播放的队列"，不要把它写回
- * `music.txt`。`music.txt` 是主界面「歌曲」页的歌曲库，歌单只是它上面的一层
- * 组织方式；往那里写歌单，会让用户播一首歌就丢掉整个歌曲库。
+ * **注意**：这里推给服务的只是"本次要播放的队列"（[MusicPlayerService.setQueue]），
+ * 不要把它写回 `music.txt`。`music.txt` 是主界面「歌曲」页的歌曲库，歌单只是它
+ * 上面的一层组织方式；往那里写歌单，会让用户播一首歌就丢掉整个歌曲库。
  */
 class PlaylistDetailActivity : BaseActivity() {
     private lateinit var lvMusic: ListView
@@ -46,12 +48,32 @@ class PlaylistDetailActivity : BaseActivity() {
     private lateinit var musicList: MutableList<MusicBean>
     private var playlistId: String? = null
     private lateinit var bgHost: View
-    private var gestureDetector: GestureDetector? = null
     private var allMusicList: List<MusicBean> = emptyList()
     private lateinit var etSearch: EditText
     private val filteredMusicList = mutableListOf<MusicBean>()
 
     private var pendingSubPlaylistId: String? = null
+
+    /**
+     * 底部播放条。与主界面共用 [PlaybackBar]，因此控件绑定、广播订阅、进度拖动、
+     * 定时与详情弹窗都不需要在这里再写一遍。
+     */
+    private val playbackBar: PlaybackBar by lazy {
+        PlaybackBar(this, playbackBarHost) { builder ->
+            DialogHelper.createStyledDialog(this, builder)
+        }
+    }
+
+    private val playbackBarHost = object : PlaybackBar.Host {
+        // 必须显式写成 this@PlaylistDetailActivity：不限定接收者时会递归到本方法自身
+        override fun resolveCurrentBean(): MusicBean? = this@PlaylistDetailActivity.resolveCurrentBean()
+
+        override fun onBarVisibleChanged(visible: Boolean) {
+            if (visible) applyPlayerBarInset() else clearPlayerBarInset()
+        }
+    }
+
+    private var listBottomInset = 0
 
     private var isDragging = false
     private var dragImageView: ImageView? = null
@@ -62,6 +84,10 @@ class PlaylistDetailActivity : BaseActivity() {
 
     companion object {
         private const val REQUEST_SELECT_MUSIC = 1001
+        private const val TAG = "PlaylistDetail"
+
+        /** 与 [PlaylistPage] 约定的歌单 id 传参键。 */
+        const val EXTRA_PLAYLIST_ID = "playlist_id"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +95,9 @@ class PlaylistDetailActivity : BaseActivity() {
         setContentView(R.layout.activity_playlist_detail)
         setFullScreen()
 
-        bgHost = findViewById(R.id.detail_bg_host)
+        // 背景要挂在 detail_content 上：播放条的液态玻璃采样源就是它，
+        // 挂到外层 detail_bg_host 会导致采样层里没有背景图，玻璃只剩列表文字。
+        bgHost = findViewById(R.id.detail_content)
         lvMusic = findViewById(R.id.lv_music_detail)
         etSearch = findViewById(R.id.et_search)
         etSearch.setTextColor(FontUtils.color(this))
@@ -78,8 +106,17 @@ class PlaylistDetailActivity : BaseActivity() {
         val btnAddPlaylist = findViewById<ImageButton>(R.id.btn_add_playlist)
         btnAddPlaylist.setOnClickListener { showCreateSubPlaylistDialog() }
 
-        playlistId = intent.getStringExtra("playlist_id")
+        playlistId = intent.getStringExtra(EXTRA_PLAYLIST_ID)
         refreshMusicList()
+
+        // 播放条的父容器必须是外层的 detail_bg_host，采样源才是内层的 detail_content。
+        // 这两者一旦搞混（把播放条挂进自己的采样源里），玻璃就会把播放条自己也画一遍，
+        // 表现为按钮/文字出现一层模糊重影。
+        playbackBar.attachTo(
+            findViewById(R.id.detail_bg_host),
+            findViewById(R.id.detail_content)
+        )
+        playbackBar.bind()
 
         applyBackground()
 
@@ -107,13 +144,16 @@ class PlaylistDetailActivity : BaseActivity() {
             val realPos = musicList.indexOf(musicBean)
             if (realPos == -1) return@OnItemClickListener
             checkLocalFileForBean(musicBean)
-            MusicPlayerService.setMusicList(musicList)
+            MusicPlayerService.setQueue(musicList)
             val intent = Intent(this@PlaylistDetailActivity, MusicPlayerService::class.java).apply {
                 action = MusicPlayerService.ACTION_PLAY
                 putExtra(MusicPlayerService.EXTRA_POSITION, realPos)
                 putExtra(MusicPlayerService.EXTRA_TOGGLE_IF_CURRENT, true)
             }
             startService(intent)
+            // 本页不持有进度状态，点歌后先让播放条把标题/封面换成这一首，
+            // 之后再靠广播把播放状态和进度补齐。
+            playbackBar.onTrackSelected(musicBean)
         }
 
         lvMusic.setOnItemLongClickListener { _, view, position, _ ->
@@ -128,8 +168,21 @@ class PlaylistDetailActivity : BaseActivity() {
                 confirmRemoveFromPlaylist(musicBean)
             }
         }
+    }
 
-        initSwipeGesture()
+    /**
+     * `launchMode="singleTask"` 会复用本 Activity：从当前歌单再点进子歌单时，
+     * 系统不会新建实例，而是把 Intent 打到这里。不处理的话点进去还停在原歌单。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newId = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: return
+        if (newId == playlistId) return
+        playlistId = newId
+        etSearch.text.clear()
+        refreshMusicList()
+        playbackBar.refreshState()
     }
 
     private fun startDrag(itemView: View, position: Int) {
@@ -187,7 +240,8 @@ class PlaylistDetailActivity : BaseActivity() {
                 }
             }
         }
-        gestureDetector?.onTouchEvent(ev)
+        // 本页不再响应左右滑动返回：滑动手势一律交给子视图，
+        // 避免误触把整个歌单页划走（拖拽排序仍由上面的 isDragging 分支处理）。
         return super.dispatchTouchEvent(ev)
     }
 
@@ -439,31 +493,6 @@ class PlaylistDetailActivity : BaseActivity() {
             WindowUtils.setFullScreen(this)
     }
 
-    private fun initSwipeGesture() {
-        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            private val SWIPE_THRESHOLD = 100
-            private val SWIPE_VELOCITY_THRESHOLD = 100
-            override fun onDown(e: MotionEvent): Boolean = true
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (e1 == null) return false
-                val diffX = e2.x - e1.x
-                val diffY = e2.y - e1.y
-                if (Math.abs(diffX) > Math.abs(diffY) * 1.5 &&
-                    Math.abs(diffX) > SWIPE_THRESHOLD &&
-                    Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD
-                ) {
-                    finish()
-                    if (diffX > 0) {
-                        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
-                    } else {
-                        overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
-                    }
-                    return true
-                }
-                return false
-            }
-        })
-    }
     private fun checkLocalFileForBean(bean: MusicBean) {
         val musicDir = AppPaths.musicDir()
         if (!musicDir.exists()) return
@@ -498,9 +527,47 @@ class PlaylistDetailActivity : BaseActivity() {
     }
     override fun onResume() {
         super.onResume()
-        refreshMusicList()
+        // 与 MainPagerActivity 保持一致：每次获得焦点都重设一次全屏。
+        // 系统在窗口重新应用 insets 之后才会正常派发返回手势的进度帧，
+        // 主界面因此在预热之后就连播放页的预测性返回也正常，而本页只在
+        // onCreate 设过一次，于是播放页始终拿不到进度帧。
+        setFullScreen()
+        // 只有数据真的变了才重建列表：从"正在播放"页返回时歌单内容通常一成不变，
+        // 而 refreshMusicList 会重读 Playlist.txt、重建子歌单 adapter 并触发
+        // fitSubPlaylistHeight 的逐行测量，每次都跑一遍会明显卡顿。
+        if (playlistContentChanged()) refreshMusicList()
+        playbackBar.refreshState()
         applyBackground()
         BackgroundHelper.setActive(bgHost, true)
+    }
+
+    /**
+     * 歌单内容有没有变化（与当前内存里的列表比对）。
+     *
+     * 失焦期间用户可能通过"添加歌曲"返回本页，那种情况必须重建；
+     * 只是去看了眼正在播放页就没必要。
+     */
+    private fun playlistContentChanged(): Boolean {
+        if (!::musicAdapter.isInitialized) return true
+        val current = playlistId?.let { PlaylistManager.getPlaylistById(this, it) } ?: return false
+        val loaded = current.musicList.toMutableList()
+        DataFileUtils.removeInvisible(loaded)
+        if (loaded.size != allMusicList.size) return true
+        return loaded.indices.any { loaded[it].musicName != allMusicList[it].musicName }
+    }
+
+    /**
+     * 清单里给本页加了 `configChanges`（与主界面一致，避免旋转重建时打断播放条），
+     * 所以旋转不会走 onCreate，需要在这里自己把依赖尺寸的东西重新算一遍。
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyBackground()
+        playbackBar.onConfigurationChanged()
+        (playbackBar.root as? LiquidGlassLayout)?.invalidateBackdrop()
+        findViewById<View>(R.id.detail_content)?.forceLayout()
+        bgHost.forceLayout()
+        findViewById<View>(R.id.detail_bg_host)?.forceLayout()
     }
 
     override fun onPause() {
@@ -508,9 +575,59 @@ class PlaylistDetailActivity : BaseActivity() {
         BackgroundHelper.setActive(bgHost, false)
     }
 
+    /**
+     * 返回键：先让正在播放页消费（Android 13+ 由它自己的预测性返回回调处理，
+     * 这里兜住 30~32 的路径），否则退出本页。
+     */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (playbackBar.handleNowPlayingBack()) return
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        playbackBar.release()
         BackgroundHelper.release(bgHost)
         super.onDestroy()
+    }
+
+    /**
+     * 播放条遮住的底部区域要让出来，否则列表最后几首会被挡住。
+     *
+     * 与 [MainPagerActivity.applyPlayerBarInsetTo] 同样的做法：给可滚动内容加
+     * bottom padding 并关掉 clipToPadding，让滚动内容可以滑到播放条下面。
+     */
+    private fun applyPlayerBarInset() {
+        val bar = playbackBar.root
+        bar.post {
+            val margin = (bar.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+            val inset = bar.height + margin
+            if (listBottomInset == inset) return@post
+            listBottomInset = inset
+            lvMusic.setPadding(
+                lvMusic.paddingLeft,
+                lvMusic.paddingTop,
+                lvMusic.paddingRight,
+                inset
+            )
+            lvMusic.clipToPadding = false
+        }
+    }
+
+    private fun clearPlayerBarInset() {
+        if (listBottomInset == 0) return
+        listBottomInset = 0
+        lvMusic.setPadding(lvMusic.paddingLeft, lvMusic.paddingTop, lvMusic.paddingRight, 0)
+    }
+
+    private fun resolveCurrentBean(): MusicBean? {
+        val playingName = MusicPlayerService.currentPlayingName ?: return null
+        val hit = musicList.firstOrNull {
+            DataFileUtils.getDisplayName(it.musicName) == playingName
+        }
+        return hit ?: MusicPlayerService.currentPlayingBeanForUi()
+            ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == playingName }
     }
 
     private fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog {
@@ -550,8 +667,10 @@ class PlaylistDetailActivity : BaseActivity() {
             holder.tvName.textSize = (SpUtils.getFontSize(context) + 2).toFloat()
 
             view!!.setOnClickListener {
+                // singleTask 下同一时刻只保留一个详情页实例，子歌单复用当前实例，
+                // 由 onNewIntent 换掉内容；否则子歌单会叠在父歌单之上退不回去。
                 val intent = Intent(context, PlaylistDetailActivity::class.java)
-                intent.putExtra("playlist_id", sub.id)
+                intent.putExtra(EXTRA_PLAYLIST_ID, sub.id)
                 startActivity(intent)
             }
 

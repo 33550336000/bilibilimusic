@@ -70,9 +70,11 @@
             </intent-filter>
         </activity>
         <activity
-            android:theme="@style/AppTheme.NoTitleBar"
             android:name="com.tilixibiesi.ui.PlaylistDetailActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize"
+            android:windowSoftInputMode="stateHidden" />
         <activity
             android:theme="@style/AppTheme.NoTitleBar"
             android:name="com.tilixibiesi.ui.SelectMusicActivity"
@@ -83,7 +85,6 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@style/TransparentPrimer" />
-
         <service
             android:name="com.tilixibiesi.service.MusicPlayerService"
             android:enabled="true"

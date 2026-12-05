@@ -2,7 +2,6 @@ package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.R
-import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.bili.BiliHistoryHelper
 import com.tilixibiesi.bili.BiliMusicZone
 import com.tilixibiesi.bili.BiliVideoPlayer
@@ -20,14 +19,13 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.AccessibleTextView
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.NowPlayingPage
-import com.tilixibiesi.ui.SongDetailDialogs
 import com.tilixibiesi.ui.adapter.MusicAdapter
+import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.ui.widget.PullToRefreshLayout
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.PlayTimer
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
@@ -47,12 +45,8 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.ListView
-import android.widget.SeekBar
 import android.widget.TextView
 
 import java.io.File
@@ -62,8 +56,8 @@ import java.lang.ref.WeakReference
  * 主页面 2「歌曲」——应用的主界面，列表 + 底部播放条 + 悬浮搜索按钮。
  *
  * 数据源由设置决定，可切换成 B 站音乐区；列表渲染后通过
- * [MusicPlayerService.setMusicList] 推给播放服务，之后所有播放操作都只是发
- * `ACTION_*` 命令，本页面**不直接持有 MediaPlayer**。
+ * [MusicPlayerService.syncQueue] 推给播放服务（点歌时用 setQueue 换成整表队列），
+ * 之后所有播放操作都只是发 `ACTION_*` 命令，本页面**不直接持有 MediaPlayer**。
  *
  * 播放状态通过 [MusicPlayerService.BROADCAST_PLAY_STATE] 广播异步回传，
  * 由内部的 PlayStateReceiver 更新进度条与按钮——所以界面上的"正在播放"
@@ -78,49 +72,56 @@ class SongsPage(base: Context) : BasePage(base) {
         internal var pendingAdjustMode: Boolean = false
 
         var musicList = mutableListOf<MusicBean>()
-
-        private val IC_PLAY = R.drawable.ic_media_play
-        private val IC_PAUSE = R.drawable.ic_media_pause
-
-        private val IC_MODE_SEQUENCE = R.drawable.ic_play_mode_sequence
-        private val IC_MODE_RANDOM = R.drawable.ic_play_mode_random
-        private val IC_MODE_SINGLE_LOOP = R.drawable.ic_play_mode_single_loop
-
-        private const val DEFAULT_SEEK_MAX = 100
     }
 
     private var originalSearchBg: Drawable? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private lateinit var btnTimer: ImageButton
-
     private lateinit var lvMusic: ListView
     private lateinit var pullRefresh: PullToRefreshLayout
     private lateinit var musicAdapter: MusicAdapter
-    private lateinit var playerControlLayout: View
-    private lateinit var tvCurrentMusic: TextView
-    private lateinit var ivControlCover: ImageView
-    private lateinit var btnPlayPause: ImageButton
-    private lateinit var btnPrev: ImageButton
-    private lateinit var btnNext: ImageButton
-    private lateinit var btnPlayMode: ImageButton
-    private lateinit var seekBar: SeekBar
     private lateinit var playStateReceiver: PlayStateReceiver
     private lateinit var btnSearchFloat: AccessibleTextView
     private lateinit var tvTodayDuration: TextView
     private lateinit var tvTotalTodayDuration: TextView
-    private lateinit var btnDetail: Button
 
-    private val playTimer by lazy {
-        PlayTimer(this) {
-            sendServiceAction(MusicPlayerService.ACTION_STOP)
-            refreshPlayerUIForStop()
+    /**
+     * 底部播放条。控件、广播接收、进度拖动、播放模式、定时与详情弹窗都在
+     * [PlaybackBar] 里，本页只负责回答"现在播的是哪首"和"点条体开哪个页面"。
+     */
+    private val playbackBar: PlaybackBar by lazy {
+        PlaybackBar(activity, playbackBarHost) { builder ->
+            DialogHelper.createStyledDialog(activity, builder, makeMessageBoldItalic = true, overrideListViewItemColors = true)
         }
     }
 
-    private var isPlaying = false
+    private val playbackBarHost = object : PlaybackBar.Host {
+        // 必须显式写成 this@SongsPage：不限定接收者时，Kotlin 会优先解析成本方法自身（无限递归）
+        override fun resolveCurrentBean(): MusicBean? = this@SongsPage.resolveCurrentBean()
+
+        override fun onBarVisibleChanged(visible: Boolean) {
+            (activity as? MainPagerActivity)?.setFloatingPlayerBarVisible(visible)
+        }
+
+        override fun onPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                PlaybackStatsManager.startUpdater()
+            } else {
+                PlaybackStatsManager.refresh()
+                PlaybackStatsManager.stopUpdater()
+            }
+        }
+
+        override fun onPlaybackStopped() {
+            currentPlayPosition = -1
+            musicList.forEach { it.isPlaying = false }
+            musicAdapter.notifyDataSetChanged()
+        }
+
+        override fun onPlayModeChanged(mode: SpUtils.PlayMode) = Unit
+    }
+
     private var currentPlayPosition = -1
-    private lateinit var currentPlayMode: SpUtils.PlayMode
     private var isAdjustMode = false
     private var isDragging = false
     private var startTranslationX = 0f
@@ -128,8 +129,6 @@ class SongsPage(base: Context) : BasePage(base) {
     private var downRawX = 0f
     private var downRawY = 0f
 
-    private var hasValidDuration = false
-    private var isUserSeeking = false
     private val biliHistoryLock = Any()
     private var isLoadingBiliHistory = false
 
@@ -140,10 +139,6 @@ class SongsPage(base: Context) : BasePage(base) {
     private var zoneEmptyStreak = 0
 
     private var zoneRefreshing = false
-
-    private var nowPlaying: NowPlayingPage? = null
-
-    private var currentPlayBean: MusicBean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_main)
@@ -181,16 +176,6 @@ class SongsPage(base: Context) : BasePage(base) {
         }
         applyMainRowButtonSettings()
         musicAdapter.notifyDataSetChanged()
-        nowPlaying?.takeIf { it.isVisible }?.let { page ->
-            resolveCurrentBean()?.let { bean ->
-                if (bean !== currentPlayBean) {
-                    currentPlayBean = bean
-                    page.updateTrack(bean)
-                }
-            }
-            page.refresh()
-            sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
-        }
     }
 
     override fun onPause() {
@@ -224,14 +209,11 @@ class SongsPage(base: Context) : BasePage(base) {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        nowPlaying?.onConfigurationChanged()
+        playbackBar.onConfigurationChanged()
     }
 
     override fun onDestroy() {
-        playTimer.cancel()
-        songDetailDialogs.dismiss()
-        nowPlaying?.release()
-        nowPlaying = null
+        playbackBar.release()
         PlaybackStatsManager.stopUpdater()
         PlaybackStatsManager.releaseViews()
         unregisterPageReceiver(playStateReceiver)
@@ -269,10 +251,10 @@ class SongsPage(base: Context) : BasePage(base) {
         if (SpUtils.getVolumeKeySwitch(this) && currentPlayPosition != -1 && musicList.isNotEmpty()) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP -> {
-                    btnPrev.performClick(); return true
+                    playPrevious(); return true
                 }
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    btnNext.performClick(); return true
+                    playNext(); return true
                 }
             }
         }
@@ -301,19 +283,8 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun initView() {
         lvMusic = findViewById(R.id.lv_music)!!
         pullRefresh = findViewById(R.id.pull_refresh)!!
-        playerControlLayout = activity.findViewById(R.id.layout_player_control)!!
-        tvCurrentMusic = activity.findViewById(R.id.tv_current_music)!!
-        ivControlCover = activity.findViewById(R.id.iv_control_cover)!!
-        ivControlCover.clipToOutline = true
-        btnPlayPause = activity.findViewById(R.id.btn_play_pause)!!
-        btnPrev = activity.findViewById(R.id.btn_prev)!!
-        btnNext = activity.findViewById(R.id.btn_next)!!
-        btnPlayMode = activity.findViewById(R.id.btn_play_mode)!!
-        seekBar = activity.findViewById(R.id.seekbar_progress)!!
         btnSearchFloat = findViewById(R.id.btn_search_float)!!
         originalSearchBg = btnSearchFloat.background
-        btnTimer = activity.findViewById(R.id.btn_timer)!!
-        btnDetail = activity.findViewById(R.id.btn_detail)!!
         tvTodayDuration = findViewById(R.id.tv_today_duration)!!
         tvTodayDuration.visibility = View.GONE
         tvTotalTodayDuration = findViewById(R.id.tv_total_today_duration)!!
@@ -321,38 +292,12 @@ class SongsPage(base: Context) : BasePage(base) {
 
         PlaybackStatsManager.initViews(tvTodayDuration, tvTotalTodayDuration)
 
-        btnDetail.setOnClickListener { songDetailDialogs.showDetailDialog() }
-        btnTimer.setOnClickListener { showTimerDialog() }
+        playbackBar.bind()
 
         btnSearchFloat.setOnClickListener {
             if (isAdjustMode) exitAdjustMode()
             else gotoPage(MainPagerActivity.PAGE_SEARCH, true)
         }
-
-        currentPlayMode = SpUtils.PlayMode.values()[SpUtils.getPlayMode(this)]
-        updatePlayModeIcon()
-
-        seekBar.visibility = View.VISIBLE
-        seekBar.max = DEFAULT_SEEK_MAX
-        seekBar.progress = 0
-        seekBar.progressDrawable = resources.getDrawable(R.drawable.floating_seekbar_track, null)
-        seekBar.thumb = resources.getDrawable(R.drawable.floating_seekbar_thumb, null)
-        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                isUserSeeking = true
-            }
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                isUserSeeking = false
-                if (!hasValidDuration) {
-                    ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.seek_not_available))
-                    return
-                }
-                val targetMs = seekBar?.progress ?: 0
-                sendServiceAction(MusicPlayerService.ACTION_SEEK, MusicPlayerService.EXTRA_SEEK_POSITION to targetMs)
-                sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
-            }
-        })
 
         musicAdapter = MusicAdapter(this, musicList).apply {
             val biliZone = SpUtils.isMainSourceBiliZone(this@SongsPage)
@@ -408,44 +353,6 @@ class SongsPage(base: Context) : BasePage(base) {
         }
 
         updateSearchFloatVisibility()
-
-        btnPlayPause.setOnClickListener {
-            if (isPlaying) {
-                sendServiceAction(MusicPlayerService.ACTION_PAUSE)
-                updatePlayPauseButton(false)
-            } else {
-                if (MusicPlayerService.currentPlayingName != null) {
-                    sendServiceAction(MusicPlayerService.ACTION_PLAY)
-                    updatePlayPauseButton(true)
-                } else {
-                    ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.select_song_first))
-                }
-            }
-        }
-
-        btnPrev.setOnClickListener { playPrevious() }
-        btnNext.setOnClickListener { playNext() }
-
-        btnPlayMode.setOnClickListener {
-            val nextModeOrdinal = (currentPlayMode.ordinal + 1) % SpUtils.PlayMode.values().size
-            currentPlayMode = SpUtils.PlayMode.values()[nextModeOrdinal]
-            SpUtils.savePlayMode(this, currentPlayMode.ordinal)
-            sendServiceAction(MusicPlayerService.ACTION_SWITCH_MODE, MusicPlayerService.EXTRA_MODE to currentPlayMode.ordinal)
-            updatePlayModeIcon()
-            val modeName = when (currentPlayMode) {
-                SpUtils.PlayMode.SEQUENCE -> LanguageUtils.getString(this@SongsPage, R.string.mode_sequence)
-                SpUtils.PlayMode.RANDOM -> LanguageUtils.getString(this@SongsPage, R.string.mode_random)
-                SpUtils.PlayMode.SINGLE_LOOP -> LanguageUtils.getString(this@SongsPage, R.string.mode_single_loop)
-            }
-            ToastUtils.show(this@SongsPage, modeName)
-        }
-
-        setPlayerControlVisible(true)
-        playerControlLayout.isFocusable = true
-        playerControlLayout.isFocusableInTouchMode = true
-
-        playerControlLayout.setOnClickListener { openNowPlaying() }
-        tvCurrentMusic.setOnClickListener { openNowPlaying() }
     }
 
     private fun initReceiver() {
@@ -479,8 +386,7 @@ class SongsPage(base: Context) : BasePage(base) {
             applyMusicListUpdate(cachedList)
             checkLocalFiles()
             musicAdapter.notifyDataSetChanged()
-            setPlayerControlVisible(true)
-            seekBar.visibility = View.VISIBLE
+            playbackBar.setVisible(true)
             loadBiliHistoryToMusicList()
             return
         }
@@ -491,8 +397,7 @@ class SongsPage(base: Context) : BasePage(base) {
             applyMusicListUpdate(localList)
             checkLocalFiles()
             musicAdapter.notifyDataSetChanged()
-            setPlayerControlVisible(true)
-            seekBar.visibility = View.VISIBLE
+            playbackBar.setVisible(true)
         }
 
         HttpUtils.getMusicListAsync(this, object : HttpUtils.OnMusicListLoadListener {
@@ -638,8 +543,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun showZoneList() {
         musicAdapter.notifyDataSetChanged()
-        setPlayerControlVisible(true)
-        seekBar.visibility = View.VISIBLE
+        playbackBar.setVisible(true)
         restorePlayingHighlight()
     }
 
@@ -650,7 +554,7 @@ class SongsPage(base: Context) : BasePage(base) {
         val visible = DataFileUtils.filterBlocked(newList, DataFileUtils.loadBlockedWords())
         musicList.clear()
         musicList.addAll(visible)
-        MusicPlayerService.setMusicList(musicList)
+        MusicPlayerService.syncQueue(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
             if (newPos != -1) {
@@ -670,7 +574,7 @@ class SongsPage(base: Context) : BasePage(base) {
             .filter { key -> key.biliKey?.let { it !in existing } ?: false }
         if (added.isEmpty()) return
         musicList.addAll(added)
-        MusicPlayerService.setMusicList(musicList)
+        MusicPlayerService.syncQueue(musicList)
         musicAdapter.notifyDataSetChanged()
     }
 
@@ -692,7 +596,7 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun applyMusicListUpdate(newList: List<MusicBean>) {
         musicList.clear()
         musicList.addAll(newList)
-        MusicPlayerService.setMusicList(musicList)
+        MusicPlayerService.syncQueue(musicList)
         persistLocalMusicList()
     }
 
@@ -743,7 +647,7 @@ class SongsPage(base: Context) : BasePage(base) {
         val visibleBili = DataFileUtils.filterBlocked(biliBeans, DataFileUtils.loadBlockedWords())
         musicList.removeAll { it.isBilibili }
         musicList.addAll(0, visibleBili)
-        MusicPlayerService.setMusicList(musicList)
+        MusicPlayerService.syncQueue(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
             if (newPos != -1) {
@@ -775,7 +679,8 @@ class SongsPage(base: Context) : BasePage(base) {
             DataFileUtils.getDisplayName(bean.musicName) == MusicPlayerService.currentPlayingName
         for (b in musicList) b.isPlaying = false
         bean.isPlaying = true
-        MusicPlayerService.setMusicList(list)
+        // 用户点歌：整表换队列，这是唯一允许无条件替换播放队列的入口
+        MusicPlayerService.setQueue(list)
         persistLocalMusicList()
         sendServiceAction(
             MusicPlayerService.ACTION_PLAY,
@@ -784,15 +689,11 @@ class SongsPage(base: Context) : BasePage(base) {
         )
         currentPlayPosition = position
         musicAdapter.notifyDataSetChanged()
-        tvCurrentMusic.text = DataFileUtils.getDisplayName(bean.musicName)
-        syncControlCover()
-        setPlayerControlVisible(true)
-        seekBar.visibility = View.VISIBLE
         if (isCurrentTrack) {
+            playbackBar.onTrackSelected(bean)
             sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
         } else {
-            updatePlayPauseButton(true)
-            resetSeekBar()
+            playbackBar.onTrackSelected(bean)
         }
     }
 
@@ -806,10 +707,6 @@ class SongsPage(base: Context) : BasePage(base) {
         if (currentPlayPosition == -1 || musicList.isEmpty()) return
         val nextPos = (currentPlayPosition + 1) % musicList.size
         playAtPosition(nextPos, musicList)
-    }
-
-    private fun setPlayerControlVisible(visible: Boolean) {
-        (activity as? MainPagerActivity)?.setFloatingPlayerBarVisible(visible)
     }
 
     /**
@@ -845,56 +742,16 @@ class SongsPage(base: Context) : BasePage(base) {
         }
     }
 
-    private fun updatePlayPauseButton(playing: Boolean) {
-        isPlaying = playing
-        btnPlayPause.setImageResource(if (playing) IC_PAUSE else IC_PLAY)
-    }
-
-    private fun resetSeekBar() {
-        hasValidDuration = false
-        seekBar.max = DEFAULT_SEEK_MAX
-        seekBar.progress = 0
-        seekBar.isEnabled = false
-    }
-
-    private fun updateSeekBarState(current: Int, duration: Int) {
-        if (duration > 0) {
-            seekBar.max = duration
-            seekBar.isEnabled = true
-            hasValidDuration = true
-        }
-        if (!isUserSeeking) {
-            seekBar.progress = current.coerceAtMost(seekBar.max)
-        }
-    }
-
-    private fun updatePlayModeIcon() {
-        val iconRes = when (currentPlayMode) {
-            SpUtils.PlayMode.SEQUENCE -> IC_MODE_SEQUENCE
-            SpUtils.PlayMode.RANDOM -> IC_MODE_RANDOM
-            SpUtils.PlayMode.SINGLE_LOOP -> IC_MODE_SINGLE_LOOP
-        }
-        btnPlayMode.setImageResource(iconRes)
-    }
-
+    /**
+     * 列表里"正在播放"的下标变化后，同步文字高亮与滚动位置。
+     *
+     * 播放条本身的标题/封面/进度由 [PlaybackBar] 自己维护，这里只管列表。
+     */
     private fun updateCurrentMusicInfo(
         musicName: String?,
         position: Int?,
         notifyList: Boolean = true
     ) {
-        if (musicName != null) {
-            val nameChanged = DataFileUtils.getDisplayName(musicName) !=
-                MusicPlayerService.currentPlayingName.let { DataFileUtils.getDisplayName(it ?: "") }
-            tvCurrentMusic.text = DataFileUtils.getDisplayName(musicName)
-            syncControlCover()
-            setPlayerControlVisible(true)
-            seekBar.visibility = View.VISIBLE
-            isUserSeeking = false
-            if (nameChanged) {
-                resetSeekBar()
-                sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
-            }
-        }
         if (position != null && position != -1) {
             currentPlayPosition = position
             for (i in musicList.indices) musicList[i].isPlaying = (i == position)
@@ -903,101 +760,35 @@ class SongsPage(base: Context) : BasePage(base) {
         }
     }
 
-    private fun openNowPlaying() {
-        val bean = resolveCurrentBean() ?: return
-        currentPlayBean = bean
-        val page = ensureNowPlaying()
-        page.updateTrack(bean)
-        page.show()
-        sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
-    }
-
     private fun resolveCurrentBean(): MusicBean? {
         musicList.getOrNull(currentPlayPosition)?.let { return it }
         val playingName = MusicPlayerService.currentPlayingName ?: return null
         val index = musicList.indexOfFirst {
             DataFileUtils.getDisplayName(it.musicName) == playingName
         }
+        // 本页列表里找不到时（例如这首歌只在某个歌单里）回落到服务记下的那一首，
+        // 否则封面会一直停在占位图、正在播放页也拿不到曲目信息。
         return musicList.getOrNull(index)
+            ?: MusicPlayerService.currentPlayingBeanForUi()
+                ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == playingName }
     }
 
-    private fun syncControlCover() {
-        val bean = resolveCurrentBean()
-        if (ivControlCover.tag == bean) return
-        BiliCoverLoader.loadForBean(ivControlCover, bean, BiliCoverLoader.THUMBNAIL_WIDTH)
-    }
-
-    private fun ensureNowPlaying(): NowPlayingPage {
-        nowPlaying?.let { return it }
-        val page = NowPlayingPage(activity, object : NowPlayingPage.Commands {
-            override fun onPlayPause() {
-                btnPlayPause.performClick()
-            }
-
-            override fun onPrev() = playPrevious()
-            override fun onNext() = playNext()
-            override fun onSeek(positionMs: Int) {
-                sendServiceAction(
-                    MusicPlayerService.ACTION_SEEK,
-                    MusicPlayerService.EXTRA_SEEK_POSITION to positionMs
-                )
-                sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
-            }
-        })
-        nowPlaying = page
-        return page
-    }
-
-    fun handleNowPlayingBack(): Boolean = nowPlaying?.handleBack() == true
-
-    private fun syncNowPlaying(
-        musicName: String?,
-        listIndex: Int?,
-        currentMs: Int?,
-        durationMs: Int?,
-        isPlaying: Boolean?
-    ) {
-        val page = nowPlaying ?: return
-        if (!musicName.isNullOrEmpty()) {
-            val bean = musicList.getOrNull(listIndex ?: -1)
-                ?: musicList.firstOrNull {
-                    DataFileUtils.getDisplayName(it.musicName) == musicName
-                }
-            if (bean != null && bean !== currentPlayBean) {
-                currentPlayBean = bean
-                page.updateTrack(bean)
-            }
-        }
-        page.updateProgress(
-            positionMs = currentMs,
-            durationMs = durationMs,
-            isPlaying = isPlaying ?: MusicPlayerService.isPlaying
-        )
-    }
+    fun handleNowPlayingBack(): Boolean = playbackBar.handleNowPlayingBack()
 
     private fun refreshPlayerUIForStop() {
-        updatePlayPauseButton(false)
         currentPlayPosition = -1
-        tvCurrentMusic.text = ""
-        BiliCoverLoader.loadForBean(ivControlCover, null)
-        setPlayerControlVisible(true)
-        seekBar.visibility = View.GONE
-        resetSeekBar()
+        playbackBar.resetForStop()
     }
 
     private fun syncPlayerControlState(notifyList: Boolean = true) {
         val playingName = MusicPlayerService.currentPlayingName
-        val isServicePlaying = MusicPlayerService.isPlaying
         if (playingName != null) {
             currentPlayPosition = musicList.indexOfFirst {
                 DataFileUtils.getDisplayName(it.musicName) == playingName
             }
-            tvCurrentMusic.text = playingName
-            syncControlCover()
-            updatePlayPauseButton(isServicePlaying)
+            playbackBar.refreshState()
             musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == currentPlayPosition) }
             if (notifyList) musicAdapter.notifyDataSetChanged()
-            sendServiceAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
         } else {
             refreshPlayerUIForStop()
             if (notifyList) musicAdapter.notifyDataSetChanged()
@@ -1117,7 +908,6 @@ class SongsPage(base: Context) : BasePage(base) {
         val titleTv = findViewById<TextView>(R.id.tv_title) ?: return
         val fontColor = FontUtils.color(this)
         titleTv.text = LanguageUtils.getString(this@SongsPage, R.string.all_songs)
-        btnDetail.text = LanguageUtils.getString(this@SongsPage, R.string.detail)
         btnSearchFloat.text = LanguageUtils.getString(this@SongsPage, R.string.search)
         titleTv.setTextColor(fontColor)
         titleTv.textSize = SpUtils.getFontSize(this).toFloat()
@@ -1154,46 +944,12 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog =
         DialogHelper.createStyledDialog(this, builder, makeMessageBoldItalic = true, overrideListViewItemColors = true)
 
-    private val songDetailDialogs by lazy {
-        SongDetailDialogs(this) { showMaterialDialog(it) }
-    }
-
     private fun showSimpleDialog(title: String, message: String, action: (() -> Unit)? = null) {
         val builder = AlertDialog.Builder(this, R.style.TransparentDialog)
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(LanguageUtils.getString(this@SongsPage, R.string.btn_ok)) { _, _ -> action?.invoke() }
         showMaterialDialog(builder)
-    }
-    private fun showTimerDialog() {
-        val dialogView = layoutInflater.inflate(R.layout.dialog_timer, null)
-        val etHour = dialogView.findViewById<EditText>(R.id.et_hour)
-        val etMinute = dialogView.findViewById<EditText>(R.id.et_minute)
-        val etSecond = dialogView.findViewById<EditText>(R.id.et_second)
-        val fontColor = FontUtils.color(this)
-        val hintColor = FontUtils.dimmed(this)
-        listOf(etHour, etMinute, etSecond).forEach { input ->
-            input.setTextColor(fontColor)
-            input.setHintTextColor(hintColor)
-        }
-        showMaterialDialog(
-            AlertDialog.Builder(this, R.style.TransparentDialog)
-                .setTitle(LanguageUtils.getString(this@SongsPage, R.string.timer))
-                .setView(dialogView)
-                .setPositiveButton(LanguageUtils.getString(this@SongsPage, R.string.btn_ok)) { _, _ ->
-                    val hour = etHour.text.toString().toIntOrNull() ?: 0
-                    val minute = etMinute.text.toString().toIntOrNull() ?: 0
-                    val second = etSecond.text.toString().toIntOrNull() ?: 0
-                    val totalSeconds = hour * 3600 + minute * 60 + second
-                    if (totalSeconds <= 0) {
-                        ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.timer_zero_error))
-                        return@setPositiveButton
-                    }
-                    playTimer.start(totalSeconds)
-                }
-                .setNegativeButton(LanguageUtils.getString(this@SongsPage, R.string.btn_cancel), null)
-                .setNeutralButton(LanguageUtils.getString(this@SongsPage, R.string.timer_cancel_btn)) { _, _ -> playTimer.cancel() }
-        )
     }
     private fun showLongPressActionDialog(bean: MusicBean) {
         showMaterialDialog(
@@ -1216,10 +972,10 @@ class SongsPage(base: Context) : BasePage(base) {
         val removed = DataFileUtils.removeRenameEntry(original)
         if (removed) {
             musicAdapter.notifyDataSetChanged()
-            if (isPlaying && currentPlayPosition in musicList.indices &&
+            if (currentPlayPosition in musicList.indices &&
                 musicList[currentPlayPosition].musicName == original
             ) {
-                tvCurrentMusic.text = DataFileUtils.getDisplayName(original)
+                playbackBar.refreshTitle()
             }
             ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.restore_original_success))
         } else {
@@ -1273,10 +1029,10 @@ class SongsPage(base: Context) : BasePage(base) {
                     }
                     DataFileUtils.saveRenameEntry(originalName, newName)
                     musicAdapter.notifyDataSetChanged()
-                    if (isPlaying && currentPlayPosition in musicList.indices &&
+                    if (currentPlayPosition in musicList.indices &&
                         musicList[currentPlayPosition].musicName == originalName
                     ) {
-                        tvCurrentMusic.text = newName
+                        playbackBar.refreshTitle()
                     }
                     ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.rename_success))
                 }
@@ -1345,12 +1101,16 @@ class SongsPage(base: Context) : BasePage(base) {
     /**
      * 从列表里删掉条目后，把新列表同步给播放服务。
      *
-     * [MusicPlayerService.setMusicList] 内部会拷贝一份列表（避免 UI 层与播放进度相互影响），
+     * setQueue/syncQueue 内部都会拷贝一份列表（避免 UI 层与播放进度相互影响），
      * 所以页面上的 `musicList.remove(...)` 服务那边是看不到的。不同步的话，
      * 删掉正在播放的歌曲再按"下一首"，服务会拿着旧副本和过期下标继续解析。
+     *
+     * 这里必须用 [MusicPlayerService.setQueue]（强制替换）而不是 syncQueue：
+     * 删歌时新列表里"正好没有"正在播放的那首歌，这正是用户想要的结果，
+     * 不该被 syncQueue 的"缺歌就放弃同步"保护挡下来。
      */
     private fun syncServiceMusicListAfterRemoval() {
-        MusicPlayerService.setMusicList(musicList)
+        MusicPlayerService.setQueue(musicList)
     }
 
     private fun removeBiliEntryFromHistory(bvid: String) {
@@ -1359,61 +1119,24 @@ class SongsPage(base: Context) : BasePage(base) {
         }
     }
 
+    /**
+     * 广播里只关心"列表怎么显示"这一件事：正在播放的是哪一首、要不要高亮/滚动。
+     *
+     * 播放条自身的按钮、进度、封面由 [PlaybackBar] 自己订阅同一份广播处理，
+     * 两边订阅同一个 action 互不干扰，也不需要通过页面转发。
+     */
     private inner class PlayStateReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != MusicPlayerService.BROADCAST_PLAY_STATE) return
 
-            if (intent.hasExtra(MusicPlayerService.EXTRA_IS_PLAYING)) {
-                val playing = intent.getBooleanExtra(MusicPlayerService.EXTRA_IS_PLAYING, false)
-                updatePlayPauseButton(playing)
-                if (playing) {
-
-                    PlaybackStatsManager.startUpdater()
-                } else {
-                    PlaybackStatsManager.refresh()
-                    PlaybackStatsManager.stopUpdater()
-                }
-            }
-
-            var listDataChanged = false
             val musicName = intent.getStringExtra(MusicPlayerService.EXTRA_MUSIC_NAME)
             if (!musicName.isNullOrEmpty()) {
                 val index = musicList.indexOfFirst {
                     DataFileUtils.getDisplayName(it.musicName) == musicName
                 }
                 updateCurrentMusicInfo(musicName, index, notifyList = false)
-                listDataChanged = true
+                musicAdapter.notifyDataSetChanged()
             }
-
-            if (intent.hasExtra(MusicPlayerService.EXTRA_PLAY_MODE)) {
-                currentPlayMode = SpUtils.PlayMode.values()[
-                    intent.getIntExtra(MusicPlayerService.EXTRA_PLAY_MODE, 0)
-                ]
-                updatePlayModeIcon()
-            }
-
-            if (intent.hasExtra(MusicPlayerService.EXTRA_CURRENT_POSITION)) {
-                val current = intent.getIntExtra(MusicPlayerService.EXTRA_CURRENT_POSITION, 0)
-                val duration = intent.getIntExtra(MusicPlayerService.EXTRA_DURATION, 0)
-                updateSeekBarState(current, duration)
-            }
-
-            syncNowPlaying(
-                musicName = musicName,
-                listIndex = currentPlayPosition.takeIf { it != -1 },
-                currentMs = if (intent.hasExtra(MusicPlayerService.EXTRA_CURRENT_POSITION)) {
-                    intent.getIntExtra(MusicPlayerService.EXTRA_CURRENT_POSITION, 0)
-                } else null,
-                durationMs = if (intent.hasExtra(MusicPlayerService.EXTRA_DURATION)) {
-                    intent.getIntExtra(MusicPlayerService.EXTRA_DURATION, 0)
-                } else null,
-                isPlaying = if (intent.hasExtra(MusicPlayerService.EXTRA_IS_PLAYING)) {
-                    intent.getBooleanExtra(MusicPlayerService.EXTRA_IS_PLAYING, false)
-                } else null
-            )
-
-            if (listDataChanged) musicAdapter.notifyDataSetChanged()
-
         }
     }
 }

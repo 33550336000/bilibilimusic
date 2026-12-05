@@ -74,28 +74,65 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         const val EXTRA_CURRENT_POSITION = "CURRENT_POSITION"
         const val EXTRA_DURATION = "DURATION"
         /**
-         * 播放器当前使用的歌曲列表，由 UI 层在列表变化时通过 [setMusicList] 推送过来。
+         * 播放器当前使用的歌曲列表，由 UI 层通过 [setQueue] / [syncQueue] 推送过来。
          *
          * 字段本身是 `@Volatile` 共享状态——服务与 UI 在同一进程，服务重启后要靠它
          * 恢复"上次播放到第几首"。**不要直接给它赋值**：直接赋值会跳过
          * [currentPlayingIndex] 的越界校正，历史上 5 处散落赋值就是这么来的。
-         * 唯一合法写入口是 [setMusicList]。
+         * 唯一合法写入口是 [setQueue] 与 [syncQueue]，两者的区别见各自注释。
          */
         @Volatile
         private var musicList: MutableList<MusicBean>? = null
 
         /**
-         * 用新列表替换播放器的列表。UI 层每次重建列表后调用一次即可。
+         * 正在播放的那首歌本身，独立于任何列表而存在。
          *
-         * @param list 新列表；服务持有一份可变副本，避免 UI 层后续修改影响播放进度。
+         * 为什么需要它：同一个静态 [musicList] 既是"歌曲库"又是"播放队列"。用户在
+         * 歌单里点歌时队列被换成歌单，回到主界面时主页又会把歌曲库推回来，正在播的
+         * 那首歌就从队列里消失了——封面包不出来、按播放键还会被当成"歌曲已失效"。
+         * 有了这个字段，只要是服务自己播的，就永远知道"正在播哪首"。
          */
+        @Volatile
+        var currentPlayingBean: MusicBean? = null
+            private set
+
+        /** 判断两个条目是不是同一首歌（歌单里存原始名，主列表可能显示重命名后的名字）。 */
+        private fun isSameTrack(a: MusicBean, b: MusicBean): Boolean =
+            a.musicName == b.musicName ||
+                DataFileUtils.getDisplayName(a.musicName) == DataFileUtils.getDisplayName(b.musicName)
+
+        /**
+         * **用户点歌**时整表换队列：无论新旧列表是否包含正在播放的歌，都直接替换。
+         *
+         * @param list 新队列；服务持有一份可变副本，避免 UI 层后续修改影响播放进度。
+         */
+        fun setQueue(list: List<MusicBean>) = applyQueue(list, force = true)
+
+        /**
+         * **列表原地刷新**（加载更多、重载观看历史、切数据源）时同步队列。
+         *
+         * 如果新列表里没有正在播放的那首歌，就放弃这次同步：这次刷新只是"主页数据变了"，
+         * 不该打断用户从歌单里发起的播放，更不该让队列退化成只有歌曲库。
+         */
+        fun syncQueue(list: List<MusicBean>) = applyQueue(list, force = false)
+
         @Synchronized
-        fun setMusicList(list: List<MusicBean>) {
+        private fun applyQueue(list: List<MusicBean>, force: Boolean) {
+            val playing = currentPlayingBean
+            val playingName = playing?.let { DataFileUtils.getDisplayName(it.musicName) }
+            if (!force && playing != null && list.none { isSameTrack(it, playing) }) return
             val copy = list.toMutableList()
             musicList = copy
+            if (playing != null) {
+                val index = copy.indexOfFirst { isSameTrack(it, playing) }
+                if (index != -1) currentPlayingIndex = index
+            }
             // 列表变短后，原来的下标可能已经越界，复位成"没有正在播放的歌曲"
             if (currentPlayingIndex >= copy.size) currentPlayingIndex = -1
         }
+
+        /** 供 UI 层显示"正在播放"用：优先用服务自己的记录，跨列表依然可靠。 */
+        fun currentPlayingBeanForUi(): MusicBean? = currentPlayingBean
         const val ACTION_UPDATE_FOCUS_MODE = "com.tilixibiesi.ACTION_UPDATE_FOCUS_MODE"
         const val ACTION_PAUSE_FOR_VIDEO = "com.tilixibiesi.ACTION_PAUSE_FOR_VIDEO"
         const val ACTION_REFRESH_PROGRESS_SETTING = "com.tilixibiesi.ACTION_REFRESH_PROGRESS_SETTING"
@@ -125,9 +162,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
          * 情况下运行（息屏播放、开机自动播放），UI 每次重建都要立刻知道"现在播到
          * 哪首、是不是在播"，用普通静态字段读取最直接。代价是这些字段有多个写入点，
          * 改动前请先搜索所有引用：
-         * - isPlaying / currentPlayingName / currentPlayingIndex 由服务自己维护
+         * - isPlaying / currentPlayingName / currentPlayingIndex / currentPlayingBean 由服务自己维护
          * - appVisible 由 MyApplication 的生命周期回调维护
-         * - musicList 只允许通过 setMusicList() 修改（见其注释）
+         * - musicList 只允许通过 setQueue() / syncQueue() 修改（见其注释）
          */
 
         /** 当前是否正在播放。UI 用它恢复播放按钮状态。 */
@@ -200,6 +237,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
     private var pendingResumePosition = -1
     private var pendingResumePlaying = false
+
+    /** prepare 完成前用户拖动的目标位置，[onPrepared] 里补做一次。 */
+    private var pendingSeekPosition = -1
     private var playGeneration = 0
     private var isPrepared = false
     private var isPaused = false
@@ -248,7 +288,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         mediaSessionManager.init(this, this)
 
         if (musicList.isNullOrEmpty()) {
-            setMusicList(buildFullList())
+            syncQueue(buildFullList())
         }
         currentPlayMode = SpUtils.PlayMode.values()[SpUtils.getPlayMode(this)]
         restorePlayState()
@@ -335,7 +375,13 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                 0
             } else 0
             if (dur <= 0) {
+                // 歌单详情页的队列里可能没有正在播放的条目（用户是从别的歌单点进来的），
+                // 所以除了按 index 找，还要按曲目名在队列里找一次。
                 val bean = musicList?.getOrNull(currentPlayingIndex)
+                    ?: musicList?.firstOrNull {
+                        DataFileUtils.getDisplayName(it.musicName) == currentPlayingName
+                    }
+                    ?: currentPlayingBean
                 if (bean != null && bean.duration > 0) {
                     dur = bean.duration * 1000
                 }
@@ -351,6 +397,8 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                 putExtra(EXTRA_CURRENT_POSITION, cur)
                 putExtra(EXTRA_DURATION, dur)
                 putExtra(EXTRA_IS_PLAYING, playing)
+                // 带上曲目名：歌单详情页刚打开时若不吃这一帧，标题/封面会停在上一首。
+                currentPlayingName?.let { putExtra(EXTRA_MUSIC_NAME, it) }
                 setPackage(packageName)
                 sendBroadcast(this)
             }
@@ -359,7 +407,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         if (intent == null || intent.action == null) {
             if (musicList.isNullOrEmpty()) {
-                setMusicList(buildFullList())
+                syncQueue(buildFullList())
             }
             restorePlayState()
             return START_STICKY
@@ -384,10 +432,14 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                         val index = musicList?.indexOfFirst {
                             DataFileUtils.getDisplayName(it.musicName) == currentPlayingName
                         } ?: -1
-                        if (index != -1) {
-                            playMusic(index)
-                        } else {
-                            playSavedBiliMusic()
+                        // 队列里找不到（例如刚从歌单播完、首页又把歌曲库推回来过）时，
+                        // 先用服务自己记下的那首歌重播；这一步能救回"只在歌单里存在"的歌曲，
+                        // 避免它被误判成已失效。
+                        val remembered = currentPlayingBean
+                        when {
+                            index != -1 -> playMusic(index)
+                            remembered != null -> playMusicByBean(remembered)
+                            else -> playSavedBiliMusic()
                         }
                     }
                     else -> {  }
@@ -416,8 +468,15 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             ACTION_SEEK -> {
                 val seekPos = intent.getIntExtra(EXTRA_SEEK_POSITION, -1)
                 if (seekPos >= 0) {
-                    mediaPlayer?.seekTo(seekPos)
-                    mainHandler.postDelayed({ broadcastProgressOnce() }, 80)
+                    // 还没 prepare 完时 seekTo 会被吞掉（或抛 IllegalStateException），
+                    // 于是进度条被拉回 0——用户要拖两次才行。先记账，[onPrepared] 里补做。
+                    if (isPrepared) {
+                        runCatching { mediaPlayer?.seekTo(seekPos) }
+                            .onFailure { AppLog.d(TAG, "seekTo($seekPos) 失败: ${it.message}") }
+                        mainHandler.postDelayed({ broadcastProgressOnce() }, 80)
+                    } else {
+                        pendingSeekPosition = seekPos
+                    }
                 }
             }
             ACTION_PLAY_FILE -> {
@@ -511,10 +570,14 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         currentPlayingIndex = position
         currentPlayingRawName = bean.musicName
         currentPlayingName = DataFileUtils.getDisplayName(bean.musicName)
+        // 记下"正在播的是哪首歌"本身：之后首页刷新队列时，即使新列表里没有它，
+        // 封面解析与续播也能靠这个字段恢复，不必再去列表里找。
+        currentPlayingBean = bean
         isPlaying = true
         errorCount = 0
         pendingResumePosition = -1
         pendingResumePlaying = false
+        pendingSeekPosition = -1
         stopProgressUpdates()
         resetPlayState()
         clearLyricState()
@@ -563,13 +626,23 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                 }
             }
 
-            if (!bean.musicUrl.isNullOrEmpty()) {
-                doPlay(bean.musicUrl)
+            // B 站音频地址带签名与时效，落盘后很快就会失效。歌单详情页的条目是从
+            // Playlist.txt 读出来的，里面的 musicUrl 往往是几天前存的；直接拿它播会
+            // 先失败一次（Error setting data source），再靠 onError 重试才拿到新地址——
+            // 这段时间进度条只能停在 0 秒，还会配上"歌名先变、封面后到"的观感。
+            // 所以这里只信任"本次进程里已经解析过"的地址（biliAudioUrlCache），
+            // 其余情况一律重新解析。
+            val cachedProbe = bean.musicUrl?.takeIf {
+                it.isNotEmpty() && biliAudioUrlCache[bvid]?.contains(it) == true
+            }
+            if (cachedProbe != null) {
+                doPlay(cachedProbe)
                 if (!biliAudioUrlCache.containsKey(bvid)) {
                     fillBackupUrls(null)
                 }
                 return
             }
+            bean.musicUrl = ""
 
             AppExecutors.io.execute {
                 val preferred = audioQuality().id
@@ -780,6 +853,8 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         currentPlayingIndex = -1
         currentPlayingName = currentDisplayName
         currentPlayingRawName = cachedRawName ?: rawName
+        // 文件模式播的是缓存文件，不对应任何列表条目
+        currentPlayingBean = null
         isPlaying = true
         try {
             mediaPlayer?.setDataSource(filePath)
@@ -983,6 +1058,18 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             runCatching { mp.seekTo(resumeTarget) }
                 .onFailure { AppLog.d(TAG, "恢复播放位置 ${resumeTarget}ms 失败: ${it.message}") }
         }
+        if (pendingSeekPosition >= 0) {
+            val target = pendingSeekPosition
+            pendingSeekPosition = -1
+            // 不再用 target < mp.duration 过滤：目标值来自进度条，可能因为
+            // "还没拿到真实时长"而略微超出，MediaPlayer 自己会夹到末尾。
+            // 以前这里直接丢掉，用户就必须再拖一次。
+            if (target > 0) {
+                val safe = target.coerceAtMost(mp.duration.coerceAtLeast(0))
+                runCatching { mp.seekTo(safe) }
+                    .onFailure { AppLog.d(TAG, "补做 seek($safe) 失败: ${it.message}") }
+            }
+        }
         if (!startPlaying) {
             runCatching { mp.pause() }
                 .onFailure { AppLog.d(TAG, "恢复后暂停失败: ${it.message}") }
@@ -1181,6 +1268,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         isPlaying = false
         currentPlayingName = null
         currentPlayingRawName = null
+        currentPlayingBean = null
         currentPlayingIndex = -1
         currentPosition = -1
         biliHistoryList = emptyList()
@@ -1537,6 +1625,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             currentPosition = index
             currentPlayingName = savedDisplayName
             currentPlayingRawName = list[index].musicName
+            currentPlayingBean = list[index]
             isPlaying = false
             biliHistoryList = emptyList()
             biliHistoryIndex = -1
@@ -1555,6 +1644,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                     }
                     currentPlayingName = savedDisplayName
                     currentPlayingRawName = biliBean.musicName
+                    currentPlayingBean = biliBean
                     isPlaying = false
                     currentPosition = -1
                     currentPlayingIndex = -1

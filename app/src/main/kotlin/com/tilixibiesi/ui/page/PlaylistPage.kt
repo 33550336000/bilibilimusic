@@ -260,7 +260,7 @@ class PlaylistPage(base: Context) : BasePage(base) {
 
             view?.setOnClickListener {
                 val intent = Intent(ctx, PlaylistDetailActivity::class.java)
-                intent.putExtra("playlist_id", pl.id)
+                intent.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_ID, pl.id)
                 ctx.startActivity(intent)
             }
 

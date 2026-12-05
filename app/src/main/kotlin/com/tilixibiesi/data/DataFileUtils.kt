@@ -317,7 +317,9 @@ object DataFileUtils {
 
     private fun musicBeanToJson(bean: MusicBean): JSONObject = JSONObject().apply {
         put("musicName", bean.musicName)
-        put("musicUrl", bean.musicUrl)
+        // B 站音频地址带时效签名，落盘后再读出来基本已经失效；存了个死地址反而会让
+        // 播放先失败一次再重试。这类条目播放时按 bvid 重新解析，所以不写 musicUrl。
+        put("musicUrl", if (bean.isBilibili) "" else bean.musicUrl)
         put("localPath", bean.localPath ?: "")
         put("isDownloaded", bean.isDownloaded)
         put("isBilibili", bean.isBilibili)

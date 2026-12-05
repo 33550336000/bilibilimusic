@@ -124,7 +124,10 @@ object BiliCoverLoader {
         val baseName = CacheManager.baseNameOf(bean)
         val maxDimension = decodeLimit(reqWidth)
         AppExecutors.io.execute {
-            val local = if (isPlayingLocalCache(bean)) loadLocalFile(baseName, maxDimension) else null
+            // 磁盘上的封面缓存与"这首歌有没有下载音频"无关：歌单里的 B 站条目
+            // 通常没有本地音频文件，但封面早就被下载过。以前这里用 isPlayingLocalCache
+            // 把本地封面也一起跳过了，于是同一首歌在主页秒出、在歌单页要等两次网络往返。
+            val local = loadLocalFile(baseName, maxDimension)
             val direct = bean.coverUrl?.takeIf { it.isNotEmpty() }
             val bvid = bean.bvid?.takeIf { it.isNotEmpty() }
             when {
@@ -154,14 +157,6 @@ object BiliCoverLoader {
         if (bitmap == null) imageView.setImageResource(R.drawable.ic_cover_placeholder)
         else imageView.setImageBitmap(bitmap)
         onBitmap?.invoke(bitmap)
-    }
-
-    private fun isPlayingLocalCache(bean: MusicBean): Boolean {
-        val path = bean.localPath
-        if (!path.isNullOrEmpty()) {
-            return !path.startsWith("http") && File(path).exists()
-        }
-        return CacheManager.findAudioFile(CacheManager.baseNameOf(bean)) != null
     }
 
     private fun isFailed(url: String): Boolean = synchronized(failed) { failed.containsKey(url) }

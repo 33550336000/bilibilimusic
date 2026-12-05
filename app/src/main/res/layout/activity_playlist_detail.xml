@@ -5,83 +5,94 @@
     android:layout_height="match_parent"
     android:keepScreenOn="true">
 
-<LinearLayout
-    android:id="@+id/detail_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:keepScreenOn="true">
-
-    <ImageButton
-        android:id="@+id/btn_add_playlist"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:src="@drawable/ic_plus_custom"
-        android:tint="#1A1B21"
-        android:background="@android:color/transparent"
-        android:layout_gravity="end"
-        android:layout_marginEnd="8dp"
-        android:contentDescription="@string/add_to_playlist" />
-
-    <TextView
+    <!--
+        采样层。结构与 MainPagerActivity 保持一致：背景（BackgroundHelper 挂到这一层）
+        和内容都收在里面，播放条作为它的兄弟节点挂在外面。
+        这样液态玻璃采样时既能拿到背景图，也不会采样到播放条自己。
+    -->
+    <FrameLayout
+        android:id="@+id/detail_content"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/sub_playlist"
-        android:textColor="#FFFFFF"
-        android:textSize="16sp"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:visibility="gone"
-        android:id="@+id/tv_sub_playlist_title"/>
-
-    <HorizontalScrollView
-        android:id="@+id/hsv_sub_playlists"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:visibility="gone"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:paddingTop="0dp"
-        android:paddingBottom="0dp">
+        android:layout_height="match_parent">
 
         <LinearLayout
-            android:id="@+id/ll_sub_playlists"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+            android:id="@+id/detail_root"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:keepScreenOn="true">
 
-    <ListView
-        android:id="@+id/lv_sub_playlist"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#00000000"
-        android:divider="@null"
-        android:dividerHeight="0dp"
-        android:scrollbars="none"
-        android:visibility="gone"/>
+            <ImageButton
+                android:id="@+id/btn_add_playlist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:src="@drawable/ic_plus_custom"
+                android:tint="#1A1B21"
+                android:background="@android:color/transparent"
+                android:layout_gravity="end"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@string/add_to_playlist" />
 
-    <EditText
-        android:id="@+id/et_search"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="@string/search_in_playlist"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#888888"
-        android:background="#00000000"
-        android:padding="12dp"
-        android:inputType="text"
-        android:importantForAutofill="no" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/sub_playlist"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:visibility="gone"
+                android:id="@+id/tv_sub_playlist_title"/>
 
-    <ListView
-        android:id="@+id/lv_music_detail"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:scrollbars="none"
-        android:background="#00000000" />
-</LinearLayout>
+            <HorizontalScrollView
+                android:id="@+id/hsv_sub_playlists"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="0dp"
+                android:paddingBottom="0dp">
+
+                <LinearLayout
+                    android:id="@+id/ll_sub_playlists"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <ListView
+                android:id="@+id/lv_sub_playlist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#00000000"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:scrollbars="none"
+                android:visibility="gone"/>
+
+            <EditText
+                android:id="@+id/et_search"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/search_in_playlist"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888"
+                android:background="#00000000"
+                android:padding="12dp"
+                android:inputType="text"
+                android:importantForAutofill="no" />
+
+            <ListView
+                android:id="@+id/lv_music_detail"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scrollbars="none"
+                android:background="#00000000" />
+        </LinearLayout>
+    </FrameLayout>
 
 </FrameLayout>

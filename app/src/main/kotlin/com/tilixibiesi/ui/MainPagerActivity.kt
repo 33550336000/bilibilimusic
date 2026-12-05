@@ -153,10 +153,22 @@ class MainPagerActivity : BaseActivity(), PageHost {
         primeBackAnimation()
     }
 
+    /**
+     * 预测性返回的预热，**只在 onCreate 调用一次**。
+     *
+     * 系统要等本进程发生过一次 Activity 切换后才会派发返回手势的进度帧；
+     * 没有这一步，冷启动后所有页面的预测性返回预览都会失效（返回本身仍可用），
+     * 必须切后台再回来才恢复。预热页见 [BackGesturePrimerActivity]。
+     *
+     * 它不继承高刷新率，会以 60Hz 运行，所以绝不能放进 onResume —
+     * 那样每次回到本页都会把帧率拉到 60Hz 再升回 120Hz，表现为明显卡顿。
+     */
     private fun primeBackAnimation() {
         if (Build.VERSION.SDK_INT < 34) return
         window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
             startActivity(Intent(this, BackGesturePrimerActivity::class.java))
+            @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }
     }
