@@ -44,17 +44,14 @@ object AppPaths {
     /** B 站账号 Cookie 目录。 */
     const val COOKIE_DIR_REL = APPDATA_REL + "/cookie"
 
+    /** B 站视频播放进度目录。 */
+    const val PROGRESS_REL = APPDATA_REL + "/progress"
+
     fun mp4DownloadDir(): File = StoragePaths.resolveWrite(ANDROID_REL + "mp4/")
 
-    fun clickFxDir(): File = StoragePaths.resolveWrite(ANDROID_REL + "BA/")
-
-    const val CLICK_FX_FILE = "ba.html"
+    fun progressDir(): File = StoragePaths.resolveWrite(PROGRESS_REL)
 
     fun subtitleDir(): File = StoragePaths.resolveWrite(ANDROID_REL + "subtitle/")
-
-    const val CLICK_FX_URL = "https://language.tibao.dpdns.org/ba.html"
-
-    fun clickFxFile(): File = File(clickFxDir(), CLICK_FX_FILE)
 
     fun audioCacheDir(): File = StoragePaths.resolveWrite(CACHE_REL)
 

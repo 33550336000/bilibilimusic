@@ -15,18 +15,7 @@ object WebViewMetricsCleaner {
 
     private const val TAG = "WebViewMetricsCleaner"
 
-    private const val DIR = "app_webview"
-
-    private const val SHARED_PREFS_DIR = "shared_prefs"
-
     private const val FILES_DIR = "files"
-
-    val APP_PREFS = arrayOf(
-        "MusicPlayerPrefs.xml",
-        "app_settings.xml",
-        "language_prefs.xml"
-    )
-    private val KEEP = APP_PREFS.toSet()
 
     /*
      * 清理节奏的取值理由：
@@ -46,16 +35,6 @@ object WebViewMetricsCleaner {
     @Volatile private var roundsLeft = 0
     @Volatile private var idleRounds = 0
 
-    private val listeners = java.util.concurrent.CopyOnWriteArrayList<AppBackgroundListener>()
-
-    fun addBackgroundListener(listener: AppBackgroundListener) {
-        listeners.addIfAbsent(listener)
-    }
-
-    fun removeBackgroundListener(listener: AppBackgroundListener) {
-        listeners.remove(listener)
-    }
-
     fun onForeground() {
         handler.removeCallbacksAndMessages(null)
         roundsLeft = 0
@@ -63,9 +42,6 @@ object WebViewMetricsCleaner {
     }
 
     fun onBackground(app: Application) {
-        for (listener in listeners) {
-            runCatching { listener.onAppBackground() }
-        }
         schedule(app, MAX_ROUNDS)
     }
 
@@ -95,7 +71,7 @@ object WebViewMetricsCleaner {
     fun purge(context: Context): Boolean {
         return try {
             val app = context.applicationContext
-            var deleted = aggressiveDelete(File(app.applicationInfo.dataDir))
+            var deleted = aggressiveDelete(app, File(app.applicationInfo.dataDir))
             if (purgeDeviceProtected(app)) deleted = true
             deleted
         } catch (_: Exception) {
@@ -116,16 +92,13 @@ object WebViewMetricsCleaner {
         return deleted
     }
 
-    private fun aggressiveDelete(dataDir: File): Boolean {
+    private fun aggressiveDelete(context: Context, dataDir: File): Boolean {
         val children = dataDir.listFiles() ?: return false
         var deleted = false
+        val customRoot = PrefsManager.hasCustomRoot(context)
         for (child in children) {
-            if (child.name == SHARED_PREFS_DIR) {
-                if (sweepSharedPrefs(child)) deleted = true
-                continue
-            }
             if (isSymlink(child)) continue
-            if (child.name == FILES_DIR) {
+            if (child.name == FILES_DIR && customRoot) {
                 if (sweepFilesDir(child)) deleted = true
                 continue
             }
@@ -135,27 +108,17 @@ object WebViewMetricsCleaner {
     }
 
     /**
-     * `files/` 里只有存储根标记（[PrefsManager.SWITCH_RECORD_FILE_NAME]）需要保住。
+     * 只在用户**自定义过**存储根时才走这里：`files/` 里只有那条标记
+     * （[PrefsManager.SWITCH_RECORD_FILE_NAME]）需要保住。
      *
-     * 本类会把 `dataDir` 的子项整个删掉。用户切换过存储根之后，标记一旦被删，
-     * 下次启动会回落到默认根 `/sdcard/.Path`——用户会觉得数据凭空消失。
-     * 所以这里不整目录删，只删掉除标记以外的子项。
+     * 标记一旦被删，下次启动会回落到默认根 `/sdcard/.Path`——用户会觉得数据凭空消失。
+     * 默认根或从未换过根时 `files/` 里没有值得保留的东西，直接整目录删。
      */
     private fun sweepFilesDir(dir: File): Boolean {
         val files = dir.listFiles() ?: return false
         var deleted = false
         for (f in files) {
             if (f.name == PrefsManager.SWITCH_RECORD_FILE_NAME) continue
-            if (deleteNode(f)) deleted = true
-        }
-        return deleted
-    }
-
-    private fun sweepSharedPrefs(prefsDir: File): Boolean {
-        val files = prefsDir.listFiles() ?: return false
-        var deleted = false
-        for (f in files) {
-            if (f.isFile && f.name in KEEP) continue
             if (deleteNode(f)) deleted = true
         }
         return deleted
@@ -182,17 +145,9 @@ object WebViewMetricsCleaner {
         try {
             val app = context.applicationContext
             val dataDir = File(app.applicationInfo.dataDir)
-            runCatching { deleteNode(File(dataDir, DIR)) }
-            runCatching { sweepSharedPrefs(File(dataDir, SHARED_PREFS_DIR)) }
+            runCatching { aggressiveDelete(app, dataDir) }
             runCatching { app.deleteDatabase("webview.db") }
             runCatching { app.deleteDatabase("webviewCache.db") }
-            runCatching<Unit> {
-                app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-            }
         } catch (e: Exception) { AppLog.d(TAG, "清理缓存目录失败: ${e.message}") }
     }
-}
-
-fun interface AppBackgroundListener {
-    fun onAppBackground()
 }

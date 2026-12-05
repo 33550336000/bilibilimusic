@@ -313,7 +313,7 @@ class SettingsPage(base: Context) : BasePage(base) {
     }
 
     /**
-     * 初始化「开关类」设置项：音质、音量键切歌、底部导航、液态玻璃、点击特效等等。
+     * 初始化「开关类」设置项：音质、音量键切歌、底部导航、液态玻璃等等。
      *
      * 每个开关都是同一个套路：取控件 → 按当前偏好设置文案 → 挂点击弹选择框。
      * 真正的持久化在 [SettingsToggleDialogs] 里，这里只负责装配。
@@ -402,10 +402,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         )
 
         findViewById<Button>(R.id.btn_clear_cache)!!.setOnClickListener { storageDialogs.showCacheManager() }
-
-        val btnToggleClickFx = findViewById<Button>(R.id.btn_toggle_click_fx)!!
-        updateClickFxButtonText()
-        btnToggleClickFx.setOnClickListener { toggleDialogs.showClickFxDialog() }
 
         findViewById<Button>(R.id.btn_app_orientation)!!.setOnClickListener {
             toggleDialogs.showAppOrientationDialog()
@@ -634,10 +630,6 @@ class SettingsPage(base: Context) : BasePage(base) {
             this,
             { showMaterialDialog(it) },
             onSearchModeChanged = { refreshBottomNav() },
-            onClickFxChanged = {
-                updateClickFxButtonText()
-                (activity as? MainPagerActivity)?.refreshClickFx()
-            },
             onSearchBtnStyleChanged = { updateSearchBtnStyleButtonText() }
         )
     }

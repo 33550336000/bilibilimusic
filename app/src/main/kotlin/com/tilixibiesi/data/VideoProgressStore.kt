@@ -20,17 +20,24 @@ object VideoProgressStore {
 
     private var file: File? = null
 
+    private var fileRoot: String? = null
+
     private var loaded = false
 
     private var dirty = false
 
     private val positions = LinkedHashMap<String, Int>()
 
+    /** 跟着存储根走，换根后要重新解析，不能永久缓存。 */
     private fun resolveFile(context: Context): File {
-        file?.let { return it }
-        val dir = File(context.getExternalFilesDir(null), "Saveprogress")
+        val root = StoragePaths.root()
+        file?.let { if (fileRoot == root) return it }
+        val dir = AppPaths.progressDir()
         if (!dir.exists()) dir.mkdirs()
-        return File(dir, FILE_NAME).also { file = it }
+        return File(dir, FILE_NAME).also {
+            file = it
+            fileRoot = root
+        }
     }
 
     private fun ensureLoadedLocked(target: File) {

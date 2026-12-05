@@ -232,7 +232,6 @@ private fun SettingsPage.resetToggleButtonLabels() {
 
     updateBottomNavButtonText()
     updateLiquidGlassButtonText()
-    updateClickFxButtonText()
     updateAutoCacheButtonText()
     updateToggleStyleLabels()
 }

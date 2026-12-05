@@ -2,11 +2,8 @@ package com.tilixibiesi.ui
 
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliLoginHelper
-import com.tilixibiesi.data.AppBackgroundListener
 import com.tilixibiesi.data.AppPermissionsBridge
-import com.tilixibiesi.data.ClickFxManager
 import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.ui.page.BasePage
 import com.tilixibiesi.ui.page.MePage
 import com.tilixibiesi.ui.page.PageHost
@@ -14,7 +11,6 @@ import com.tilixibiesi.ui.page.PlaylistPage
 import com.tilixibiesi.ui.page.SearchPage
 import com.tilixibiesi.ui.page.SettingsPage
 import com.tilixibiesi.ui.page.SongsPage
-import com.tilixibiesi.ui.widget.ClickFxOverlay
 import com.tilixibiesi.ui.widget.HorizontalPager
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.BackgroundHelper
@@ -27,7 +23,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -39,7 +34,7 @@ import android.widget.ImageView
  * 这个 Activity 只负责"框架"：
  * - 创建并持有五个页面实例，通过 [PageHost] 把切页、请求权限、startActivityForResult
  *   等能力转交给页面
- * - 维护背景层（[backgroundLayer]）、悬浮播放条、点击特效层等跨页面共用的视图
+ * - 维护背景层（[backgroundLayer]）、悬浮播放条等跨页面共用的视图
  * - 处理 VideoPlayer 全屏时的返回键拦截
  *
  * 各页面自己的 UI 与逻辑都在 `ui/page/` 下，这里不要写业务代码。
@@ -58,8 +53,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
         const val EXTRA_TARGET_PAGE = "target_page"
         const val EXTRA_ADJUST_SEARCH_BUTTON = "adjust_search_button"
-        const val TAG_CLICK_FX = "click_fx_overlay"
-
     }
 
     private lateinit var pager: HorizontalPager
@@ -75,7 +68,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
     private var playerBarInset = 0
 
     val floatingPlayerBarInset: Int get() = playerBarInset
-    private var fxOverlay: ClickFxOverlay? = null
 
     private var currentPosition = PAGE_SONGS
     private var started = false
@@ -156,8 +148,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
         currentPosition = safeTarget
         pager.setCurrentPage(safeTarget, false)
 
-        applyClickFxOverlay()
-
         AppPermissionsBridge.request(this)
 
         primeBackAnimation()
@@ -169,42 +159,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
             startActivity(Intent(this, BackGesturePrimerActivity::class.java))
             overridePendingTransition(0, 0)
         }
-    }
-
-    private fun applyClickFxOverlay() {
-        val decor = window.decorView as? ViewGroup ?: return
-        val existing = decor.findViewWithTag<View>(TAG_CLICK_FX) as? ClickFxOverlay
-        if (existing != null) {
-            decor.removeView(existing)
-            WebViewMetricsCleaner.removeBackgroundListener(backgroundFxReleaser)
-            fxOverlay = null
-        }
-        if (!SpUtils.getClickFxEnabled(this)) return
-        val overlay = ClickFxOverlay(this).apply { tag = TAG_CLICK_FX }
-        decor.addView(overlay)
-        fxOverlay = overlay
-        WebViewMetricsCleaner.addBackgroundListener(backgroundFxReleaser)
-        if (ClickFxManager.isReady()) {
-            overlay.load()
-        } else {
-            ClickFxManager.ensureDownloaded { ok ->
-                if (ok) runOnUiThread { fxOverlay?.loadAgain() }
-            }
-        }
-    }
-
-    private val backgroundFxReleaser = AppBackgroundListener {
-        fxOverlay?.releaseForBackground()
-        fxOverlay = null
-    }
-
-    fun refreshClickFx() {
-        applyClickFxOverlay()
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        fxOverlay?.feed(ev)
-        return super.dispatchTouchEvent(ev)
     }
 
     /**
@@ -352,7 +306,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
         applyBackground()
         BackgroundHelper.setActive(backgroundLayer, true)
         pages.getOrNull(currentPosition)?.takeIf { it.created }?.onResume()
-        applyClickFxOverlay()
         PredictiveBack.register(
             this,
             PredictiveBack.TAG_PAGER,
@@ -373,7 +326,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onPause() {
         pages.getOrNull(currentPosition)?.takeIf { it.created }?.onPause()
         BackgroundHelper.setActive(backgroundLayer, false)
-        fxOverlay?.pause()
         super.onPause()
     }
 
@@ -400,8 +352,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
         pages.forEach { page ->
             if (page.created) runCatching { page.onDestroy() }
         }
-        runCatching { WebViewMetricsCleaner.removeBackgroundListener(backgroundFxReleaser) }
-        runCatching { fxOverlay?.pause() }
         super.onDestroy()
     }
 

@@ -18,7 +18,6 @@ class SettingsToggleDialogs(
     private val context: Context,
     private val showDialog: (AlertDialog.Builder) -> AlertDialog,
     private val onSearchModeChanged: () -> Unit,
-    private val onClickFxChanged: () -> Unit,
     private val onSearchBtnStyleChanged: () -> Unit
 ) {
 
@@ -53,25 +52,6 @@ class SettingsToggleDialogs(
                         if (!isTransparent) str(R.string.toast_search_style_transparent)
                         else str(R.string.toast_search_style_restored)
                     )
-                }
-                .setNegativeButton(str(R.string.btn_cancel), null)
-        )
-    }
-
-    fun showClickFxDialog() {
-        val current = SpUtils.getClickFxEnabled(context)
-        showDialog(
-            AlertDialog.Builder(context)
-                .setTitle(str(R.string.dialog_title_click_fx))
-                // 文案按「即将变成的状态」取：当前开着 -> 问是否关闭（已关闭的陈述）。
-                .setMessage(
-                    if (current) str(R.string.dialog_msg_click_fx_off)
-                    else str(R.string.dialog_msg_click_fx_on)
-                )
-                .setPositiveButton(str(R.string.btn_ok)) { _, _ ->
-                    SpUtils.setClickFxEnabled(context, !current)
-                    onClickFxChanged()
-                    ToastUtils.show(context, str(R.string.toast_click_fx_changed))
                 }
                 .setNegativeButton(str(R.string.btn_cancel), null)
         )
@@ -132,7 +112,7 @@ class SettingsToggleDialogs(
                     btn.text = if (!current) str(R.string.btn_toggle_search_page)
                     else str(R.string.btn_toggle_search_button)
                     onSearchModeChanged()
-                    ToastUtils.show(context, str(R.string.toast_click_fx_changed))
+                    ToastUtils.show(context, str(R.string.toast_search_mode_changed))
                 }
                 .setNegativeButton(str(R.string.btn_cancel), null)
         )

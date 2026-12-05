@@ -47,7 +47,6 @@ internal fun SettingsPage.applySettingsToUI() {
 
     updateAutoCacheButtonText()
     updateBottomNavButtonText()
-    updateClickFxButtonText()
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }
@@ -136,16 +135,6 @@ internal fun SettingsPage.updateLiquidGlassButtonText() {
         this,
         if (SpUtils.getLiquidGlassEnabled(this)) R.string.btn_liquid_glass_on
         else R.string.btn_liquid_glass_off
-    )
-}
-
-internal fun SettingsPage.updateClickFxButtonText() {
-    findViewById<Button>(R.id.btn_toggle_click_fx)?.text = LanguageUtils.getString(
-        this, R.string.btn_toggle_click_fx,
-        if (SpUtils.getClickFxEnabled(this))
-            LanguageUtils.getString(this, R.string.state_on)
-        else
-            LanguageUtils.getString(this, R.string.bili_toggle_off)
     )
 }
 

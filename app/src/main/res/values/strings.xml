@@ -36,11 +36,6 @@
     <string name="btn_volume_key_switch_off">关闭音量键切换</string>
     <string name="btn_volume_key_switch_on">启用音量键切换</string>
     <string name="btn_blocked_words">屏蔽词管理</string>
-    <string name="btn_toggle_click_fx">点击特效:%s</string>
-<string name="dialog_title_click_fx">点击特效</string>
-<string name="dialog_msg_click_fx_on">将会启用点击特效</string>
-<string name="dialog_msg_click_fx_off">不再显示点击特效</string>
-<string name="toast_click_fx_changed">已切换</string>
     <string name="btn_app_orientation">应用方向</string>
     <string name="orientation_follow_system">跟随系统方向</string>
     <string name="orientation_landscape">默认横屏</string>
@@ -98,6 +93,7 @@
     <string name="toast_playlist_footprint_cleared">已清除歌单足迹</string>
     <string name="toast_auto_cache_enabled">自动下载已开启</string>
     <string name="toast_auto_cache_disabled">自动下载已关闭</string>
+    <string name="toast_search_mode_changed">已切换</string>
     <string name="toast_search_style_transparent">已切换为透明样式</string>
     <string name="toast_search_style_restored">已恢复原样</string>
     <string name="toast_settings_restored">已恢复默认设置</string>

@@ -52,7 +52,6 @@ object SpUtils {
     private const val KEY_MAIN_DELETE_BUTTON_VISIBLE = "main_delete_button_visible"
     private const val KEY_MAIN_SOURCE_BILI_ZONE = "main_source_bili_zone"
 
-    private const val KEY_CLICK_FX_ENABLED = "click_fx_enabled"
     private const val KEY_APP_ORIENTATION = "app_orientation"
     private const val KEY_COLLAPSED_SECTIONS = "collapsed_sections"
     private const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
@@ -153,12 +152,6 @@ object SpUtils {
 
     fun setMainSourceBiliZone(context: Context, biliZone: Boolean) {
         getSp(context).edit().putBoolean(KEY_MAIN_SOURCE_BILI_ZONE, biliZone).apply()
-    }
-
-    fun getClickFxEnabled(context: Context): Boolean =
-        getSp(context).getBoolean(KEY_CLICK_FX_ENABLED, false)
-    fun setClickFxEnabled(context: Context, enabled: Boolean) {
-        getSp(context).edit().putBoolean(KEY_CLICK_FX_ENABLED, enabled).apply()
     }
 
     const val APP_ORIENTATION_FOLLOW_SYSTEM = 0
