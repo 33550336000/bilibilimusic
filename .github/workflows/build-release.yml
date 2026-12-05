@@ -128,6 +128,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APK_PATH: ${{ steps.apk.outputs.path }}
+          KEEP_ASSETS: "10"
         run: |
           TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
           if [ -z "$TAG" ]; then
@@ -136,3 +137,23 @@ jobs:
           fi
           echo "Attaching to latest release: $TAG"
           gh release upload "$TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
+
+          # 上传后只保留最新的 KEEP_ASSETS 个 APK（按真实上传时间 created_at，不按文件名）。
+          # 走 REST API：其 created_at 固定为 UTC（Z 结尾），字典序即时间序；
+          # gh release view --json 走 GraphQL，时间会带本地时区偏移，混合偏移下字典序会排错。
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.created_at)\t\(.name)"' \
+            | sort -r \
+            | tail -n "+$((KEEP_ASSETS + 1))" \
+            | cut -f2- > /tmp/prune.txt
+
+          TOTAL="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets | length')"
+          echo "Total APKs: $TOTAL (keep $KEEP_ASSETS)"
+          if [ ! -s /tmp/prune.txt ]; then
+            echo "Nothing to prune."
+            exit 0
+          fi
+          while IFS= read -r old; do
+            [ -n "$old" ] || continue
+            echo "Pruning: $old"
+            gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes
+          done < /tmp/prune.txt
