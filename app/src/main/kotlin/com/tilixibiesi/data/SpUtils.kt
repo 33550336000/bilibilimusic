@@ -217,7 +217,7 @@ object SpUtils {
         getSp(context).getString(KEY_DEFAULT_BACKGROUND, "") ?: ""
 
     fun getAudioFocusMode(context: Context): Int =
-        getSp(context).getInt(KEY_AUDIO_FOCUS_MODE, AUDIO_FOCUS_CALL_LEVEL)
+        getSp(context).getInt(KEY_AUDIO_FOCUS_MODE, AUDIO_FOCUS_FULL_EXCLUSIVE)
     fun saveAudioFocusMode(context: Context, mode: Int) {
         getSp(context).edit().putInt(KEY_AUDIO_FOCUS_MODE, mode).apply()
     }
