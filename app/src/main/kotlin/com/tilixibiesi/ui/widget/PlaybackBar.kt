@@ -11,6 +11,7 @@ import com.tilixibiesi.ui.NowPlayingPage
 import com.tilixibiesi.ui.SongDetailDialogs
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.PlayTimer
 import com.tilixibiesi.util.ToastUtils
 
@@ -281,6 +282,12 @@ class PlaybackBar(
         host.onBarVisibleChanged(visible)
     }
 
+    /** 显示播放条与进度条。这三处调用点原本是同一对语句，收敛到这里避免漏写。 */
+    private fun showWithProgress() {
+        setVisible(true)
+        seekBar.visibility = View.VISIBLE
+    }
+
     /**
      * 按服务当前的静态状态刷一遍播放条。
      *
@@ -296,8 +303,7 @@ class PlaybackBar(
         tvTitle.text = playingName
         syncCover()
         updatePlayPauseButton(isPlaying)
-        setVisible(true)
-        seekBar.visibility = View.VISIBLE
+        showWithProgress()
         sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
     }
 
@@ -305,8 +311,7 @@ class PlaybackBar(
     fun onTrackSelected(bean: MusicBean) {
         tvTitle.text = DataFileUtils.getDisplayName(bean.musicName)
         syncCover(bean)
-        setVisible(true)
-        seekBar.visibility = View.VISIBLE
+        showWithProgress()
         updatePlayPauseButton(true)
         resetSeekBar()
     }
@@ -324,15 +329,14 @@ class PlaybackBar(
     }
 
     /** 没有正在播放的歌曲时把播放条恢复成空闲态。 */
-    fun resetForStop() {        updatePlayPauseButton(false)
+    fun resetForStop() {
+        updatePlayPauseButton(false)
         tvTitle.text = ""
         BiliCoverLoader.loadForBean(ivCover, null)
         setVisible(true)
         seekBar.visibility = View.GONE
         resetSeekBar()
     }
-
-    fun currentMode(): SpUtils.PlayMode = currentPlayMode
 
     /**
      * 打开「正在播放」全屏页。
@@ -356,9 +360,6 @@ class PlaybackBar(
 
     /** 宿主在返回键处理里调用；返回 true 表示这次返回被正在播放页消费了。 */
     fun handleNowPlayingBack(): Boolean = nowPlayingPage?.handleBack() == true
-
-    /** 正在播放页是否盖在最上层。宿主的滑动手势要据此避让，别把背后的页面划走。 */
-    fun isNowPlayingVisible(): Boolean = nowPlayingPage?.isVisible == true
 
     fun onConfigurationChanged() {
         nowPlayingPage?.onConfigurationChanged()
@@ -406,13 +407,9 @@ class PlaybackBar(
         sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
     }
 
-    fun requestProgress() {
+    private fun requestProgress() {
         sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
     }
-
-    fun isPlayingNow(): Boolean = isPlaying
-
-    fun hasValidDurationNow(): Boolean = hasValidDuration
 
     private fun handlePlayStateBroadcast(intent: Intent) {
         if (intent.hasExtra(MusicPlayerService.EXTRA_IS_PLAYING)) {
@@ -436,7 +433,6 @@ class PlaybackBar(
                 intent.getIntExtra(MusicPlayerService.EXTRA_PLAY_MODE, 0)
             ]
             updatePlayModeIcon()
-            host.onPlayModeChanged(currentPlayMode)
         }
 
         if (intent.hasExtra(MusicPlayerService.EXTRA_CURRENT_POSITION)) {
@@ -488,8 +484,7 @@ class PlaybackBar(
         // 服务侧的 currentPlayingName 与宿主列表可能还没对齐，拿回的是上一首，
         // 于是出现"歌名换了、封面没换"，退回上一页又变回去。
         syncCover(beanByDisplayName(musicName))
-        setVisible(true)
-        seekBar.visibility = View.VISIBLE
+        showWithProgress()
         isUserSeeking = false
         if (nameChanged) {
             resetSeekBar()
@@ -515,7 +510,6 @@ class PlaybackBar(
             MusicPlayerService.EXTRA_MODE to currentPlayMode.ordinal
         )
         updatePlayModeIcon()
-        host.onPlayModeChanged(currentPlayMode)
         val modeName = when (currentPlayMode) {
             SpUtils.PlayMode.SEQUENCE -> LanguageUtils.getString(activity, R.string.mode_sequence)
             SpUtils.PlayMode.RANDOM -> LanguageUtils.getString(activity, R.string.mode_random)
@@ -625,25 +619,6 @@ class PlaybackBar(
         )
     }
 
-    private fun sendAction(action: String, vararg extras: Pair<String, Any>) {
-        val intent = Intent(activity, MusicPlayerService::class.java).apply {
-            this.action = action
-            extras.forEach { (key, value) -> putExtraSafely(this, key, value) }
-        }
-        activity.startService(intent)
-    }
-
-    private fun putExtraSafely(intent: Intent, key: String, value: Any) {
-        when (value) {
-            is Boolean -> intent.putExtra(key, value)
-            is Int -> intent.putExtra(key, value)
-            is Long -> intent.putExtra(key, value)
-            is Float -> intent.putExtra(key, value)
-            is String -> intent.putExtra(key, value)
-            else -> AppLog.d(
-                TAG,
-                "sendAction 不支持参数类型 ${value.javaClass.simpleName}（key=$key），该参数已丢弃"
-            )
-        }
-    }
+    private fun sendAction(action: String, vararg extras: Pair<String, Any>) =
+        MusicServiceCommands.send(activity, action, *extras)
 }

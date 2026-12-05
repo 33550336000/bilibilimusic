@@ -26,6 +26,7 @@ import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
@@ -117,8 +118,6 @@ class SongsPage(base: Context) : BasePage(base) {
             musicList.forEach { it.isPlaying = false }
             musicAdapter.notifyDataSetChanged()
         }
-
-        override fun onPlayModeChanged(mode: SpUtils.PlayMode) = Unit
     }
 
     private var currentPlayPosition = -1
@@ -709,38 +708,9 @@ class SongsPage(base: Context) : BasePage(base) {
         playAtPosition(nextPos, musicList)
     }
 
-    /**
-     * 向 [MusicPlayerService] 发一条命令。
-     *
-     * 本项目和播放服务之间**没有 bindService**，全部靠 `startService(action=...)` 通信，
-     * 所以这里是 UI 侧唯一的命令出口；服务侧对应 [MusicPlayerService.onStartCommand]。
-     *
-     * [extras] 用 `Pair<String, Any>` 传递是为了让调用点读起来像具名参数
-     * （如 `EXTRA_POSITION to 3`）。注意这里只支持 Int / Boolean / String / Long / Float /
-     * 可序列化对象（Bundle 的 `putExtra` 重载所限）；传入其它类型会打日志并丢弃，
-     * 不会静默消失——历史上这里用的是无 else 分支的 when，新增类型会被悄悄吞掉。
-     */
-    private fun sendServiceAction(action: String, vararg extras: Pair<String, Any>) {
-        val intent = Intent(this, MusicPlayerService::class.java).apply {
-            this.action = action
-            extras.forEach { (key, value) -> putExtraSafely(this, key, value) }
-        }
-        startService(intent)
-    }
-
-    private fun putExtraSafely(intent: Intent, key: String, value: Any) {
-        when (value) {
-            is Boolean -> intent.putExtra(key, value)
-            is Int -> intent.putExtra(key, value)
-            is Long -> intent.putExtra(key, value)
-            is Float -> intent.putExtra(key, value)
-            is String -> intent.putExtra(key, value)
-            else -> AppLog.d(
-                TAG,
-                "sendServiceAction 不支持参数类型 ${value.javaClass.simpleName}（key=$key），该参数已丢弃"
-            )
-        }
-    }
+    /** 向 [MusicPlayerService] 发一条命令，见 [MusicServiceCommands]。 */
+    private fun sendServiceAction(action: String, vararg extras: Pair<String, Any>) =
+        MusicServiceCommands.send(this, action, *extras)
 
     /**
      * 列表里"正在播放"的下标变化后，同步文字高亮与滚动位置。
