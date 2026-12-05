@@ -55,10 +55,18 @@ android {
 
     signingConfigs {
         create("release") {
+            // 用 orNull 惰性读取，避免在配置阶段因缺少签名属性让所有任务（含 debug）直接失败。
+            // 属性缺失时 release 打包会在签名环节报错，debug 构建不受影响。
+            val signingPassword = providers.gradleProperty("signing.password")
+            val signingAlias = providers.gradleProperty("signing.alias")
+
             storeFile = file("${rootDir}/yuanshen.keystore")
-            storePassword = providers.gradleProperty("signing.password").get()
-            keyAlias = providers.gradleProperty("signing.alias").get()
-            keyPassword = providers.gradleProperty("signing.password").get()
+            storePassword = signingPassword.orNull
+            keyAlias = signingAlias.orNull
+            // 未单独提供 signing.keyPassword 时沿用 signing.password
+            keyPassword = providers.gradleProperty("signing.keyPassword")
+                .orElse(signingPassword)
+                .orNull
         }
     }
 

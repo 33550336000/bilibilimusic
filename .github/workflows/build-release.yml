@@ -1,0 +1,131 @@
+name: Build Release APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "V*"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # 生成文件名所用时间戳的时区
+  BUILD_TZ: Asia/Shanghai
+
+jobs:
+  build:
+    name: Assemble & Sign Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 26
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "26"
+
+      - name: Configure Android SDK location
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::No ANDROID_HOME / ANDROID_SDK_ROOT on this runner"
+            exit 1
+          fi
+          # local.properties 不入库（.gitignore 已忽略），这里显式指向 runner 上的 SDK，
+          # 不依赖 AGP 对 ANDROID_HOME 的隐式解析
+          echo "sdk.dir=${SDK_ROOT}" > local.properties
+          echo "Using SDK: ${SDK_ROOT}"
+
+      - name: Ensure required SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ -d "${SDK_ROOT}/build-tools/37.0.0" ]; then
+            echo "platforms;android-37.0 + build-tools;37.0.0 already present"
+            exit 0
+          fi
+          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+
+      - name: Restore release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > yuanshen.keystore
+          test -s yuanshen.keystore
+          # 提前校验口令与别名，避免把密钥问题拖到打包阶段才暴露
+          keytool -list -keystore yuanshen.keystore \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -alias "$KEY_ALIAS" > /dev/null
+          echo "Keystore restored and verified (alias: $KEY_ALIAS)"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Assemble release
+        env:
+          # app/build.gradle.kts 通过 providers.gradleProperty("signing.*") 读取
+          ORG_GRADLE_PROJECT_signing.password: ${{ secrets.KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_signing.alias: ${{ secrets.KEY_ALIAS }}
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Rename APK with timestamp
+        id: apk
+        run: |
+          STAMP="$(TZ="${BUILD_TZ}" date +%Y%m%d-%H%M%S)"
+          NAME="app_Releases-${STAMP}.apk"
+          SRC="app/build/outputs/apk/release/app-release.apk"
+          test -f "$SRC" || { echo "::error::APK not found at $SRC"; exit 1; }
+          cp "$SRC" "$NAME"
+          {
+            echo "name=$NAME"
+            echo "path=$PWD/$NAME"
+          } >> "$GITHUB_OUTPUT"
+          echo "Built: $NAME ($(stat -c%s "$NAME") bytes)"
+
+      - name: Verify signature
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="${SDK_ROOT}/build-tools/37.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs "${{ steps.apk.outputs.path }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach APK to latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+        run: |
+          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          if [ -z "$TAG" ]; then
+            echo "::error::No existing release found in $GITHUB_REPOSITORY"
+            exit 1
+          fi
+          echo "Attaching to latest release: $TAG"
+          gh release upload "$TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
