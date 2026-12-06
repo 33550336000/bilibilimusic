@@ -1,6 +1,7 @@
 package com.tilixibiesi.data
 
 import com.tilixibiesi.util.AtomicFileWriter
+import com.tilixibiesi.util.bestEffort
 
 import android.content.Context
 
@@ -49,7 +50,7 @@ object BiliCookieStore {
     }
 
     fun clear(context: Context) {
-        runCatching { cookieFile().delete() }
+        bestEffort { cookieFile().delete() }
         SpUtils.clearLegacyBiliCookie(context)
     }
 

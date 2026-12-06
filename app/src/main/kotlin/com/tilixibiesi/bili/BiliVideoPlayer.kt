@@ -4,10 +4,12 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.VideoProgressStore
 import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.service.VideoPlaybackService
 import com.tilixibiesi.ui.BaseActivity
 import com.tilixibiesi.ui.widget.DanmakuView
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.VideoPlaybackController
@@ -21,16 +23,16 @@ import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.*
 import android.widget.*
 
 import java.lang.ref.WeakReference
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 /**
@@ -146,7 +148,14 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     private var seekCompleted = true
     private val longPressRunnable = Runnable {
         if (runCatching { mediaPlayer?.isPlaying }.getOrDefault(false) != true) return@Runnable
-        val vibrator = activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        // Context.VIBRATOR_SERVICE 在 API 31 起废弃，改用 VibratorManager
+        val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+            (activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+                ?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
         if (vibrator != null) {
             vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
         }
@@ -821,7 +830,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                     // duration 在播放器切到 error/released 时会抛 IllegalStateException，
                     // 而这个 Runnable 每 500ms 跑一次，一旦抛出就再也不会重新排期，
                     // 进度条会从此卡死。这里整段兜住，失败按"本轮跳过"处理。
-                    runCatching {
+                    bestEffort {
                         val position = mp.currentPosition
                         val duration = mp.duration
                         syncDanmakuToPosition(position)
@@ -907,25 +916,41 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
 
     private data class PlayInfo(val url: String, val cid: Long)
 
+    /**
+     * 取单文件 mp4 直链（`fnval=1` ⇒ `durl` 分支）。
+     *
+     * 之前这里是全项目唯一一处没有 `finally { disconnect() }` 的 `openConnection`，
+     * 视频反复重试/切集时会持续泄漏连接，最终表现为 `Too many open files`。
+     * 现在统一走 [HttpUtils]，连接回收与 412 记账都由它负责。
+     */
     private fun fetchPlayInfo(bvid: String, cookie: String): PlayInfo? {
         try {
             val detail = BiliSearchHelper.getVideoDetail(bvid, cookie) ?: return null
             val cid = detail.cid
-            val apiUrl = "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1"
-            val conn = URL(apiUrl).openConnection() as HttpURLConnection
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-            if (cookie.isNotEmpty()) conn.setRequestProperty("Cookie", cookie)
-            val response = conn.inputStream.bufferedReader().readText()
+            BiliRateLimit.guard()
+            val apiUrl = "https://api.bilibili.com/x/player/playurl" +
+                "?bvid=$bvid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1"
+            val headers = HashMap<String, String>()
+            if (cookie.isNotEmpty()) headers["Cookie"] = cookie
+            val response = HttpUtils.get(
+                apiUrl,
+                headers,
+                connectTimeout = 8000,
+                readTimeout = 8000
+            )
             val json = JSONObject(response)
-            val code = json.optInt("code")
-            if (code != 0) return null
-            val durl = json.getJSONObject("data").optJSONArray("durl")
-            if (durl != null && durl.length() > 0) {
-                return PlayInfo(durl.getJSONObject(0).getString("url"), cid)
-            }
+            if (json.optInt("code") != 0) return null
+            val data = json.optJSONObject("data") ?: return null
+            val durl = data.optJSONArray("durl") ?: return null
+            if (durl.length() <= 0) return null
+            val url = durl.optJSONObject(0)?.optString("url", "").orEmpty()
+            if (url.isEmpty()) return null
+            return PlayInfo(BiliUrls.normalize(url), cid)
+        } catch (_: HttpUtils.RateLimitedException) {
+            AppLog.d(TAG, "解析播放信息已跳过（限流中）")
+        } catch (e: HttpUtils.HttpStatusException) {
+            if (e.isRateLimited) BiliRateLimit.markLimited()
+            AppLog.d(TAG, "解析播放信息失败: HTTP ${e.code}")
         } catch (e: Exception) {
             AppLog.d(TAG, "解析播放信息失败: ${e.message}")
         }

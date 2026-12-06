@@ -58,7 +58,7 @@ object AtomicFileWriter {
             AppLog.d(TAG, "原子写入失败: ${e.message}")
             false
         } finally {
-            runCatching { if (tmp.exists()) tmp.delete() }
+            bestEffort { if (tmp.exists()) tmp.delete() }
         }
     }
 }

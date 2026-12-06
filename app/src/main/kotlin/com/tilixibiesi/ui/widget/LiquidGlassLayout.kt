@@ -1,6 +1,7 @@
 package com.tilixibiesi.ui.widget
 
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -426,13 +427,13 @@ half4 main(float2 fragCoord) {
     }
 
     private fun releaseBackdropResources() {
-        runCatching {
+        bestEffort {
             backdrop?.let { if (!it.isRecycled) it.recycle() }
         }
         backdrop = null
         captureCanvas = null
 
-        runCatching {
+        bestEffort {
             if (blurNode.hasDisplayList()) blurNode.setPosition(0, 0, 0, 0)
             if (shaderNode.hasDisplayList()) shaderNode.setPosition(0, 0, 0, 0)
         }

@@ -2,6 +2,7 @@ package com.tilixibiesi.bili
 
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AtomicFileWriter
 
 import java.io.File
@@ -40,7 +41,7 @@ object BiliLyricStore {
     }
 
     fun delete(displayName: String) {
-        runCatching { fileFor(displayName).delete() }
+        bestEffort { fileFor(displayName).delete() }
     }
 
     fun toLrc(lyric: BiliLyric): String {

@@ -143,7 +143,15 @@ class SongsPage(base: Context) : BasePage(base) {
         setContentView(R.layout.activity_main)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
 
-        DataFileUtils.initRenameMap()
+        // initRenameMap 要读改名表文件并全部解析。放到 io 线程，读完再刷新一次列表；
+        // 这之前列表按原始名展示，属于可接受的瞬时状态。
+        AppExecutors.io.execute {
+            DataFileUtils.initRenameMap()
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                musicAdapter.notifyDataSetChanged()
+            }
+        }
         startMusicService()
         AppPermissionsBridge.request(this)
         initView()
@@ -375,29 +383,37 @@ class SongsPage(base: Context) : BasePage(base) {
             loadBiliZoneMusicList()
             return
         }
+        // loadMusicList() 内部是 readText + JSONArray 解析，checkLocalFiles() 还要
+        // 遍历整个音乐目录 —— 两者对外部存储都是一次实打实的 IO，不能放在
+        // onCreate 的主线程上。缓存有效性仍在主线程判断（只是一次 stat）。
         val musicFile = StoragePaths.resolveRead("music.txt")
         val now = System.currentTimeMillis()
-        val isCacheValid = musicFile.exists() && (now - musicFile.lastModified()) < 24 * 60 * 60 * 1000L
+        val isCacheValid =
+            musicFile.exists() && (now - musicFile.lastModified()) < 24 * 60 * 60 * 1000L
 
-        if (isCacheValid) {
-            val cachedList = DataFileUtils.loadMusicList().toMutableList()
-            DataFileUtils.removeInvisible(cachedList)
-            applyMusicListUpdate(cachedList)
-            checkLocalFiles()
-            musicAdapter.notifyDataSetChanged()
-            playbackBar.setVisible(true)
-            loadBiliHistoryToMusicList()
-            return
+        AppExecutors.io.execute {
+            val localList = DataFileUtils.loadMusicList().toMutableList()
+            DataFileUtils.removeInvisible(localList)
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                if (localList.isNotEmpty()) {
+                    applyMusicListUpdate(localList)
+                    checkLocalFiles()
+                    musicAdapter.notifyDataSetChanged()
+                    playbackBar.setVisible(true)
+                }
+                if (isCacheValid) {
+                    // 缓存新鲜：直接渲染，不再打远程目录
+                    loadBiliHistoryToMusicList()
+                } else {
+                    fetchRemoteMusicList()
+                }
+            }
         }
+    }
 
-        val localList = DataFileUtils.loadMusicList().toMutableList()
-        DataFileUtils.removeInvisible(localList)
-        if (localList.isNotEmpty()) {
-            applyMusicListUpdate(localList)
-            checkLocalFiles()
-            musicAdapter.notifyDataSetChanged()
-            playbackBar.setVisible(true)
-        }
+    /** 远程目录列表：只在本地列表过期或为空时拉一次。 */
+    private fun fetchRemoteMusicList() {
 
         HttpUtils.getMusicListAsync(this, object : HttpUtils.OnMusicListLoadListener {
             override fun onSuccess(musicList: List<MusicBean>) {
@@ -500,7 +516,13 @@ class SongsPage(base: Context) : BasePage(base) {
                 page.applyZoneListUpdate(fetched)
                 page.showZoneList()
                 page.lvMusic.setSelection(0)
-                BiliMusicZone.saveCache(musicList, startPage + 1)
+                // 这里必须存"缓存应处的全量"：applyZoneListUpdate 已把 musicList
+                // 换成"仅这一页"，直接存会把几十页的缓存截断成一页，
+                // 下次冷启动列表就明显变短。已有缓存先读出来与新页合并。
+                val persisted = BiliMusicZone.loadCached().toMutableList()
+                val known = persisted.mapNotNull { it.bvid }.toHashSet()
+                fetched.forEach { if (it.bvid !in known) persisted.add(it) }
+                BiliMusicZone.saveCache(persisted, startPage + 1)
                 page.pullRefresh.finishRefresh(true)
             }
         }
@@ -599,6 +621,12 @@ class SongsPage(base: Context) : BasePage(base) {
         persistLocalMusicList()
     }
 
+    /**
+     * 把本地已有文件标记到列表条目上。
+     *
+     * 每次调用都会 `listFiles()` 整个音乐目录，`onResume` 里**不再**调用它 ——
+     * 只在列表内容真的变化后（加载、刷新、导入）跑一次。
+     */
     private fun checkLocalFiles() {
         AppPaths.musicDir().listFiles()?.forEach { f ->
             musicList.find { it.musicName == f.name }?.apply {
@@ -1035,11 +1063,15 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun executeDeleteMusic(bean: MusicBean) {
         val displayName = DataFileUtils.getDisplayName(bean.musicName)
+        // getPlaylists() 每次都会重读并解析整份 Playlist.txt：一次删除里调两次、
+        // 再写回一次，等于三次全量解析。这里读一次、在内存里改完写一次。
+        val playlists = PlaylistManager.getPlaylists(this)
         if (bean.isBilibili) {
             bean.localPath?.let { File(it).delete() }
             bean.bvid?.let { removeBiliEntryFromHistory(it) }
             musicList.remove(bean)
-            PlaylistManager.getPlaylists(this).forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
+            playlists.forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
+            PlaylistManager.savePlaylists(this, playlists)
             syncServiceMusicListAfterRemoval()
             if (MusicPlayerService.currentPlayingName == displayName) {
                 sendServiceAction(MusicPlayerService.ACTION_STOP)
@@ -1052,8 +1084,8 @@ class SongsPage(base: Context) : BasePage(base) {
 
         if (!DataFileUtils.saveDeletedMusicNameSafe(bean.musicName, this)) return
         musicList.remove(bean)
-        PlaylistManager.getPlaylists(this).forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
-        PlaylistManager.savePlaylists(this, PlaylistManager.getPlaylists(this))
+        playlists.forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
+        PlaylistManager.savePlaylists(this, playlists)
 
         syncServiceMusicListAfterRemoval()
         if (MusicPlayerService.currentPlayingName == displayName) {

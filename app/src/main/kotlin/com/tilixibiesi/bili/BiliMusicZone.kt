@@ -150,6 +150,7 @@ object BiliMusicZone {
         }
 
         val json = try {
+            BiliRateLimit.guard()
             HttpUtils.getWithRetry(
                 url,
                 headers = headers,
@@ -157,9 +158,15 @@ object BiliMusicZone {
                 connectTimeout = TIMEOUT_MS,
                 readTimeout = TIMEOUT_MS
             )
+        } catch (_: HttpUtils.RateLimitedException) {
+            // 限流窗口内直接放弃本页，不再打请求；调用方按空页处理并停止翻页
+            return emptyList()
+        } catch (e: HttpUtils.HttpStatusException) {
+            AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${e.code}")
+            if (e.isRateLimited) BiliRateLimit.markLimited()
+            return emptyList()
         } catch (e: Exception) {
             AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${e.message}")
-            if (BiliRateLimit.isRateLimitMessage(e.message)) BiliRateLimit.markLimited()
             return emptyList()
         }
 

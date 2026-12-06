@@ -83,11 +83,21 @@ class SettingsPage(base: Context) : BasePage(base) {
     private lateinit var btnSaveAsDefault: Button
     private lateinit var btnAutoLoadDefault: Button
 
+    /**
+     * 取一个"布局里必然存在"的视图。
+     *
+     * 之前这里全用 `findViewById<T>(id)!!`（本文件 47 处）：布局改一行、删一个 id，
+     * 崩的就是唯一的主界面，而且堆栈只显示 NPE、看不出是哪个 id。
+     * 统一走这里后，异常信息里带 id 名，成本也只有一行。
+     */
+    private fun <T : View> view(id: Int): T =
+        findViewById<T>(id) ?: error("activity_settings 缺少视图: ${resources.getResourceName(id)}")
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_settings)
         findViewById<TextView>(R.id.title_settings_page)?.text = LanguageUtils.getString(this@SettingsPage, R.string.settings_title)
-        rootView = findViewById<View>(R.id.settings_root)!!
+        rootView = view<View>(R.id.settings_root)
         rootView.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_DOWN) {
                 val x = event.rawX.toInt()
@@ -156,21 +166,21 @@ class SettingsPage(base: Context) : BasePage(base) {
     }
 
     private fun initFontSection() {
-        val containerFontColor = findViewById<FrameLayout>(R.id.container_font_color)!!
-        etFontColor = findViewById<EditText>(R.id.et_font_color)!!
-        val labelFontColor = findViewById<TextView>(R.id.label_font_color)!!
+        val containerFontColor = view<FrameLayout>(R.id.container_font_color)
+        etFontColor = view<EditText>(R.id.et_font_color)
+        val labelFontColor = view<TextView>(R.id.label_font_color)
         setupFloatingLabel(containerFontColor, labelFontColor, etFontColor)
-        val containerFontSize = findViewById<FrameLayout>(R.id.container_font_size)!!
-        etFontSizeInput = findViewById<EditText>(R.id.et_font_size_input)!!
-        val labelFontSize = findViewById<TextView>(R.id.label_font_size)!!
+        val containerFontSize = view<FrameLayout>(R.id.container_font_size)
+        etFontSizeInput = view<EditText>(R.id.et_font_size_input)
+        val labelFontSize = view<TextView>(R.id.label_font_size)
         setupFloatingLabel(containerFontSize, labelFontSize, etFontSizeInput)
 
-        val sbFontColorHue = findViewById<SeekBar>(R.id.sb_font_color_hue)!!
-        tvFontColorPreview = findViewById<TextView>(R.id.tv_font_color_preview)!!
+        val sbFontColorHue = view<SeekBar>(R.id.sb_font_color_hue)
+        tvFontColorPreview = view<TextView>(R.id.tv_font_color_preview)
         fontColorPicker = HsvColorPicker(
             sbFontColorHue,
-            findViewById(R.id.sb_font_color_saturation)!!,
-            findViewById(R.id.sb_font_color_value)!!,
+            view(R.id.sb_font_color_saturation),
+            view(R.id.sb_font_color_value),
             resources.displayMetrics.density * 18f
         )
         fontColorPicker.onColorChanged = { color ->
@@ -197,22 +207,22 @@ class SettingsPage(base: Context) : BasePage(base) {
             }
         })
 
-        sbFontSize = findViewById<SeekBar>(R.id.sb_font_size)!!
-        tvFontSizePreview = findViewById<TextView>(R.id.tv_font_size_preview)!!
-        sbBackgroundAlpha = findViewById<SeekBar>(R.id.sb_background_alpha)!!
-        tvAlphaValue = findViewById<TextView>(R.id.tv_alpha_value)!!
-        findViewById<Button>(R.id.btn_select_default_background)!!.setOnClickListener { pickDefaultBackground() }
-        btnRestoreDefault = findViewById<Button>(R.id.btn_restore_default)!!
-        btnAdjustSearchButton = findViewById<Button>(R.id.btn_adjust_search_button)!!
-        btnSearchBtnStyle = findViewById<Button>(R.id.btn_search_btn_style)!!
-        findViewById<Button>(R.id.btn_blocked_words)!!.setOnClickListener { storageDialogs.showBlockedWordsManager() }
+        sbFontSize = view<SeekBar>(R.id.sb_font_size)
+        tvFontSizePreview = view<TextView>(R.id.tv_font_size_preview)
+        sbBackgroundAlpha = view<SeekBar>(R.id.sb_background_alpha)
+        tvAlphaValue = view<TextView>(R.id.tv_alpha_value)
+        view<Button>(R.id.btn_select_default_background).setOnClickListener { pickDefaultBackground() }
+        btnRestoreDefault = view<Button>(R.id.btn_restore_default)
+        btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
+        btnSearchBtnStyle = view<Button>(R.id.btn_search_btn_style)
+        view<Button>(R.id.btn_blocked_words).setOnClickListener { storageDialogs.showBlockedWordsManager() }
     }
 
     private fun initDefaultSettingsSection() {
-        btnSaveAsDefault = findViewById<Button>(R.id.btn_save_default)!!
+        btnSaveAsDefault = view<Button>(R.id.btn_save_default)
         btnSaveAsDefault.setOnClickListener { toggleDialogs.showSaveAsDefaultDialog() }
 
-        btnAutoLoadDefault = findViewById<Button>(R.id.btn_auto_load_default)!!
+        btnAutoLoadDefault = view<Button>(R.id.btn_auto_load_default)
 
         setupToggleButton(
             buttonId = R.id.btn_auto_load_default,
@@ -241,22 +251,22 @@ class SettingsPage(base: Context) : BasePage(base) {
     }
 
     private fun initDialogStyleSection() {
-        val sbDialogBgHue = findViewById<SeekBar>(R.id.sb_dialog_bg_hue)!!
-        val tvDialogBgPreview = findViewById<TextView>(R.id.tv_dialog_bg_preview)!!
-        val viewDialogBgSample = findViewById<View>(R.id.view_dialog_bg_sample)!!
+        val sbDialogBgHue = view<SeekBar>(R.id.sb_dialog_bg_hue)
+        val tvDialogBgPreview = view<TextView>(R.id.tv_dialog_bg_preview)
+        val viewDialogBgSample = view<View>(R.id.view_dialog_bg_sample)
 
-        val sbDialogFontHue = findViewById<SeekBar>(R.id.sb_dialog_font_hue)!!
-        val tvDialogFontPreview = findViewById<TextView>(R.id.tv_dialog_font_preview)!!
-        val viewDialogFontSample = findViewById<View>(R.id.view_dialog_font_sample)!!
-        val btnDialogFontFollowGlobal = findViewById<Button>(R.id.btn_dialog_font_follow_global)!!
+        val sbDialogFontHue = view<SeekBar>(R.id.sb_dialog_font_hue)
+        val tvDialogFontPreview = view<TextView>(R.id.tv_dialog_font_preview)
+        val viewDialogFontSample = view<View>(R.id.view_dialog_font_sample)
+        val btnDialogFontFollowGlobal = view<Button>(R.id.btn_dialog_font_follow_global)
 
-        val sbDialogAlpha = findViewById<SeekBar>(R.id.sb_dialog_alpha)!!
-        val tvDialogAlphaPreview = findViewById<TextView>(R.id.tv_dialog_alpha_preview)!!
+        val sbDialogAlpha = view<SeekBar>(R.id.sb_dialog_alpha)
+        val tvDialogAlphaPreview = view<TextView>(R.id.tv_dialog_alpha_preview)
 
         dialogBgColorPicker = HsvColorPicker(
             sbDialogBgHue,
-            findViewById(R.id.sb_dialog_bg_saturation)!!,
-            findViewById(R.id.sb_dialog_bg_value)!!,
+            view(R.id.sb_dialog_bg_saturation),
+            view(R.id.sb_dialog_bg_value),
             resources.displayMetrics.density * 18f
         )
         dialogBgColorPicker.onColorChanged = { color ->
@@ -268,8 +278,8 @@ class SettingsPage(base: Context) : BasePage(base) {
 
         dialogFontColorPicker = HsvColorPicker(
             sbDialogFontHue,
-            findViewById(R.id.sb_dialog_font_saturation)!!,
-            findViewById(R.id.sb_dialog_font_value)!!,
+            view(R.id.sb_dialog_font_saturation),
+            view(R.id.sb_dialog_font_value),
             resources.displayMetrics.density * 18f
         )
         dialogFontColorPicker.onColorChanged = { color ->
@@ -301,7 +311,7 @@ class SettingsPage(base: Context) : BasePage(base) {
             override fun onStopTrackingTouch(seekBar: SeekBar) {}
         })
 
-        findViewById<Button>(R.id.btn_playlist_footprint)!!.setOnClickListener {
+        view<Button>(R.id.btn_playlist_footprint).setOnClickListener {
             storageDialogs.showFootprintDialog(
                 LanguageUtils.getString(this@SettingsPage, R.string.dialog_title_footprint_playlist),
                 FootprintUtils.readPlaylistFootprints(this@SettingsPage)
@@ -319,13 +329,13 @@ class SettingsPage(base: Context) : BasePage(base) {
      * 真正的持久化在 [SettingsToggleDialogs] 里，这里只负责装配。
      */
     private fun initSwitchSection() {
-        val btnBiliAudioQuality = findViewById<Button>(R.id.btn_bili_audio_quality)!!
+        val btnBiliAudioQuality = view<Button>(R.id.btn_bili_audio_quality)
         toggleDialogs.updateBiliAudioQualityButtonText(btnBiliAudioQuality)
         btnBiliAudioQuality.setOnClickListener {
             toggleDialogs.showBiliAudioQualityDialog(btnBiliAudioQuality)
         }
 
-        val btnVolumeKeySwitch = findViewById<Button>(R.id.btn_volume_key_switch)!!
+        val btnVolumeKeySwitch = view<Button>(R.id.btn_volume_key_switch)
         btnVolumeKeySwitch.text = if (SpUtils.getVolumeKeySwitch(this))
             LanguageUtils.getString(this@SettingsPage, R.string.btn_volume_key_switch_on)
         else
@@ -401,13 +411,13 @@ class SettingsPage(base: Context) : BasePage(base) {
             setEnabled = { SpUtils.setMainDeleteButtonVisible(this, it) }
         )
 
-        findViewById<Button>(R.id.btn_clear_cache)!!.setOnClickListener { storageDialogs.showCacheManager() }
+        view<Button>(R.id.btn_clear_cache).setOnClickListener { storageDialogs.showCacheManager() }
 
-        findViewById<Button>(R.id.btn_app_orientation)!!.setOnClickListener {
+        view<Button>(R.id.btn_app_orientation).setOnClickListener {
             toggleDialogs.showAppOrientationDialog()
         }
 
-        val btnToggleSearchMode = findViewById<Button>(R.id.btn_toggle_search_mode)!!
+        val btnToggleSearchMode = view<Button>(R.id.btn_toggle_search_mode)
         btnToggleSearchMode.text = if (SpUtils.getSearchMode(this))
             LanguageUtils.getString(this@SettingsPage, R.string.btn_toggle_search_page)
         else
@@ -418,7 +428,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         // dialog_msg_confirm_disable_auto_cache / _enable_auto_cache，
         // 既不是 _on/_off 也不是问句，套进 helper 会看不出该传哪个参数，
         // 所以保留手写。想统一的话需要先改这两个资源名。
-        btnAutoCache = findViewById<Button>(R.id.btn_auto_cache)!!
+        btnAutoCache = view<Button>(R.id.btn_auto_cache)
         updateAutoCacheButtonText()
         btnAutoCache.setOnClickListener {
             val current = SpUtils.isAutoCacheEnabled(this)
@@ -449,11 +459,11 @@ class SettingsPage(base: Context) : BasePage(base) {
         btnAdjustSearchButton.visibility =
             if (SpUtils.getSearchMode(this)) View.GONE else View.VISIBLE
 
-        findViewById<Button>(R.id.btn_send_notification)!!.setOnClickListener { showSendNotificationDialog() }
+        view<Button>(R.id.btn_send_notification).setOnClickListener { showSendNotificationDialog() }
 
-        findViewById<Button>(R.id.btn_export_log)!!.setOnClickListener { showExportLogDialog() }
+        view<Button>(R.id.btn_export_log).setOnClickListener { showExportLogDialog() }
 
-        val btnSwitchPlayMode = findViewById<Button>(R.id.btn_switch_play_mode)!!
+        val btnSwitchPlayMode = view<Button>(R.id.btn_switch_play_mode)
         btnSwitchPlayMode.setOnClickListener { toggleDialogs.showSwitchPlayModeDialog(btnSwitchPlayMode) }
     }
 
@@ -514,7 +524,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         })
 
         btnRestoreDefault.setOnClickListener { restoreDefaultSettings() }
-        findViewById<Button>(R.id.btn_switch_language)!!.setOnClickListener {
+        view<Button>(R.id.btn_switch_language).setOnClickListener {
             showLanguageDialog()
         }
         btnSearchBtnStyle.setOnClickListener { toggleDialogs.showSearchBtnStyleDialog() }
@@ -590,6 +600,8 @@ class SettingsPage(base: Context) : BasePage(base) {
     private fun loadCurrentSettings() {
         if (SpUtils.isAutoLoadDefaultEnabled(this)) {
             SettingsStore.loadFromFileAsync(this) {
+                // 与按钮回调里的写法一致：页面可能已经销毁，此时碰 UI 会崩
+                if (activity.isDestroyed || pageView == null) return@loadFromFileAsync
                 applySettingsToUI()
                 reapplyCollapsedSections()
             }
@@ -647,7 +659,8 @@ class SettingsPage(base: Context) : BasePage(base) {
 
     private fun applyBoldItalicGlobally() {
         val typeface = Typeface.defaultFromStyle(Typeface.BOLD_ITALIC)
-        DialogHelper.setTypefaceRecursive(pageView!!, typeface)
+        val root = pageView ?: return
+        DialogHelper.setTypefaceRecursive(root, typeface)
     }
     override fun onBackPressed(): Boolean = false
 }

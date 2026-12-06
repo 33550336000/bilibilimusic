@@ -21,6 +21,7 @@ object BiliSubtitleHelper {
     fun fetchTracks(bvid: String, cid: Long, cookie: String = ""): List<BiliSubtitleTrack> {
         if (bvid.isEmpty() || cid <= 0L) return emptyList()
         return try {
+            BiliRateLimit.guard()
             val json = HttpUtils.get(
                 "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
                 headers(cookie),
@@ -38,7 +39,7 @@ object BiliSubtitleHelper {
 
             val out = ArrayList<BiliSubtitleTrack>(arr.length())
             for (i in 0 until arr.length()) {
-                val s = arr.getJSONObject(i)
+                val s = arr.optJSONObject(i) ?: continue
                 val url = normalizeUrl(s.optString("subtitle_url", ""))
                 if (url.isEmpty()) continue
                 val lan = s.optString("lan", "")
@@ -54,23 +55,50 @@ object BiliSubtitleHelper {
                 )
             }
             out
+        } catch (_: HttpUtils.RateLimitedException) {
+            AppLog.d(TAG, "字幕列表已跳过（限流中）")
+            emptyList()
+        } catch (e: HttpUtils.HttpStatusException) {
+            if (e.isRateLimited) BiliRateLimit.markLimited()
+            AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${e.code}")
+            emptyList()
         } catch (_: Exception) {
             AppLog.d(TAG, "解析弹幕字幕失败")
             emptyList()
         }
     }
 
+    /**
+     * 拉取字幕正文。
+     *
+     * 地址是服务端给的 CDN 直链（`aisubtitle.hdslb.com` 等），不归属 `api.bilibili.com`，
+     * 所以不过风控闸门；但要把"服务端返回了 HTML 错误页"和"真的没有字幕"区分开，
+     * 否则日志会误导成"写入字幕文件失败"。
+     */
     fun fetchCues(track: BiliSubtitleTrack, cookie: String = ""): List<BiliSubtitleCue> {
-        val body = HttpUtils.get(
-            track.subtitleUrl,
-            headers(cookie),
-            connectTimeout = TIMEOUT_MS,
-            readTimeout = TIMEOUT_MS
-        )
-        val arr = JSONObject(body).optJSONArray("body") ?: return emptyList()
+        val body = try {
+            HttpUtils.get(
+                track.subtitleUrl,
+                headers(cookie),
+                connectTimeout = TIMEOUT_MS,
+                readTimeout = TIMEOUT_MS
+            )
+        } catch (e: HttpUtils.HttpStatusException) {
+            AppLog.d(TAG, "字幕正文请求失败: HTTP ${e.code}")
+            return emptyList()
+        }
+        val root = runCatching { JSONObject(body) }.getOrElse {
+            AppLog.d(TAG, "字幕正文不是 JSON（可能是风控页）")
+            return emptyList()
+        }
+        if (root.optInt("code", 0) != 0) {
+            AppLog.d(TAG, "字幕正文业务失败: code=${root.optInt("code")}")
+            return emptyList()
+        }
+        val arr = root.optJSONArray("body") ?: return emptyList()
         val cues = ArrayList<BiliSubtitleCue>(arr.length())
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: continue
             cues.add(
                 BiliSubtitleCue(
                     fromSec = o.optDouble("from", 0.0).toFloat(),

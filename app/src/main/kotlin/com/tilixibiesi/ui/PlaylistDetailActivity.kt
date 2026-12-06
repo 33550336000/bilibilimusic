@@ -15,6 +15,7 @@ import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.WindowUtils
 
@@ -512,10 +513,9 @@ class PlaylistDetailActivity : BaseActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_SELECT_MUSIC && resultCode == RESULT_OK && data != null) {
-            @Suppress("UNCHECKED_CAST")
-            val selectedMusic = data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
+            val selectedMusic = SelectMusicActivity.readSelectedMusic(data)
             val targetSubPlaylist = pendingSubPlaylistId
-            if (selectedMusic != null && selectedMusic.isNotEmpty() && targetSubPlaylist != null) {
+            if (selectedMusic.isNotEmpty() && targetSubPlaylist != null) {
                 for (music in selectedMusic) {
                     PlaylistManager.addMusicToPlaylist(this, targetSubPlaylist, music)
                 }
@@ -572,21 +572,36 @@ class PlaylistDetailActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
+        // 拖拽中按返回/被系统回收时，ACTION_UP 不会再来：不主动收尾会留下
+        // 挂在 decorView 上的 ImageView（连带一张 Bitmap），原行也永久 INVISIBLE。
+        // 只在真的在拖拽时才走完整收尾——stopDrag 会重写整份歌单，不能无条件调。
+        if (isDragging) stopDrag()
         BackgroundHelper.setActive(bgHost, false)
     }
 
     /**
-     * 返回键：先让正在播放页消费（Android 13+ 由它自己的预测性返回回调处理，
-     * 这里兜住 30~32 的路径），否则退出本页。
+     * 返回手势的兜底路径（仅 30~32 会走到）。
+     *
+     * 33+ 的预测性返回由 [PlaybackBar] 里的 [com.tilixibiesi.ui.NowPlayingPage]
+     * 自己注册的 [PredictiveBack.TAG_NOW_PLAYING] 回调处理——它在本页"
+     * 正在播放"浮层可见时 `onInvoke` 消费掉手势，不可见时那个回调自己会
+     * `unregister`，于是手势自然落到系统默认行为（退出本页）。
+     *
+     * 这里**不要再注册新的 PRIORITY_DEFAULT 回调**：同一个 dispatcher 上挂两个
+     * 默认优先级回调会互相截断，表现为返回手势既不关浮层也不退页面，
+     * 预测性返回的进度动画也会消失。
      */
     @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION", "GestureBackNavigation")
     override fun onBackPressed() {
         if (playbackBar.handleNowPlayingBack()) return
         super.onBackPressed()
     }
 
     override fun onDestroy() {
+        // 不要在这里 clearAll：那会把播放条里 NowPlayingPage 注册的回调一起清掉。
+        // 本页自己不注册任何预测性返回回调（见 onBackPressed 的说明）。
+        if (isDragging) stopDrag()
         playbackBar.release()
         BackgroundHelper.release(bgHost)
         super.onDestroy()

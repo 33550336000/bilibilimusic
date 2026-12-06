@@ -14,6 +14,7 @@ import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.widget.SquareLayout
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.PredictiveBack
@@ -443,7 +444,20 @@ class NowPlayingPage(
         PredictiveBack.register(
             activity,
             PredictiveBack.TAG_NOW_PLAYING,
-            onInvoke = { if (isVisible) handleBack() },
+            // 可见：消费手势（关歌词层再关浮层）。
+            // 不可见：这个回调本该已经注销，走到这里说明注销没生效（例如宿主
+            // 直接 finish）。此时**不能什么都不做**——手势会被静默吞掉，
+            // 表现为"返回键完全失灵"。交给宿主做默认返回。
+            onInvoke = {
+                if (isVisible) {
+                    handleBack()
+                } else {
+                    // 无 AndroidX 依赖，不能用 onBackPressedDispatcher。
+                    // 注销自己后重新派发一次：系统会走它自己的返回逻辑（通常是 finish）。
+                    PredictiveBack.unregister(activity, PredictiveBack.TAG_NOW_PLAYING)
+                    activity.finish()
+                }
+            },
             onProgress = { progress ->
                 if (!isVisible) return@register
                 if (isLyricsVisible) {
@@ -729,6 +743,6 @@ class NowPlayingPage(
 
         PredictiveBack.unregister(activity, PredictiveBack.TAG_NOW_PLAYING)
         handler.removeCallbacksAndMessages(null)
-        runCatching { (root.parent as? ViewGroup)?.removeView(root) }
+        bestEffort { (root.parent as? ViewGroup)?.removeView(root) }
     }
 }

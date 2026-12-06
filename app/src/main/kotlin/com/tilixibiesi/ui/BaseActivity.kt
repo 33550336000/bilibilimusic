@@ -5,6 +5,7 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ViewUtils
@@ -87,8 +88,8 @@ open class BaseActivity : Activity() {
         } catch (_: Exception) {
             AppLog.d(TAG, "注销语言广播接收器失败，可能已注销")
         }
-        runCatching { BiliLoginHelper.onActivityDestroyed(this) }
-        runCatching { ActivityTracker.onDestroyed(this) }
+        bestEffort { BiliLoginHelper.onActivityDestroyed(this) }
+        bestEffort { ActivityTracker.onDestroyed(this) }
         super.onDestroy()
     }
 
@@ -101,10 +102,18 @@ open class BaseActivity : Activity() {
         }
     }
 
+    private var scaleTouchApplied = false
+
     override fun onStart() {
         super.onStart()
-        val content = findViewById<ViewGroup>(android.R.id.content)
-        ViewUtils.applyScaleOnTouch(content)
+        // 递归给整棵树重设 OnTouchListener 会覆盖页面自己挂的触摸逻辑，
+        // 而且每回一次前台就全量遍历一次。内容视图在 Activity 生命周期内不变，
+        // 只做一次即可。
+        if (!scaleTouchApplied) {
+            scaleTouchApplied = true
+            val content = findViewById<ViewGroup>(android.R.id.content)
+            ViewUtils.applyScaleOnTouch(content)
+        }
         setupBottomNav()
     }
 

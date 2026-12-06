@@ -15,6 +15,7 @@ import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AudioFocusController
 import com.tilixibiesi.util.CacheManager
@@ -47,6 +48,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         private const val TAG = "MusicPlayerService"
 
         private const val TICK_INTERVAL_MS = 1000L
+
+        /** WiFi 锁最长持有时间，到点自动释放（30 分钟）。 */
+        private const val WIFI_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
 
         private const val SEEK_BACK_TOLERANCE_MS = 2_000L
 
@@ -183,6 +187,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         @Volatile
         var currentPlayingIndex = -1
 
+        /** 同一首 B 站曲连续失败多少次后放弃（含重解析后仍失败）。 */
+        private const val BILI_FAIL_LIMIT = 2
+
         private var errorCount = 0
 
         /** 服务进程是否已经启动（决定静态辅助方法要不要发 Intent）。 */
@@ -198,7 +205,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         fun pauseForVideoPlayback(context: Context) {
             if (!isServiceRunning) return
-            runCatching {
+            bestEffort {
                 val intent = Intent(context, MusicPlayerService::class.java).apply {
                     action = ACTION_PAUSE_FOR_VIDEO
                 }
@@ -208,7 +215,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         fun refreshProgressSetting(context: Context) {
             if (!isServiceRunning) return
-            runCatching {
+            bestEffort {
                 val intent = Intent(context, MusicPlayerService::class.java).apply {
                     action = ACTION_REFRESH_PROGRESS_SETTING
                 }
@@ -218,7 +225,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         fun refreshAudioQuality(context: Context) {
             if (!isServiceRunning) return
-            runCatching {
+            bestEffort {
                 val intent = Intent(context, MusicPlayerService::class.java).apply {
                     action = ACTION_UPDATE_AUDIO_QUALITY
                 }
@@ -228,7 +235,6 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     }
 
     private var mediaPlayer: MediaPlayer? = null
-    private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -244,6 +250,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     private var isPrepared = false
     private var isPaused = false
     private var isUserPaused = false
+
+    /** 焦点被"延迟授予"时置位：收到 AUDIOFOCUS_GAIN 后续播。 */
+    private var pendingResumeOnFocusGain = false
     private var currentPlayMode: SpUtils.PlayMode = SpUtils.PlayMode.SINGLE_LOOP
     private val random = Random()
     private var progressUpdateRunnable: Runnable? = null
@@ -259,12 +268,112 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     private var biliHistoryList: List<MusicBean> = emptyList()
     private var biliHistoryIndex: Int = -1
 
-    private val biliAudioUrlCache = mutableMapOf<String, List<String>>()
-    private val biliRetryIndex = mutableMapOf<String, Int>()
+    /**
+     * B 站音频地址解析的全部状态。
+     *
+     * 以前是五份散落的 `mutableMapOf` + `var`，被主线程、[AppExecutors.io] 和
+     * [onError] 三条路径交叉读写，`HashMap` 没有内存屏障，并发 put 期间读到半旧值
+     * 会表现为"重试到空 URL 就立刻报错"的偶发行为。
+     *
+     * 现在只允许主线程写（io 线程把结果 `mainHandler.post` 回来再调 [applyResolved]），
+     * 结构上就不可能再竞态。唯一给 io 线程的读取入口是 [snapshotUrls]。
+     */
+    private inner class BiliUrlState {
+        private val urlsByBvid = mutableMapOf<String, List<String>>()
+        private val retryIndexByBvid = mutableMapOf<String, Int>()
+        private val qualityByBvid = mutableMapOf<String, Int>()
 
-    private val biliResolvedQuality = mutableMapOf<String, Int>()
-    private var currentBvid: String? = null
+        var currentBvid: String? = null
+            private set
+
+        /** 同一个 bvid 已经失败过的次数（含"重新解析后又失败"），用于熔断。 */
+        var failCount = 0
+            private set
+
+        fun bind(bvid: String) {
+            currentBvid = bvid
+            failCount = 0
+        }
+
+        /** 解析结果落地。**只能从主线程调用。** */
+        fun applyResolved(bvid: String, urls: List<String>, qualityId: Int, resetRetry: Boolean) {
+            if (urls.isEmpty()) return
+            urlsByBvid[bvid] = urls
+            qualityByBvid[bvid] = qualityId
+            if (resetRetry) retryIndexByBvid[bvid] = 0
+            if (currentBvid == bvid) failCount = 0
+        }
+
+        /** 首次解析时把"当前正在播的地址"并入备选列表，并保持它在最前面。 */
+        fun applyResolvedWithPrimary(
+            bvid: String,
+            primaryUrl: String?,
+            urls: List<String>,
+            qualityId: Int
+        ) {
+            val merged = if (primaryUrl != null && !urls.contains(primaryUrl)) {
+                listOf(primaryUrl) + urls
+            } else urls
+            applyResolved(bvid, merged, qualityId, resetRetry = true)
+        }
+
+        fun hasUrls(bvid: String): Boolean = urlsByBvid.containsKey(bvid)
+
+        fun containsUrl(bvid: String, url: String): Boolean =
+            urlsByBvid[bvid]?.contains(url) == true
+
+        fun qualityOf(bvid: String): Int? = qualityByBvid[bvid]
+
+        /** 取下一个待尝试的地址；越界返回 null。**只能从主线程调用。** */
+        fun nextUrl(bvid: String): String? {
+            val urls = urlsByBvid[bvid] ?: return null
+            val idx = retryIndexByBvid[bvid] ?: 0
+            return if (idx < urls.size) urls[idx] else null
+        }
+
+        fun advanceRetry(bvid: String) {
+            retryIndexByBvid[bvid] = (retryIndexByBvid[bvid] ?: 0) + 1
+        }
+
+        /** 记一次失败；返回是否已达熔断阈值（调用方应换下一首）。 */
+        fun noteFailure(threshold: Int): Boolean {
+            failCount++
+            return failCount >= threshold
+        }
+
+        fun forget(bvid: String) {
+            urlsByBvid.remove(bvid)
+            retryIndexByBvid.remove(bvid)
+            qualityByBvid.remove(bvid)
+        }
+
+        fun clear() {
+            urlsByBvid.clear()
+            retryIndexByBvid.clear()
+            qualityByBvid.clear()
+            currentBvid = null
+            failCount = 0
+        }
+
+        /**
+         * 给 io 线程用的只读快照。
+         *
+         * io 线程要判断"地址是不是本次进程里解析过的"，不能直接读 [urlsByBvid]；
+         * 这里在主线程拷一份出去，代价是几份引用拷贝，可忽略。
+         */
+        fun snapshotUrls(bvid: String): List<String>? = urlsByBvid[bvid]
+    }
+
+    private val biliUrls = BiliUrlState()
     private var currentMusicBean: MusicBean? = null
+
+    /**
+     * 进度是否同步到媒体会话。
+     *
+     * 设置项本身在 JSON 文件里，每秒读一次等于每秒读盘 + 查表；设成本地字段，
+     * 只在启动与 [ACTION_REFRESH_PROGRESS_SETTING] 时刷新。
+     */
+    private var notifyProgressToSession = true
 
     private var currentLyric: BiliLyric? = null
 
@@ -282,15 +391,22 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
         initMediaPlayer()
         audioFocus.init()
-        initWakeLock()
         initWifiLock()
         createNotificationChannel()
         mediaSessionManager.init(this, this)
 
+        // buildFullList 会读 /sdcard 上的收藏与本地列表并解析 JSON；onCreate 在主线程，
+        // 冷启动 + 外部存储慢时足以掉帧。队列先给空表，列表建好后再同步过来。
         if (musicList.isNullOrEmpty()) {
-            syncQueue(buildFullList())
+            syncQueue(emptyList())
+            AppExecutors.io.execute {
+                val full = buildFullList()
+                mainHandler.post { syncQueue(full) }
+            }
         }
-        currentPlayMode = SpUtils.PlayMode.values()[SpUtils.getPlayMode(this)]
+        currentPlayMode = SpUtils.PlayMode.entries.getOrNull(SpUtils.getPlayMode(this))
+            ?: SpUtils.PlayMode.SINGLE_LOOP
+        notifyProgressToSession = SpUtils.isVideoNotifyProgressEnabled(this)
         restorePlayState()
     }
 
@@ -317,15 +433,41 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             isLooping = false
         }
     }
-    private fun initWakeLock() {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TilixiBiesiMusic:WakeLock")
-        wakeLock.setReferenceCounted(false)
+    /**
+     * 只持一个带超时的 WiFi 锁。
+     *
+     * CPU 唤醒交给 [MediaPlayer.setWakeMode]（见 [initMediaPlayer]），本类不再自己
+     * `acquire()` 无超时的 PARTIAL_WAKE_LOCK——那种锁只要有一条异常路径漏了 release
+     * 就会一直持到服务结束，是典型的耗电来源。
+     */
+    private fun acquireWifiLock() {
+        if (!this::wifiLock.isInitialized || wifiLock.isHeld) return
+        wifiLock.acquire()
+        // WifiLock 的公开 API 没有 acquire(timeout) 重载，只能自己看门：
+        // 真漏了 release 时由这个定时任务兜底，不会一直持有到服务结束。
+        mainHandler.removeCallbacks(wifiLockWatchdog)
+        mainHandler.postDelayed(wifiLockWatchdog, WIFI_LOCK_TIMEOUT_MS)
+    }
+
+    private fun releaseWifiLock() {
+        mainHandler.removeCallbacks(wifiLockWatchdog)
+        if (this::wifiLock.isInitialized && wifiLock.isHeld) {
+            runCatching { wifiLock.release() }
+                .onFailure { AppLog.d(TAG, "释放 WiFi 锁失败: ${it.message}") }
+        }
+    }
+
+    private val wifiLockWatchdog = Runnable {
+        if (this::wifiLock.isInitialized && wifiLock.isHeld) {
+            AppLog.d(TAG, "WiFi 锁超时自动释放")
+            bestEffort { wifiLock.release() }
+        }
     }
 
     private fun initWifiLock() {
         val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "TilixiBiesiMusic:WifiLock")
+        // WIFI_MODE_FULL_HIGH_PERF 已废弃；LOW_LATENCY 是官方给流媒体的替代项
+        wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "TilixiBiesiMusic:WifiLock")
         wifiLock.setReferenceCounted(false)
     }
 
@@ -348,6 +490,11 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
         if (intent != null && intent.action != ACTION_BOOT_START) foregroundDeferred = false
+
+        // 只要不是开机静默启动，进来就先无条件进前台：系统对 startForegroundService()
+        // 只给 5 秒，把 startForeground 挂在后面的异步恢复流程上必然偶发超时崩溃。
+        // 开机路径不在这里进前台（系统会拒绝），等用户打开界面时有真实 Intent 再进。
+        if (!foregroundDeferred) enterForegroundImmediately()
 
         if (intent?.action == ACTION_KEEP_ALIVE) {
             val name = currentPlayingName ?: LanguageUtils.getString(this, R.string.no_playing)
@@ -374,18 +521,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                 AppLog.d(TAG, "读取时长失败: ${e.message}")
                 0
             } else 0
-            if (dur <= 0) {
-                // 歌单详情页的队列里可能没有正在播放的条目（用户是从别的歌单点进来的），
-                // 所以除了按 index 找，还要按曲目名在队列里找一次。
-                val bean = musicList?.getOrNull(currentPlayingIndex)
-                    ?: musicList?.firstOrNull {
-                        DataFileUtils.getDisplayName(it.musicName) == currentPlayingName
-                    }
-                    ?: currentPlayingBean
-                if (bean != null && bean.duration > 0) {
-                    dur = bean.duration * 1000
-                }
-            }
+            if (dur <= 0) dur = resolveDurationMs().toInt()
             val cur = if (prepared) try {
                 mp.currentPosition
             } catch (e: IllegalStateException) {
@@ -459,11 +595,17 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             }
             ACTION_STOP -> stopPlay()
             ACTION_PAUSE_FOR_VIDEO -> pausePlay()
-            ACTION_REFRESH_PROGRESS_SETTING -> refreshProgressDisplay()
+            ACTION_REFRESH_PROGRESS_SETTING -> {
+                notifyProgressToSession = SpUtils.isVideoNotifyProgressEnabled(this)
+                refreshProgressDisplay()
+            }
             ACTION_UPDATE_AUDIO_QUALITY -> reloadCurrentWithNewQuality()
             ACTION_SWITCH_MODE -> {
                 val mode = intent.getIntExtra(EXTRA_MODE, SpUtils.PlayMode.SINGLE_LOOP.ordinal)
-                switchPlayMode(SpUtils.PlayMode.values()[mode])
+                // 越界下标会让 onStartCommand 抛出 AIOOBE 直接崩服务进程，这里必须兜住
+                switchPlayMode(
+                    SpUtils.PlayMode.entries.getOrNull(mode) ?: SpUtils.PlayMode.SINGLE_LOOP
+                )
             }
             ACTION_SEEK -> {
                 val seekPos = intent.getIntExtra(EXTRA_SEEK_POSITION, -1)
@@ -538,8 +680,14 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         biliHistoryIndex = -1
     }
 
+    /**
+     * 直接播"收藏历史里的某一首"。
+     *
+     * 旧实现在这里无条件重读整份收藏 JSON —— 每次切歌一次同步文件解析，收藏上千条时
+     * 切歌会明显掉帧。现在只在列表为空时才重读（[loadAndSetBiliHistory] 会在需要时填）。
+     */
     private fun playMusicByBean(bean: MusicBean) {
-        biliHistoryList = loadBiliHistoryList()
+        if (biliHistoryList.isEmpty()) loadAndSetBiliHistory()
         biliHistoryIndex = biliHistoryList.indexOfFirst {
             it.bvid == bean.bvid && it.musicName == bean.musicName
         }
@@ -574,14 +722,13 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         // 封面解析与续播也能靠这个字段恢复，不必再去列表里找。
         currentPlayingBean = bean
         isPlaying = true
-        errorCount = 0
         pendingResumePosition = -1
         pendingResumePlaying = false
         pendingSeekPosition = -1
         stopProgressUpdates()
         resetPlayState()
         clearLyricState()
-        audioFocus.request()
+        requestAudioFocusForPlayback()
         return gen
     }
 
@@ -611,65 +758,29 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         val biliKey = bean.biliKey
         if (bean.isBilibili && !biliKey.isNullOrEmpty()) {
             val bvid = biliKey
-            currentBvid = bvid
+            biliUrls.bind(bvid)
             currentMusicBean = bean
-
-            fun fillBackupUrls(firstUrl: String?) {
-                AppExecutors.io.execute {
-                    val preferred = audioQuality().id
-                    val urls = biliAudioUrls(bean, preferred)
-                    biliAudioUrlCache[bvid] =
-                        if (firstUrl != null && !urls.contains(firstUrl)) listOf(firstUrl) + urls
-                        else urls
-                    biliRetryIndex[bvid] = 0
-                    biliResolvedQuality[bvid] = preferred
-                }
-            }
 
             // B 站音频地址带签名与时效，落盘后很快就会失效。歌单详情页的条目是从
             // Playlist.txt 读出来的，里面的 musicUrl 往往是几天前存的；直接拿它播会
             // 先失败一次（Error setting data source），再靠 onError 重试才拿到新地址——
             // 这段时间进度条只能停在 0 秒，还会配上"歌名先变、封面后到"的观感。
-            // 所以这里只信任"本次进程里已经解析过"的地址（biliAudioUrlCache），
-            // 其余情况一律重新解析。
-            val cachedProbe = bean.musicUrl?.takeIf {
-                it.isNotEmpty() && biliAudioUrlCache[bvid]?.contains(it) == true
+            // 所以这里只信任"本次进程里已经解析过"的地址。
+            val cachedProbe = bean.musicUrl.takeIf {
+                it.isNotEmpty() && biliUrls.containsUrl(bvid, it)
             }
             if (cachedProbe != null) {
                 doPlay(cachedProbe)
-                if (!biliAudioUrlCache.containsKey(bvid)) {
-                    fillBackupUrls(null)
-                }
+                if (!biliUrls.hasUrls(bvid)) resolveBackupUrls(bean, bvid, firstUrl = null)
                 return
             }
             bean.musicUrl = ""
 
-            AppExecutors.io.execute {
-                val preferred = audioQuality().id
-                val urls = biliAudioUrls(bean, preferred)
-                val firstUrl = urls.firstOrNull()
-                mainHandler.post {
-                    if (gen != playGeneration) return@post
-                    if (firstUrl != null) {
-                        bean.musicUrl = firstUrl
-                        biliAudioUrlCache[bvid] = urls
-                        biliRetryIndex[bvid] = 0
-                        biliResolvedQuality[bvid] = preferred
-                        doPlay(firstUrl)
-                    } else {
-                        Toast.makeText(
-                            this@MusicPlayerService,
-                            LanguageUtils.getString(this@MusicPlayerService, R.string.video_url_unavailable),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        playNext()
-                    }
-                }
-            }
+            resolveAndPlay(bean, bvid, gen)
             return
         }
 
-        if (!bean.musicUrl.isNullOrEmpty()) {
+        if (bean.musicUrl.isNotEmpty()) {
             doPlay(bean.musicUrl)
         } else {
             playNext()
@@ -681,10 +792,11 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         if (!SpUtils.isAutoCacheEnabled(this@MusicPlayerService)) return
         val quality = audioQuality()
         if (!cacheManager.biliCacheQualityMismatch(bean, quality.id)) return
-        if (bean.biliKey == null) return
+        val bvid = bean.biliKey ?: return
         AppExecutors.io.execute {
             val urls = biliAudioUrls(bean, quality.id)
             mainHandler.post {
+                biliUrls.applyResolved(bvid, urls, quality.id, resetRetry = false)
                 val url = urls.firstOrNull() ?: return@post
                 cacheManager.startBackgroundCache(bean, this@MusicPlayerService, url)
             }
@@ -706,7 +818,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             return
         }
         val qualityId = audioQuality().id
-        if (biliResolvedQuality[bvid] == qualityId) {
+        if (biliUrls.qualityOf(bvid) == qualityId) {
             cacheManager.startBackgroundCache(bean, this@MusicPlayerService, playingPath)
             return
         }
@@ -714,12 +826,8 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             val urls = biliAudioUrls(bean, qualityId)
             mainHandler.post {
                 if (gen != playGeneration) return@post
+                biliUrls.applyResolved(bvid, urls, qualityId, resetRetry = false)
                 val qualityUrl = urls.firstOrNull() ?: playingPath
-                if (urls.isNotEmpty()) {
-                    biliAudioUrlCache[bvid] = urls
-                    biliRetryIndex[bvid] = 0
-                    biliResolvedQuality[bvid] = qualityId
-                }
                 cacheManager.startBackgroundCache(bean, this@MusicPlayerService, qualityUrl)
             }
         }
@@ -758,8 +866,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             mainHandler.post {
                 if (gen != playGeneration) return@post
                 val firstUrl = urls.firstOrNull() ?: return@post
-                biliAudioUrlCache[bvid] = urls
-                biliRetryIndex[bvid] = 0
+                biliUrls.applyResolved(bvid, urls, quality.id, resetRetry = true)
                 bean.musicUrl = firstUrl
                 if (SpUtils.isAutoCacheEnabled(this@MusicPlayerService)) {
                     cacheManager.startBackgroundCache(bean, this@MusicPlayerService, firstUrl)
@@ -779,22 +886,57 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
     }
 
-    private fun getCurrentBiliUrl(bvid: String): String? {
-        val urls = biliAudioUrlCache[bvid] ?: return null
-        val idx = biliRetryIndex[bvid] ?: 0
-        return if (idx < urls.size) urls[idx] else null
-    }
-
-    private fun advanceBiliRetry(bvid: String) {
-        biliRetryIndex[bvid] = (biliRetryIndex[bvid] ?: 0) + 1
-    }
-
     private fun resetBiliState() {
-        biliAudioUrlCache.clear()
-        biliRetryIndex.clear()
-        biliResolvedQuality.clear()
-        currentBvid = null
+        biliUrls.clear()
         currentMusicBean = null
+    }
+
+    /** 解析地址并在主线程起播；解析失败就换下一首，不会停在原地。 */
+    private fun resolveAndPlay(bean: MusicBean, bvid: String, gen: Int) {
+        AppExecutors.io.execute {
+            val preferred = audioQuality().id
+            val urls = biliAudioUrls(bean, preferred)
+            mainHandler.post {
+                if (gen != playGeneration) return@post
+                val firstUrl = urls.firstOrNull()
+                if (firstUrl != null) {
+                    bean.musicUrl = firstUrl
+                    biliUrls.applyResolved(bvid, urls, preferred, resetRetry = true)
+                    playResolvedUrl(bean, firstUrl)
+                } else {
+                    Toast.makeText(
+                        this@MusicPlayerService,
+                        LanguageUtils.getString(this@MusicPlayerService, R.string.video_url_unavailable),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    playNext()
+                }
+            }
+        }
+    }
+
+    /** 已经在播的情况下补充备选地址（不改变首播地址）。 */
+    private fun resolveBackupUrls(bean: MusicBean, bvid: String, firstUrl: String?) {
+        AppExecutors.io.execute {
+            val preferred = audioQuality().id
+            val urls = biliAudioUrls(bean, preferred)
+            mainHandler.post {
+                biliUrls.applyResolvedWithPrimary(bvid, firstUrl, urls, preferred)
+            }
+        }
+    }
+
+    /**
+     * 真正起播一个已解析好的地址。
+     *
+     * 单独抽出来是为了让 [playResolved] 里的局部 `doPlay`（带自动缓存副作用）
+     * 和"重试/换地址"路径共用同一套调用形态。
+     */
+    private fun playResolvedUrl(bean: MusicBean, path: String) {
+        if (path.startsWith("http") && SpUtils.isAutoCacheEnabled(this@MusicPlayerService)) {
+            startAutoCacheForBili(bean, path, playGeneration)
+        }
+        setupDataSourceAndPlay(path, bean)
     }
 
     private fun buildFilePlayList(): List<String> =
@@ -829,9 +971,15 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
     }
 
-    private fun getDisplayNameFromCache(filePath: String): String? = File(filePath).name
+    /**
+     * 缓存文件的原始名（不含目录）。
+     *
+     * 名字里带 Cache 是因为它接受的确实都是缓存路径，但它做的只是取末段文件名；
+     * 之前叫 `getDisplayNameFromCache` 会让人误以为做了"展示名"转换，四处调用点
+     * 又各自再补一次 `File(path).name` 兜底，属于重复。
+     */
+    private fun rawNameOf(filePath: String): String = File(filePath).name
 
-    @SuppressLint("WakelockTimeout")
     private fun playFile(filePath: String, displayName: String?) {
         resetBiliState()
         stopProgressUpdates()
@@ -844,15 +992,13 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             filePlayIndex = 0
         }
         isFileMode = true
-        val cachedRawName = getDisplayNameFromCache(filePath)
-        val rawName = displayName
-            ?: cachedRawName
-            ?: File(filePath).name
+        val cachedRawName = rawNameOf(filePath)
+        val rawName = displayName ?: cachedRawName
         currentDisplayName = DataFileUtils.getDisplayName(rawName)
         currentPosition = -1
         currentPlayingIndex = -1
         currentPlayingName = currentDisplayName
-        currentPlayingRawName = cachedRawName ?: rawName
+        currentPlayingRawName = cachedRawName
         // 文件模式播的是缓存文件，不对应任何列表条目
         currentPlayingBean = null
         isPlaying = true
@@ -863,8 +1009,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             val display = currentDisplayName.orEmpty()
             startForegroundWithType(NOTIFICATION_ID, buildNotification(display, true))
             sendPlayStateBroadcast(true, display)
-            if (!wakeLock.isHeld) wakeLock.acquire()
-            if (!wifiLock.isHeld) wifiLock.acquire()
+            // CPU 唤醒由 MediaPlayer.setWakeMode() 负责；WiFi 锁单独带超时，
+            // 避免任何一条异常退出路径漏掉 release 导致长时间持锁耗电
+            acquireWifiLock()
         } catch (e: IOException) {
             AppLog.d(TAG, "获取 WakeLock 失败，尝试下一首: ${e.message}")
             playNextFile()
@@ -878,8 +1025,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
         filePlayIndex = (filePlayIndex + 1) % filePlayList.size
         val nextPath = filePlayList[filePlayIndex]
-        val rawName = getDisplayNameFromCache(nextPath) ?: File(nextPath).name
-        playFile(nextPath, rawName)
+        playFile(nextPath, rawNameOf(nextPath))
     }
 
     private fun playPrevFile() {
@@ -889,32 +1035,50 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
         filePlayIndex = if (filePlayIndex - 1 < 0) filePlayList.size - 1 else filePlayIndex - 1
         val prevPath = filePlayList[filePlayIndex]
-        val rawName = getDisplayNameFromCache(prevPath) ?: File(prevPath).name
-        playFile(prevPath, rawName)
+        playFile(prevPath, rawNameOf(prevPath))
     }
 
-    private fun playNext() {
+    private fun playNext() = step(+1)
+
+    private fun playPrev() = step(-1)
+
+    /**
+     * 前进/后退一首。
+     *
+     * 之前 `playNext` 与 `playPrev` 是两份镜像实现，连"历史耗尽 → 回主列表 →
+     * 再回历史"的兜底都各自写了一遍，改一处很容易漏另一处。现在按 [delta] 统一。
+     *
+     * 三条队列的优先级：文件模式 > B 站收藏历史 > 主列表。
+     */
+    private fun step(delta: Int) {
         if (isFileMode) {
-            playNextFile()
+            if (delta > 0) playNextFile() else playPrevFile()
             return
         }
 
         if (biliHistoryList.isNotEmpty() && biliHistoryIndex != -1) {
-            val nextIndex = when (currentPlayMode) {
-                SpUtils.PlayMode.RANDOM -> random.nextInt(biliHistoryList.size)
-                else -> biliHistoryIndex + 1
-            }
-            if (nextIndex < biliHistoryList.size) {
-                playMusicByBean(biliHistoryList[nextIndex])
+            val size = biliHistoryList.size
+            val target = if (currentPlayMode == SpUtils.PlayMode.RANDOM) {
+                random.nextInt(size)
             } else {
+                biliHistoryIndex + delta
+            }
+            if (target in 0 until size) {
+                playMusicByBean(biliHistoryList[target])
+            } else {
+                // 历史用完：先回主列表，主列表也空才重新拉一次历史
                 biliHistoryList = emptyList()
                 biliHistoryIndex = -1
-                val list = musicList ?: return
-                if (list.isNotEmpty()) {
-                    playMusic(0)
+                val list = musicList
+                if (!list.isNullOrEmpty()) {
+                    playMusic(if (delta > 0) 0 else list.size - 1)
                 } else {
                     loadAndSetBiliHistory()
-                    if (biliHistoryList.isNotEmpty()) playMusicByBean(biliHistoryList[0])
+                    if (biliHistoryList.isNotEmpty()) {
+                        playMusicByBean(
+                            if (delta > 0) biliHistoryList.first() else biliHistoryList.last()
+                        )
+                    }
                 }
             }
             return
@@ -923,66 +1087,65 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         val list = musicList ?: return
         if (list.isEmpty()) return
         val baseIndex = resolveCurrentIndex()
-        val nextPos = when (currentPlayMode) {
+        val target = when (currentPlayMode) {
             SpUtils.PlayMode.RANDOM -> random.nextInt(list.size)
-            else -> if (baseIndex >= 0) baseIndex + 1 else 0
+            else -> if (baseIndex >= 0) baseIndex + delta else (if (delta > 0) 0 else list.size - 1)
         }
-        if (nextPos < list.size) {
-            playMusic(nextPos)
+        if (target in list.indices) {
+            playMusic(target)
         } else {
             loadAndSetBiliHistory()
             if (biliHistoryList.isNotEmpty()) {
-                playMusicByBean(biliHistoryList[0])
+                playMusicByBean(
+                    if (delta > 0) biliHistoryList.first() else biliHistoryList.last()
+                )
             } else {
-                playMusic(0)
+                playMusic(if (delta > 0) 0 else list.size - 1)
             }
         }
     }
 
-    private fun playPrev() {
-        if (isFileMode) {
-            playPrevFile()
-            return
+    /**
+     * 申请音频焦点，并按三态结果决定要不要真的出声。
+     *
+     * - GRANTED：正常播放
+     * - DELAYED：系统会在通话/导航结束后授予，这里先记下"待续播"，
+     *   收到 [AudioManager.AUDIOFOCUS_GAIN] 时由 [onAudioFocusChange] 续上
+     * - FAILED：保持暂停态，不再静默地"看起来在播"
+     */
+    private fun requestAudioFocusForPlayback(): Boolean {
+        when (audioFocus.request()) {
+            AudioFocusController.Result.GRANTED -> {
+                pendingResumeOnFocusGain = false
+                return true
+            }
+            AudioFocusController.Result.DELAYED -> {
+                pendingResumeOnFocusGain = true
+                isPlaying = false
+                isPaused = true
+                sendPlayStateBroadcast(false, currentPlayingName ?: "")
+                AppLog.d(TAG, "音频焦点被延迟授予，等待系统回调后续播")
+                return false
+            }
+            AudioFocusController.Result.FAILED -> {
+                pendingResumeOnFocusGain = false
+                isPlaying = false
+                isPaused = true
+                sendPlayStateBroadcast(false, currentPlayingName ?: "")
+                return false
+            }
         }
+    }
 
-        if (biliHistoryList.isNotEmpty() && biliHistoryIndex != -1) {
-            val prevIndex = when (currentPlayMode) {
-                SpUtils.PlayMode.RANDOM -> random.nextInt(biliHistoryList.size)
-                else -> biliHistoryIndex - 1
-            }
-            if (prevIndex >= 0) {
-                playMusicByBean(biliHistoryList[prevIndex])
-            } else {
-                biliHistoryList = emptyList()
-                biliHistoryIndex = -1
-                val list = musicList ?: return
-                if (list.isNotEmpty()) {
-                    playMusic(list.size - 1)
-                } else {
-                    loadAndSetBiliHistory()
-                    if (biliHistoryList.isNotEmpty()) playMusicByBean(biliHistoryList.last())
-                }
-            }
-            return
-        }
-
-        val list = musicList ?: return
-        if (list.isEmpty()) return
-        val baseIndex = resolveCurrentIndex()
-        val prevPos = when (currentPlayMode) {
-            SpUtils.PlayMode.RANDOM -> random.nextInt(list.size)
-            else -> if (baseIndex >= 0) baseIndex - 1 else list.size - 1
-        }
-        if (prevPos >= 0) {
-            playMusic(prevPos)
-        } else {
-            loadAndSetBiliHistory()
-            if (biliHistoryList.isNotEmpty()) {
-                playMusicByBean(biliHistoryList.last())
-            } else {
-                playMusic(list.size - 1)
-            }
-        }
+    /** 单曲循环：原地重新开始。四处 `onCompletion` 分支共用一套动作。 */
+    private fun restartFromStart(mp: MediaPlayer) {
+        runCatching { mp.seekTo(0) }
+            .onFailure { AppLog.d(TAG, "单曲循环 seek 失败: ${it.message}") }
+        mp.start()
+        requestAudioFocusForPlayback()
+        startProgressUpdates()
+        mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
+        acquireWifiLock()
     }
 
     override fun onCompletion(mp: MediaPlayer) {
@@ -992,11 +1155,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         if (isFileMode) {
             when (currentPlayMode) {
                 SpUtils.PlayMode.SINGLE_LOOP -> {
-                    mp.seekTo(0)
-                    mp.start()
-                    audioFocus.request()
-                    startProgressUpdates()
-                    mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
+                    restartFromStart(mp)
                 }
                 SpUtils.PlayMode.RANDOM -> {
                     if (filePlayList.size > 1) {
@@ -1004,9 +1163,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                         do { nextIndex = random.nextInt(filePlayList.size) } while (nextIndex == filePlayIndex)
                         filePlayIndex = nextIndex
                     }
-                    val nextPath = filePlayList[filePlayIndex]
-                    val rawName = getDisplayNameFromCache(nextPath) ?: File(nextPath).name
-                    playFile(nextPath, rawName)
+                    playFile(filePlayList[filePlayIndex], rawNameOf(filePlayList[filePlayIndex]))
                 }
                 else -> playNextFile()
             }
@@ -1016,11 +1173,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         if (biliHistoryList.isNotEmpty() && biliHistoryIndex != -1) {
             when (currentPlayMode) {
                 SpUtils.PlayMode.SINGLE_LOOP -> {
-                    mp.seekTo(0)
-                    mp.start()
-                    audioFocus.request()
-                    startProgressUpdates()
-                    mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
+                    restartFromStart(mp)
                 }
                 else -> playNext()
             }
@@ -1030,17 +1183,10 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         when (currentPlayMode) {
             SpUtils.PlayMode.SEQUENCE -> playNext()
             SpUtils.PlayMode.RANDOM -> playNext()
-            SpUtils.PlayMode.SINGLE_LOOP -> {
-                mp.seekTo(0)
-                mp.start()
-                audioFocus.request()
-                startProgressUpdates()
-                mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
-            }
+            SpUtils.PlayMode.SINGLE_LOOP -> restartFromStart(mp)
         }
     }
 
-    @SuppressLint("WakelockTimeout")
     override fun onPrepared(mp: MediaPlayer) {
         isPrepared = true
 
@@ -1086,8 +1232,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0, 1.0f)
             sendPlayStateBroadcast(true, name)
             startForegroundWithType(NOTIFICATION_ID, buildNotification(name, true))
-            if (!wakeLock.isHeld) wakeLock.acquire()
-            if (!wifiLock.isHeld) wifiLock.acquire()
+            // CPU 唤醒由 MediaPlayer.setWakeMode() 负责；WiFi 锁单独带超时，
+            // 避免任何一条异常退出路径漏掉 release 导致长时间持锁耗电
+            acquireWifiLock()
         } else {
             val pos = if (resumeTarget > 0) resumeTarget.toLong() else 0L
             mediaSessionManager.setTrackMetadata(name, resolveDurationMs())
@@ -1105,6 +1252,18 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
     }
 
+    /**
+     * 播放器错误。
+     *
+     * ### 为什么需要熔断阈值
+     * 旧实现在"重新解析拿到新地址"这条路径里无条件 `errorCount = 0`，于是
+     * 一首彻底失效的 B 站曲（下架/地区限制/cid 变了）会进入
+     * `出错 → 重解析 → 拿到新地址 → 再出错` 的无限循环，每 1~2 秒打一次解析请求，
+     * 既不换下一首也不报错，UI 还显示"播放中"。
+     *
+     * 现在失败次数记在 [BiliUrlState.failCount] 上，**任何一次失败都累加**，
+     * 达到 [BILI_FAIL_LIMIT] 就丢掉该 bvid 的缓存并换下一首。
+     */
     override fun onError(mp: MediaPlayer, what: Int, extra: Int): Boolean {
         flushStatsIfReady()
         stopProgressUpdates()
@@ -1113,53 +1272,45 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         initMediaPlayer()
         isPrepared = false
         isPaused = false
+        isUserPaused = false
+        isPlaying = false
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_ERROR, 0)
+        sendPlayStateBroadcast(false, currentPlayingName ?: "")
 
-        val bvid = currentBvid
+        val bvid = biliUrls.currentBvid
         if (bvid != null) {
-            advanceBiliRetry(bvid)
-            val nextUrl = getCurrentBiliUrl(bvid)
-            if (nextUrl != null) {
-                currentMusicBean?.let { bean ->
-                    bean.musicUrl = nextUrl
-                    errorCount = 0
-                    setupDataSourceAndPlay(nextUrl, bean)
-                }
+            val bean = currentMusicBean
+            // 先试同一 bvid 的备选地址
+            biliUrls.advanceRetry(bvid)
+            val nextUrl = biliUrls.nextUrl(bvid)
+            if (nextUrl != null && bean != null) {
+                bean.musicUrl = nextUrl
+                setupDataSourceAndPlay(nextUrl, bean)
                 return true
-            } else {
+            }
+
+            // 备选耗尽：如果还没到熔断阈值，重新解析一次
+            if (!biliUrls.noteFailure(BILI_FAIL_LIMIT)) {
                 AppExecutors.io.execute {
-                    val freshUrl = biliAudioUrls(currentMusicBean, audioQuality().id).firstOrNull()
+                    val urls = biliAudioUrls(bean, audioQuality().id)
                     mainHandler.post {
-                        if (freshUrl != null) {
-                            val urls = (biliAudioUrlCache[bvid] ?: mutableListOf<String>()).toMutableList()
-                            urls.add(freshUrl)
-                            biliAudioUrlCache[bvid] = urls
-                            biliRetryIndex[bvid] = urls.size - 1
-                            val bean = currentMusicBean
-                            if (bean == null) return@post
+                        val freshUrl = urls.firstOrNull()
+                        if (freshUrl != null && bean != null) {
                             bean.musicUrl = freshUrl
-                            errorCount = 0
+                            biliUrls.applyResolved(bvid, urls, audioQuality().id, resetRetry = true)
                             setupDataSourceAndPlay(freshUrl, bean)
                         } else {
-                            biliAudioUrlCache.remove(bvid)
-                            biliRetryIndex.remove(bvid)
-                            currentBvid = null
-                            currentMusicBean = null
-                            if (errorCount < 2) {
-                                errorCount++
-                                val retryIndex = resolveCurrentIndex()
-                                if (retryIndex != -1) playMusic(retryIndex) else playNext()
-                            } else {
-                                errorCount = 0
-                                playNext()
-                            }
+                            giveUpOnCurrentBili(bvid)
                         }
                     }
                 }
                 return true
             }
+            giveUpOnCurrentBili(bvid)
+            return true
         }
 
+        // 非 B 站源（本地文件/直链）的兜底：最多重试 2 次，之后换下一首
         if (errorCount < 2) {
             errorCount++
             val retryIndex = resolveCurrentIndex()
@@ -1171,9 +1322,33 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         return true
     }
 
+    /** 放弃当前 bvid：清缓存与播放态，换下一首。 */
+    private fun giveUpOnCurrentBili(bvid: String) {
+        biliUrls.forget(bvid)
+        biliUrls.clear()
+        currentMusicBean = null
+        errorCount = 0
+        playNext()
+    }
+
     override fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pendingResumeOnFocusGain) {
+                    pendingResumeOnFocusGain = false
+                    mediaPlayer?.let { mp ->
+                        runCatching { mp.start() }
+                            .onFailure { AppLog.d(TAG, "焦点恢复后起播失败: ${it.message}") }
+                        isPaused = false
+                        isPlaying = true
+                        startProgressUpdates()
+                        mediaSessionManager.updatePlaybackState(
+                            PlaybackState.STATE_PLAYING, mp.currentPosition.toLong(), 1.0f
+                        )
+                        sendPlayStateBroadcast(true, currentPlayingName ?: "")
+                        acquireWifiLock()
+                    }
+                }
                 if (mediaPlayer?.isPlaying == false && !isUserPaused) {
                     mediaPlayer?.start()
                     mediaPlayer?.let {
@@ -1216,7 +1391,6 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }
     }
 
-    @SuppressLint("WakelockTimeout")
     private fun resumePlay() {
         if (isPaused && mediaPlayer != null) {
             audioFocus.request()
@@ -1231,8 +1405,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             sendPlayStateBroadcast(true, name)
             updateNotification(name, true)
             startProgressUpdates()
-            if (!wakeLock.isHeld) wakeLock.acquire()
-            if (!wifiLock.isHeld) wifiLock.acquire()
+            // CPU 唤醒由 MediaPlayer.setWakeMode() 负责；WiFi 锁单独带超时，
+            // 避免任何一条异常退出路径漏掉 release 导致长时间持锁耗电
+            acquireWifiLock()
             savePlayState()
         }
     }
@@ -1250,8 +1425,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             val name = currentPlayingName ?: ""
             sendPlayStateBroadcast(false, name)
             updateNotification(name, false)
-            if (wakeLock.isHeld) wakeLock.release()
-            if (wifiLock.isHeld) wifiLock.release()
+            releaseWifiLock()
             savePlayState()
             flushStatsIfReady()
         }
@@ -1274,8 +1448,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         biliHistoryList = emptyList()
         biliHistoryIndex = -1
         SpUtils.savePlayState(this, null, false)
-        if (wakeLock.isHeld) wakeLock.release()
-        if (wifiLock.isHeld) wifiLock.release()
+        releaseWifiLock()
         audioFocus.abandon()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_STOPPED, 0)
         mediaSessionManager.clearTrackMetadata()
@@ -1434,14 +1607,42 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
             sendBroadcast(this)
         }
     }
+    /**
+     * 进入前台。
+     *
+     * `startForegroundService()` 之后系统只给 5 秒（Android 12+），而恢复播放要查
+     * 本地列表、甚至要跑一次 B 站接口——**不能把 `startForeground` 挂在异步结果上**。
+     * 所以这里只要被调用就一定真的进入前台，通知内容落后于真实曲名是可以接受的，
+     * 查到了再 `notify` 更新即可。
+     *
+     * [foregroundDeferred] 现在只影响"要不要展示真实曲名"（开机静默启动时先显示
+     * 占位文案），不再拦下 `startForeground` 本身——否则开机路径上任何一次
+     * `startForegroundService` 都会漏调并直接崩。
+     */
     private fun startForegroundWithType(id: Int, notification: Notification) {
-
-        if (foregroundDeferred) return
-
         runCatching {
             NotificationHelper.startForegroundWithMediaPlayback(this, id, notification)
         }.onFailure { AppLog.d(TAG, "进入前台失败: ${it.message}") }
     }
+
+    /** 用占位通知立即进入前台，避免 5 秒超时；真实曲名稍后由 [updateNotification] 补上。 */
+    private fun enterForegroundImmediately() {
+        val name = currentPlayingName
+            ?: LanguageUtils.getString(this, R.string.no_playing)
+        val notification = runCatching { buildNotification(name, isPlaying()) }
+            .onFailure { AppLog.d(TAG, "构建前台通知失败: ${it.message}") }
+            .getOrNull()
+            ?: buildFallbackNotification(name)
+        startForegroundWithType(NOTIFICATION_ID, notification)
+    }
+
+    /** 通知构建失败时的保底通知，保证 [startForeground] 一定能被调用。 */
+    private fun buildFallbackNotification(name: String): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(name)
+            .setSmallIcon(R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
 
     private fun refreshProgressDisplay() {
         val mp = mediaPlayer ?: return
@@ -1466,11 +1667,19 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         )
     }
 
+    /**
+     * 当前曲目时长（毫秒）。播放器拿不到时回退到条目自带的时长。
+     *
+     * 回退必须优先用 [currentPlayingBean] 而不是 `musicList[currentPlayingIndex]`：
+     * 队列会被 `setQueue` 整表替换，下标随时可能指向别的歌。
+     */
     private fun resolveDurationMs(): Long {
         val fromPlayer = runCatching { mediaPlayer?.duration ?: 0 }.getOrDefault(0)
         if (fromPlayer > 0) return fromPlayer.toLong()
-        val bean = musicList?.getOrNull(currentPlayingIndex)
-        return if (bean != null && bean.duration > 0) bean.duration * 1000L else 0L
+        val bean = currentPlayingBean
+            ?: musicList?.getOrNull(currentPlayingIndex)
+            ?: return 0L
+        return if (bean.duration > 0) bean.duration * 1000L else 0L
     }
 
     private fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
@@ -1511,12 +1720,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                     if (mp != null && mp.isPlaying) {
                         val current = mp.currentPosition
                         var duration = mp.duration
-                        if (duration <= 0) {
-                            val bean = musicList?.getOrNull(currentPlayingIndex)
-                            if (bean != null && bean.duration > 0) {
-                                duration = bean.duration * 1000
-                            }
-                        }
+                        if (duration <= 0) duration = resolveDurationMs().toInt()
                         if (appVisible) {
                             Intent(BROADCAST_PLAY_STATE).apply {
                                 putExtra(EXTRA_CURRENT_POSITION, current)
@@ -1526,7 +1730,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
                                 sendBroadcast(this)
                             }
                         }
-                        if (SpUtils.isVideoNotifyProgressEnabled(this@MusicPlayerService)) {
+                        if (notifyProgressToSession) {
                             mediaSessionManager.updatePlaybackState(
                                 PlaybackState.STATE_PLAYING, current.toLong(), 1.0f
                             )
@@ -1580,12 +1784,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     private fun broadcastProgressOnce() {
         mediaPlayer?.let { mp ->
             var dur = mp.duration
-            if (dur <= 0) {
-                val bean = musicList?.getOrNull(currentPlayingIndex)
-                if (bean != null && bean.duration > 0) {
-                    dur = bean.duration * 1000
-                }
-            }
+            if (dur <= 0) dur = resolveDurationMs().toInt()
             Intent(BROADCAST_PLAY_STATE).apply {
                 putExtra(EXTRA_CURRENT_POSITION, mp.currentPosition)
                 putExtra(EXTRA_DURATION, dur)
@@ -1686,16 +1885,17 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
     override fun onDestroy() {
         isServiceRunning = false
-        flushStatsBlocking()
-        super.onDestroy()
         stopProgressUpdates()
         mediaPlayer?.release()
         mediaPlayer = null
-        if (this::wakeLock.isInitialized && wakeLock.isHeld) wakeLock.release()
         if (this::wifiLock.isInitialized && wifiLock.isHeld) wifiLock.release()
         audioFocus.abandon()
         stopForeground(STOP_FOREGROUND_REMOVE)
         mediaSessionManager.release()
+        // 落盘不能在主线程做：onDestroy 跑在主线程，readText + JSON 解析 + fsync
+        // 在慢盘上足以触发 ANR。这里只提交任务，进程存活窗口内会完成。
+        AppExecutors.io.execute { flushStatsBlocking() }
+        super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1737,14 +1937,30 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         stopPlay()
     }
 
+    /**
+     * 锁屏/车机/手表拖进度条走这里。
+     *
+     * 与 [onStartCommand] 的 `ACTION_SEEK` 分支保持同一套保护：没 prepare 完就记账
+     * 让 [onPrepared] 补做，已 prepare 才真正 seek，并且夹到有效区间。
+     * 旧实现直接裸调 `seekTo`，在 Idle 态（例如刚 [onError] 重建播放器之后）
+     * 会抛 `IllegalStateException` 直接把服务进程崩掉。
+     */
     override fun onSeekToRequested(pos: Long) {
-        mediaPlayer?.seekTo(pos.toInt())
+        val mp = mediaPlayer ?: return
+        if (!isPrepared) {
+            pendingSeekPosition = pos.toInt()
+            return
+        }
+        val duration = runCatching { mp.duration }.getOrDefault(0).coerceAtLeast(0)
+        val safe = pos.coerceIn(0L, duration.toLong()).toInt()
+        runCatching { mp.seekTo(safe) }
+            .onFailure { AppLog.d(TAG, "seekTo($safe) 失败: ${it.message}") }
         val playing = isPlaying()
         mediaSessionManager.updatePlaybackState(
             if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-            pos,
+            safe.toLong(),
             if (playing) 1.0f else 0f
         )
-        tickNotificationLyric(pos)
+        tickNotificationLyric(safe.toLong())
     }
 }

@@ -1,0 +1,86 @@
+package com.tilixibiesi.bili
+
+import com.tilixibiesi.network.HttpUtils
+import com.tilixibiesi.util.AppLog
+
+/**
+ * 账号态查询（`/x/web-interface/nav`）的唯一实现。
+ *
+ * 之前这段逻辑在 [com.tilixibiesi.ui.page.MePage] 和 [BiliLoginHelper] 里各写了一遍，
+ * 行为已经漂移：MePage 区分 412、登录流程不区分；两边都没带 Referer；都没给
+ * [BiliRateLimit] 记账。现在统一到这里，两处共用同一份语义。
+ *
+ * 所有方法都是同步阻塞的，必须在后台线程调用。
+ */
+object BiliAuthApi {
+
+    private const val TAG = "BiliAuthApi"
+
+    const val NAV_API = "https://api.bilibili.com/x/web-interface/nav"
+
+    /** 接口层返回码。-101 未登录，-412/-799 风控，其它见 B 站文档。 */
+    const val CODE_OK = 0
+    const val CODE_NOT_LOGIN = -101
+    const val CODE_RATE_LIMITED = -412
+    const val CODE_FORBIDDEN = -799
+
+    /** 本地失败码：网络不通 / 被闸门拦下 / 解析失败，与 B 站业务码区分开。 */
+    const val CODE_NETWORK_ERROR = -1
+
+    data class NavResult(
+        val code: Int,
+        val uname: String?,
+        val face: String?,
+        val mid: Long
+    ) {
+        val isOk: Boolean get() = code == CODE_OK && !uname.isNullOrEmpty()
+    }
+
+    private const val TIMEOUT_MS = 8_000
+
+    /**
+     * 查询当前 Cookie 对应的账号。
+     *
+     * 限流窗口内直接返回 [CODE_RATE_LIMITED]，不发请求（[BiliRateLimit.guard]）。
+     * 收到 412/403 时顺手记账，这样界面上"限流中"的状态和真实请求行为一致。
+     */
+    fun nav(cookie: String): NavResult {
+        if (cookie.isEmpty()) return NavResult(CODE_NOT_LOGIN, null, null, 0L)
+        try {
+            BiliRateLimit.guard()
+        } catch (_: HttpUtils.RateLimitedException) {
+            return NavResult(CODE_RATE_LIMITED, null, null, 0L)
+        }
+        return try {
+            val json = HttpUtils.get(
+                NAV_API,
+                headers = mapOf("Cookie" to cookie),
+                connectTimeout = TIMEOUT_MS,
+                readTimeout = TIMEOUT_MS
+            )
+            val obj = org.json.JSONObject(json)
+            val code = obj.optInt("code", CODE_NETWORK_ERROR)
+            if (BiliRateLimit.isRateLimitCode(code)) BiliRateLimit.markLimited()
+            val data = obj.optJSONObject("data")
+            NavResult(
+                code = code,
+                uname = data?.optString("uname", "")?.takeIf { it.isNotEmpty() },
+                face = data?.optString("face", "")?.takeIf { it.isNotEmpty() },
+                mid = data?.optLong("mid", 0L) ?: 0L
+            )
+        } catch (e: HttpUtils.HttpStatusException) {
+            if (e.isRateLimited) {
+                BiliRateLimit.markLimited()
+                return NavResult(CODE_RATE_LIMITED, null, null, 0L)
+            }
+            AppLog.d(TAG, "查询账号态失败: HTTP ${e.code}")
+            NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+        } catch (e: Exception) {
+            AppLog.d(TAG, "查询账号态失败: ${e.message}")
+            NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+        }
+    }
+
+    /** 只要返回码。登录流程用它判断"能否结束登录"。 */
+    fun navCode(cookie: String): Int = nav(cookie).code
+}

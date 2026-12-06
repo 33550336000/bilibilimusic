@@ -15,8 +15,12 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            MusicPlayerService.startSilentlyFromBoot(context)
+        // 清单里注册了 BOOT_COMPLETED 与 QUICKBOOT_POWERON：部分国产 ROM 只发后者，
+        // 旧实现只判前者，等于那条注册永远无效。
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON" -> MusicPlayerService.startSilentlyFromBoot(context)
         }
     }
 }

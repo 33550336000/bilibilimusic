@@ -7,6 +7,7 @@ import com.tilixibiesi.bili.BiliLyricStore
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
@@ -28,7 +29,8 @@ class StorageDialogs(
     private val context: Context,
     private val inflater: LayoutInflater,
     private val fontColor: Int,
-    private val showDialog: (AlertDialog.Builder) -> AlertDialog
+    /** 同 [SettingsToggleDialogs]：只负责展示，不返回句柄。 */
+    private val showDialog: (AlertDialog.Builder) -> Unit
 ) {
 
     /**
@@ -107,12 +109,16 @@ class StorageDialogs(
                     .setPositiveButton(LanguageUtils.getString(context, R.string.delete)) { _, _ ->
                         file.delete()
                         BiliLyricStore.delete(actualName)
-                        BiliCoverLoader.localCoverFile(actualName).delete()
-                        BiliCoverLoader.invalidateCoverIndex()
                         files.removeAt(pos)
                         adapter.notifyDataSetChanged()
                         if (files.isEmpty()) {
                             ToastUtils.show(context, LanguageUtils.getString(context, R.string.toast_dir_empty))
+                        }
+                        // localCoverFile() 会触达封面目录索引（首次调用要 listFiles 整个目录），
+                        // 不能放在点击回调里同步做
+                        AppExecutors.io.execute {
+                            BiliCoverLoader.localCoverFile(actualName).delete()
+                            BiliCoverLoader.invalidateCoverIndex()
                         }
                     }
                     .setNegativeButton(LanguageUtils.getString(context, R.string.btn_cancel), null)

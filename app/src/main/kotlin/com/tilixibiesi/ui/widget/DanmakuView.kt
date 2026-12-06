@@ -335,9 +335,20 @@ class DanmakuView @JvmOverloads constructor(
     private fun fontRatio(item: DanmakuItem): Float =
         (item.fontSize / 25f).coerceIn(MIN_FONT_RATIO, MAX_FONT_RATIO)
 
-    private fun textSizePx(item: DanmakuItem): Float =
-        STANDARD_SIZE_SP * danmakuScale * fontRatio(item) *
-                resources.displayMetrics.scaledDensity
+    /**
+     * sp → px。
+     *
+     * `DisplayMetrics.scaledDensity` 已废弃（不再跟随所有场景的字体缩放更新），
+     * 官方替代是 `density * fontScale`，数值上等价。
+     */
+    private fun textSizePx(item: DanmakuItem): Float {
+        val metrics = resources.displayMetrics
+        return STANDARD_SIZE_SP * danmakuScale * fontRatio(item) *
+            (metrics.density * currentFontScale())
+    }
+
+    private fun currentFontScale(): Float =
+        resources.configuration.fontScale.takeIf { it > 0f } ?: 1f
 
     private fun pickScrollTrack(): Int {
         if (trackCount <= 0) return 0
@@ -398,8 +409,8 @@ class DanmakuView @JvmOverloads constructor(
             trackCount = 0
             return
         }
-        val density = resources.displayMetrics.scaledDensity
-        val standardPx = STANDARD_SIZE_SP * danmakuScale * density
+        val standardPx = STANDARD_SIZE_SP * danmakuScale *
+            (resources.displayMetrics.density * currentFontScale())
         val maxRatio = if (data.isEmpty()) {
             1f
         } else {

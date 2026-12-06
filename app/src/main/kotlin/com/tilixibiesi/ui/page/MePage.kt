@@ -1,6 +1,7 @@
 package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.R
+import com.tilixibiesi.bili.BiliAuthApi
 import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.bili.BiliLoginHelper
 import com.tilixibiesi.bili.BiliRateLimit
@@ -14,7 +15,6 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
-import org.json.JSONObject
 
 import android.app.AlertDialog
 import android.content.Context
@@ -25,8 +25,6 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * 主页面 4「我的」：B 站账号（扫码登录 / 头像 / 昵称）、播放足迹、缓存管理等入口。
@@ -175,35 +173,13 @@ class MePage(base: Context) : BasePage(base) {
         }
     }
 
-    private fun fetchNav(cookie: String): NavResult = try {        val conn = URL(NAV_API).openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.setRequestProperty("Cookie", cookie)
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-            val httpCode = conn.responseCode
-            when (httpCode) {
-                200 -> {
-                    val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                    val code = json.optInt("code", CODE_NETWORK_ERROR)
-                    val data = json.optJSONObject("data")
-                    NavResult(
-                        code,
-                        data?.optString("uname")?.takeIf { it.isNotEmpty() },
-                        data?.optString("face")?.takeIf { it.isNotEmpty() },
-                        data?.optLong("mid", 0L) ?: 0L
-                    )
-                }
-                412 -> NavResult(CODE_RATE_LIMITED, null, null, 0L)
-                else -> NavResult(CODE_NETWORK_ERROR, null, null, 0L)
-            }
-        } finally {
-            runCatching { conn.disconnect() }
-        }
-    } catch (_: Exception) {
-        AppLog.d(TAG, "拉取导航信息失败")
-        NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+    /**
+     * 账号态查询统一走 [BiliAuthApi]：那里带了 Referer、412 会记账、
+     * 并且区分"风控中"与"网络不通"。本页只负责呈现。
+     */
+    private fun fetchNav(cookie: String): NavResult {
+        val result = BiliAuthApi.nav(cookie)
+        return NavResult(result.code, result.uname, result.face, result.mid)
     }
 
     private fun showStatusChecking(clearDetail: Boolean) {

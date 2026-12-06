@@ -21,6 +21,7 @@ import com.tilixibiesi.ui.adapter.MusicAdapter
 import com.tilixibiesi.ui.widget.DanmakuView
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
@@ -120,7 +121,15 @@ class SearchPage(base: Context) : BasePage(base) {
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_search)
 
-        allMusicList = buildSourceList().toMutableList()
+        // 屏蔽词与搜索历史都要读 /sdcard 上的 JSON，预热到内存，
+        // 别让第一次过滤/弹历史时在 UI 线程读盘。
+        AppExecutors.io.execute {
+            blockedWords()
+            SearchHistoryStore.load()
+        }
+
+        // buildSourceList 会读 music.txt 并解析整份 JSON；先在后台建好再回主线程。
+        allMusicList = mutableListOf()
 
         searchResultList = mutableListOf()
 
@@ -130,9 +139,15 @@ class SearchPage(base: Context) : BasePage(base) {
         initFullscreenVideo()
         applySettings()
 
-        if (allMusicList.isEmpty()) {
-            Toast.makeText(this, R.string.music_list_empty, Toast.LENGTH_SHORT).show()
-            return
+        AppExecutors.io.execute {
+            val source = buildSourceList()
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                allMusicList = source.toMutableList()
+                if (allMusicList.isEmpty()) {
+                    Toast.makeText(this, R.string.music_list_empty, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -192,6 +207,7 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     override fun onDestroy() {
+        dismissDownloadLoading()
         runCatching { dismissSearchHistory() }
             .onFailure { AppLog.d("SearchPage", "销毁时关闭搜索历史失败: ${it.message}") }
         runCatching { BiliVideoPlayer.stopCurrentVideo() }
@@ -772,8 +788,14 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
+    /** 屏蔽词缓存：翻页时每页都会过滤一次，不能每次都读盘。 */
+    private var blockedWordsCache: Set<String>? = null
+
+    private fun blockedWords(): Set<String> =
+        blockedWordsCache ?: DataFileUtils.loadBlockedWords().also { blockedWordsCache = it }
+
     private fun filterBlockedVideos(videos: List<BiliVideo>): List<BiliVideo> {
-        val blockedWords = DataFileUtils.loadBlockedWords()
+        val blockedWords = blockedWords()
         if (blockedWords.isEmpty()) return videos
         return videos.filterNot { video ->
             blockedWords.any { word -> video.title.contains(word, ignoreCase = true) }
@@ -825,16 +847,31 @@ class SearchPage(base: Context) : BasePage(base) {
      * 勾选规则：视频最多选 1 个、音频最多选 1 个（互斥，选中新的自动取消旧的），
      * 字幕可以多选。只选字幕也允许——那就是"只下载字幕"。
      */
+    /**
+     * 下载质量对话框解析期间展示的 loading。
+     *
+     * 以前它是局部变量，只在三条成功/失败分支里 dismiss；用户中途退出页面时
+     * 没有任何销毁路径，会留下 WindowLeaked 并让已销毁的页面挂在 WindowManager 上。
+     */
+    private var downloadLoadingDialog: AlertDialog? = null
+
+    private fun dismissDownloadLoading() {
+        downloadLoadingDialog?.let { bestEffort { it.dismiss() } }
+        downloadLoadingDialog = null
+    }
+
     private fun doShowDownloadQualityDialog(video: BiliVideo, cookie: String) {
         val loading = DialogHelper.createLoadingDialog(
             this, LanguageUtils.getString(this@SearchPage, R.string.loading_fetch_quality)
         )
+        downloadLoadingDialog = loading
         loading.show()
         AppExecutors.io.execute {
             val detail = BiliSearchHelper.getVideoDetail(video.bvid, cookie)
             if (detail == null) {
                 handler.post {
-                    loading.dismiss()
+                    if (pageView == null) return@post
+                    dismissDownloadLoading()
                     ToastUtils.show(
                         this@SearchPage,
                         LanguageUtils.getString(this@SearchPage, R.string.video_info_fail)
@@ -846,7 +883,8 @@ class SearchPage(base: Context) : BasePage(base) {
             val fetched = fetchPlayUrlsAndSubtitles(detail, cookie)
             if (fetched == null) {
                 handler.post {
-                    loading.dismiss()
+                    if (pageView == null) return@post
+                    dismissDownloadLoading()
                     ToastUtils.show(
                         this@SearchPage,
                         LanguageUtils.getString(this@SearchPage, R.string.quality_fetch_fail)
@@ -856,7 +894,8 @@ class SearchPage(base: Context) : BasePage(base) {
             }
 
             handler.post {
-                loading.dismiss()
+                if (pageView == null) return@post
+                dismissDownloadLoading()
                 showQualityChoices(detail, fetched, cookie)
             }
         }

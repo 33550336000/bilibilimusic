@@ -75,6 +75,7 @@ object BiliLyricHelper {
 
     private fun fetchFromMusicLibrary(bvid: String, cid: Long, durationSec: Int, cookie: String): BiliLyric? {
         val musicId = try {
+            BiliRateLimit.guard()
             val json = HttpUtils.get(
                 "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
                 headersWithCookie(cookie),
@@ -88,12 +89,20 @@ object BiliLyricHelper {
                 ?.optJSONObject("bgm_info")
                 ?.optString("music_id", "")
                 ?.takeIf { it.isNotEmpty() }
+        } catch (_: HttpUtils.RateLimitedException) {
+            AppLog.d(TAG, "歌词查询已跳过（限流中）")
+            return null
+        } catch (e: HttpUtils.HttpStatusException) {
+            if (e.isRateLimited) BiliRateLimit.markLimited()
+            AppLog.d(TAG, "请求歌词 music_id 失败: HTTP ${e.code}")
+            null
         } catch (_: Exception) {
             AppLog.d(TAG, "请求歌词 music_id 失败")
             null
         } ?: return null
 
         val lyricUrl = try {
+            BiliRateLimit.guard()
             val json = HttpUtils.get(
                 "https://api.bilibili.com/x/copyright-music-publicity/bgm/detail?music_id=$musicId",
                 baseHeaders,
@@ -106,6 +115,10 @@ object BiliLyricHelper {
             obj.optJSONObject("data")
                 ?.optString("mv_lyric", "")
                 ?.takeIf { it.isNotEmpty() }
+        } catch (e: HttpUtils.HttpStatusException) {
+            if (e.isRateLimited) BiliRateLimit.markLimited()
+            AppLog.d(TAG, "请求 mv_lyric 失败: HTTP ${e.code}")
+            null
         } catch (_: Exception) {
             AppLog.d(TAG, "请求 mv_lyric 失败")
             null
@@ -119,6 +132,9 @@ object BiliLyricHelper {
                 readTimeout = TIMEOUT_MS
             )
             BiliDanmakuLoader.decodeBody(bytes)
+        } catch (e: HttpUtils.HttpStatusException) {
+            AppLog.d(TAG, "解码歌词响应失败: HTTP ${e.code}")
+            null
         } catch (_: Exception) {
             AppLog.d(TAG, "解码歌词响应失败")
             null
