@@ -253,6 +253,9 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
     /** 焦点被"延迟授予"时置位：收到 AUDIOFOCUS_GAIN 后续播。 */
     private var pendingResumeOnFocusGain = false
+
+    /** restorePlayState 是否已经跑过（两处调用点只允许生效一次）。 */
+    private var restoreDone = false
     private var currentPlayMode: SpUtils.PlayMode = SpUtils.PlayMode.SINGLE_LOOP
     private val random = Random()
     private var progressUpdateRunnable: Runnable? = null
@@ -395,19 +398,28 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         createNotificationChannel()
         mediaSessionManager.init(this, this)
 
-        // buildFullList 会读 /sdcard 上的收藏与本地列表并解析 JSON；onCreate 在主线程，
-        // 冷启动 + 外部存储慢时足以掉帧。队列先给空表，列表建好后再同步过来。
-        if (musicList.isNullOrEmpty()) {
-            syncQueue(emptyList())
-            AppExecutors.io.execute {
-                val full = buildFullList()
-                mainHandler.post { syncQueue(full) }
-            }
-        }
         currentPlayMode = SpUtils.PlayMode.entries.getOrNull(SpUtils.getPlayMode(this))
             ?: SpUtils.PlayMode.SINGLE_LOOP
         notifyProgressToSession = SpUtils.isVideoNotifyProgressEnabled(this)
-        restorePlayState()
+
+        // buildFullList 会读 /sdcard 上的收藏与本地列表并解析 JSON；onCreate 在主线程，
+        // 冷启 + 外部存储慢时足以掉帧，所以放后台建。
+        //
+        // 但 **restorePlayState() 必须等列表建好之后再跑**：它靠"上次的歌名能不能
+        // 在当前队列里找到"来决定恢复到什么状态。列表还是空表时它必然找不到，
+        // 于是走异步的"去收藏里查"分支——等收藏查到并回主线程时，队列早已被
+        // syncQueue(full) 填满，两者交错会把 currentPlayingBean / currentPlayingIndex
+        // 设成"有效但未播放"的中间态。界面据此认为有歌可播，一次媒体按键或
+        // 一次刷新就会真的开播。
+        val needRebuild = musicList.isNullOrEmpty()
+        if (needRebuild) syncQueue(emptyList())
+        AppExecutors.io.execute {
+            val full = if (needRebuild) buildFullList() else emptyList()
+            mainHandler.post {
+                if (needRebuild) syncQueue(full)
+                restorePlayState()
+            }
+        }
     }
 
     private fun mediaAudioAttributes(): AudioAttributes {
@@ -1810,7 +1822,18 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         updateNotification(name, isPlaying())
     }
 
+    /**
+     * 恢复"上次播到哪首"。
+     *
+     * 只恢复**暂停态**：把曲目与进度摆好，但绝不自动开播。
+     *
+     * 幂等：本方法会从两处被调用（onCreate 的异步列表就绪回调、以及无 action 的
+     * onStartCommand）。两处都会跑一次，如果不去重，第二次会把用户刚点开的歌
+     * 覆盖回"上次那首"。
+     */
     private fun restorePlayState() {
+        if (restoreDone) return
+        restoreDone = true
         val savedDisplayName = SpUtils.getCurrentMusicName(this)
         val list = musicList ?: return
         if (savedDisplayName.isNullOrEmpty()) {
@@ -1910,13 +1933,24 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         }.onFailure { AppLog.d(TAG, "任务移除后自拉起失败: ${it.message}") }
     }
 
+    /**
+     * 媒体按键/锁屏的"播放"。
+     *
+     * 只允许两种行为：**续播已暂停的那首**，或**重播已经选定的那首**。
+     * 原来的 `else -> playMusic(0)` 会在"队列刚被填好、但用户还没选歌"时
+     * 直接播第一首——这正是"打开应用就自己响"的来源之一：应用启动后队列由
+     * 后台线程填充，此时任何一个媒体事件（蓝牙回连、车机、耳机按键、系统的
+     * 媒体恢复）都会把"队列非空"误判成"用户要播放"。
+     */
     override fun onPlayRequested() {
         if (isPaused) {
             resumePlay()
-        } else if (!musicList.isNullOrEmpty()) {
-            val index = resolveCurrentIndex()
-            if (index != -1) playMusic(index) else playMusic(0)
+            return
         }
+        // 没有任何"已选定"的曲目时，不主动挑一首播
+        if (currentPlayingName == null) return
+        val index = resolveCurrentIndex()
+        if (index != -1) playMusic(index) else currentPlayingBean?.let { playMusicByBean(it) }
     }
 
     override fun onPauseRequested() {
