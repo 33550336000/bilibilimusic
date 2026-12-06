@@ -256,6 +256,17 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
 
     /** restorePlayState 是否已经跑过（两处调用点只允许生效一次）。 */
     private var restoreDone = false
+
+    /**
+     * 用户是否真的发起过播放。
+     *
+     * 启动时 [restorePlayState] 只会把"上次那首"摆成**暂停**态，
+     * 此时 [currentPlayingName] 已经有值、[resolveCurrentIndex] 也能返回有效下标，
+     * 但用户并没有要求播放。没有这道门，[onError] 的兜底分支
+     * （"重试当前曲目 / 换下一首"）会把"启动时播放器状态异常"误判成
+     * "播放失败"，进而 `playMusic()` 直接开播——这就是"打开应用自己响"。
+     */
+    private var userInitiatedPlayback = false
     private var currentPlayMode: SpUtils.PlayMode = SpUtils.PlayMode.SINGLE_LOOP
     private val random = Random()
     private var progressUpdateRunnable: Runnable? = null
@@ -721,6 +732,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     }
 
     private fun preparePlay(bean: MusicBean, position: Int): Int {
+        userInitiatedPlayback = true
         val gen = ++playGeneration
         isFileMode = false
         filePlayList = emptyList()
@@ -993,6 +1005,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     private fun rawNameOf(filePath: String): String = File(filePath).name
 
     private fun playFile(filePath: String, displayName: String?) {
+        userInitiatedPlayback = true
         resetBiliState()
         stopProgressUpdates()
         resetPlayState()
@@ -1289,6 +1302,15 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_ERROR, 0)
         sendPlayStateBroadcast(false, currentPlayingName ?: "")
 
+        // 没有任何"用户想播放"的意图时，这里只做状态复位，绝不自动挑歌开播。
+        // 冷启动时 MediaPlayer 处于 Idle 态，系统可能先回一个 -38(UNKNOWN)，
+        // 走下面的兜底逻辑就会把"启动"变成"播放"。
+        if (!userInitiatedPlayback) {
+            errorCount = 0
+            AppLog.d(TAG, "onError($what/$extra) 但用户未发起播放，本次忽略")
+            return true
+        }
+
         val bvid = biliUrls.currentBvid
         if (bvid != null) {
             val bean = currentMusicBean
@@ -1444,6 +1466,7 @@ class MusicPlayerService : Service(), MediaPlayer.OnPreparedListener,
     }
 
     private fun stopPlay() {
+        userInitiatedPlayback = false
         stopProgressUpdates()
         resetPlayState()
         resetBiliState()
