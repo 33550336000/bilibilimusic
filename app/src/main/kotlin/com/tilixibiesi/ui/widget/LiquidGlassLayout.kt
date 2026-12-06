@@ -14,7 +14,6 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -65,6 +64,32 @@ import kotlin.math.abs
  * 传感器在 [onDetachedFromWindow] 中注销，避免页面销毁后继续收数据。
  *
  * 是否启用由设置项「液态玻璃」控制；[isAvailable] 返回当前设备能否走着色器路径。
+ *
+ * ## ⚠️ 不建议再改这套渲染逻辑（包括"性能优化"）
+ * 这里记录的是**实测过的结论**，不是保守猜测。动手改之前请先读完：
+ *
+ * 1. **本类的瓶颈假设不成立。** "每帧每张卡各画一遍整块源"确实看着浪费，于是做过一版
+ *    同帧共享采样（一帧只画一次源，各卡从同一张快照里裁）。实测设备稳定 120 帧，
+ *    渲染从来不是瓶颈，这个优化的收益接近零，而它带来的三处回归是实打实的：
+ *    卡顿、背景重复绘制（同一张人物脸在每块玻璃里各复制一份）、画面定格在首帧。
+ * 2. **那些回归修起来不是"补一行"的量级。** 根因分散在递归保护（[captureDepth] 必须
+ *    包住 `src.draw()`，否则采样期间玻璃卡被整块跳过）、跨帧判据（按尺寸/滚动量算的
+ *    签名在内容变化时不变，快照会被无限复用）、共享位图生命周期（多卡共用，谁都不能
+ *    `recycle()`）。修掉这三处之后仍不如基线稳定，最终只有整体回退才收敛。
+ * 3. **共享采样有一个架构级前提，本项目不满足。** 它要求"卡片与 [backdropSource] 处于
+ *    同一坐标系"。而设置页/我的页的卡片挂在 [HorizontalPager] 的滚动内容里，
+ *    `backdropSource`（[MainPagerActivity.backgroundLayer]）却只覆盖当前一屏：
+ *    靠后的卡片算出来的取景框会指到快照之外（实测 y 到 4326，快照只有 933 高）。
+ *    在这种结构下共享采样算不出正确取景框，只能退化成"越界就回退自采样"——
+ *    那样优化等于没做，还多出一条只在部分卡片上出错的路径。
+ * 4. **所谓"白块""玻璃里没有文字"，多半是基线既有行为，不是新 bug。** 曾经花了很多轮
+ *    去追"第二张卡是白的"，最后发现是标定图接近纯白（`#F5F5FA`）+ `blurRadiusDp=5`
+ *    把网格糊没了。改到这里之前，先用高饱和、粗线条的标定图复现一次，
+ *    否则很容易把正常渲染当成 bug 去"修"。
+ *
+ * 因此：**不要再引入共享采样/全局快照一类的跨卡优化**；本类需要修改时，
+ * 保持"每卡自采样 + [backdropSignature] 复用"这条基线路径，改完必须在真机上
+ * 逐页（主页/歌单/设置/我的）对比滚动与转场，而不是只看编译通过。
  */
 class LiquidGlassLayout @JvmOverloads constructor(
     context: Context,
@@ -82,25 +107,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
         private const val CORNER_DP = 26f
         private const val BEVEL_DP = 18f
-
-        /**
-         * 同一帧内、同一采样源的卡片共享一份离屏采样。
-         *
-         * 设置页有 6 个卡片各自挂 OnPreDraw 采样父容器，此前每帧要分配并绘制
-         * 6 张 Bitmap；它们画的其实是同一块背景，只是取景偏移不同。
-         * 这里把"整块采样源"缓存一帧，各卡片统一从同一份缓存里裁。
-         *
-         * **按源分槽**：不同 Activity/页面的采样源不同，若共用一个槽位，
-         * 两个界面交替绘制时会不断把对方挤掉，每张卡都退化成重画整块源
-         * （比不优化还慢）。弱引用键保证界面销毁后槽位自然消失。
-         */
-        private val sharedFrames =
-            java.util.WeakHashMap<android.view.View, SharedBackdrop>()
-
-        private fun frameSlotFor(src: android.view.View): SharedBackdrop =
-            synchronized(sharedFrames) {
-                sharedFrames.getOrPut(src) { SharedBackdrop() }
-            }
 
         private const val TILT_SMOOTHING = 0.08f
         private const val TILT_DEADZONE = 0.02f
@@ -236,92 +242,7 @@ half4 main(float2 fragCoord) {
     return half4(half3(clamp(col, 0.0, 1.0) * mask), mask);
 }
 """
-    
-        /**
-         * 一帧内共享的采样源快照。
-         *
-         * `source` 用弱引用：这个对象挂在 companion（静态）上，直接持有 View 会
-         * 让已经销毁的界面整棵树无法回收（lint 的 StaticFieldLeak 报的就是这个）。
-         * 它唯一的用途是"判断本帧的采样源是不是同一个 View"，弱引用足够。
-         */
-        private class SharedBackdrop {
-            var sourceRef: java.lang.ref.WeakReference<android.view.View>? = null
-            var gen: Int = -1
-
-            /** 整块采样源（含 overlay）画好的快照，尺寸为源 × [DOWNSCALE] 缩小。 */
-            var bitmap: Bitmap? = null
-            var canvas: Canvas? = null
-            var widthAtCapture: Int = 0
-            var heightAtCapture: Int = 0
-
-            /** 当前快照属于哪个源。只比较身份，不阻止回收。 */
-            fun isFrom(src: android.view.View): Boolean = sourceRef?.get() === src
-
-            fun attach(src: android.view.View) {
-                sourceRef = java.lang.ref.WeakReference(src)
-            }
-
-            /**
-             * 共享快照作废（源变化、裁剪越界、显存回收）时放弃使用：
-             * 让调用方回退到自采样，避免整块玻璃变透明。
-             */
-            fun invalidate() {
-                sourceRef = null
-                gen = -1
-            }
-        }
-
-        /**
-         * 把 [src] 整块画进共享快照。只在"本帧还没有快照"或"源变了"时执行一次。
-         */
-        private fun captureShared(src: android.view.View, overlay: android.view.View?, gen: Int): Boolean {
-            val cache = frameSlotFor(src)
-            if (cache.bitmap != null && cache.isFrom(src) && cache.gen == gen) return true
-
-            val w = src.width
-            val h = src.height
-            if (w <= 0 || h <= 0) return false
-            val bw = (w / DOWNSCALE).coerceAtLeast(8)
-            val bh = (h / DOWNSCALE).coerceAtLeast(4)
-
-            var bmp = cache.bitmap
-            if (bmp == null || bmp.isRecycled || bw != cache.widthAtCapture || bh != cache.heightAtCapture) {
-                // 不要 recycle 旧位图：这个对象是静态共享的，别的卡片这一帧可能
-                // 还在读它，recycle 会让它们直接崩溃。交给 GC 回收即可。
-                bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                cache.bitmap = bmp
-                cache.canvas = Canvas(bmp)
-                cache.widthAtCapture = bw
-                cache.heightAtCapture = bh
-            }
-            val c = cache.canvas ?: return false
-            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            val saveCount = c.save()
-            c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
-
-            // 递归保护：src.draw() 会再次走到玻璃卡的 onDraw，此时靠
-            // captureDepth 让它们画"背面代理"而不是无限递归。
-            // 这一步原先写在 refreshBackdropIfNeeded 里，抽到本方法时漏掉了，
-            // 结果是采样期间玻璃卡被静默跳过（内容凭空消失），
-            // 且整块源每帧被重绘一次（120Hz 下直接卡死）。
-            captureDepth++
-            try {
-                src.draw(c)
-                if (overlay != null && overlay !== src && overlay.isShown) {
-                    overlay.draw(c)
-                }
-            } catch (_: Throwable) {
-                AppLog.d(TAG, "采样背景失败")
-            } finally {
-                captureDepth--
-                c.restoreToCount(saveCount)
-            }
-
-            cache.attach(src)
-            cache.gen = gen
-            return true
-        }
-}
+    }
 
     var backdropSource: View? = null
         set(value) {
@@ -492,11 +413,6 @@ half4 main(float2 fragCoord) {
     fun invalidateBackdrop() {
         lastSignature = Int.MIN_VALUE
         lastPreDrawSignature = Int.MIN_VALUE
-        // 背景/主题/布局变化时共享快照也必须作废，否则同帧内的其它卡片
-        // 会继续从旧的源快照里裁。只清当前采样源的槽位。
-        backdropSource?.let { src ->
-            synchronized(sharedFrames) { sharedFrames[src]?.invalidate() }
-        }
     }
 
     fun refreshBackdrop() {
@@ -807,30 +723,12 @@ half4 main(float2 fragCoord) {
     }
 
     /**
-     * 按需刷新离屏采样。
+     * 每张卡各自把 [backdropSource] 重画一次再裁出自己这块 —— **这是基线路径，不要改成共享采样**。
      *
-     * 采样源（父容器）在同一帧里对所有卡片是同一个东西，区别只在取景偏移。
-     * 所以不是"每张卡各画一遍源"，而是：
-     * 1. 每帧第一次调用时把**整块源**画进本源的共享槽位（一次离屏绘制）
-     * 2. 其余卡片直接从快照里裁自己那一小块（一次 Bitmap 拷贝）
-     *
-     * 旧实现对每张卡都 `src.draw(c)` 一遍，设置页 6 张卡 = 每帧 6 次整树绘制。
+     * 曾试过"一帧只画一次源、各卡共裁一份快照"，实测三处回归（卡顿 / 背景重复绘制 /
+     * 画面定格），且设置页的卡片与源不在同一坐标系，共享采样在那里必然错位。
+     * 详细原因见类注释「⚠️ 不建议再改这套渲染逻辑」一节。
      */
-    /**
-     * 当前所处的绘制轮次。
-     *
-     * 要求极其简单：**同一次 draw pass 内的所有卡片拿到同一个值，不同 pass 之间
-     * 一定不同**。
-     *
-     * 用 `ViewTreeObserver` 的 `OnDrawListener` 计数会引入额外回调；用反射读
-     * `ViewRootImpl.mFrameCount` 是隐藏 API，不适合长期维护。这里直接用
-     * `System.nanoTime()` 按一帧的时长切片：同一帧内的几次调用（微秒级）落在
-     * 同一个 8ms 片里，跨帧必然不同。
-     *
-     * 代价是极端情况下同一帧被切成两片（多画一次整块源），远好于"永远复用旧快照"。
-     */
-    private fun frameGeneration(): Int = (System.nanoTime() / 8_000_000L).toInt()
-
     private fun refreshBackdropIfNeeded(): Bitmap? {
         val src = backdropSource ?: return backdrop
         if (width <= 0 || height <= 0) return backdrop
@@ -841,20 +739,6 @@ half4 main(float2 fragCoord) {
 
         val bw = (width / DOWNSCALE).coerceAtLeast(8)
         val bh = (height / DOWNSCALE).coerceAtLeast(4)
-
-        // "同一帧"的判据。之前用 (宽度 shl 16) xor 高度 xor scrollY 拼了个伪帧号：
-        // 它在内容变化（滚动、背景图切换、文字重排）时不变，于是快照被无限复用——
-        // 表现为玻璃里永远停着第一次画的那一帧。
-        val gen = frameGeneration()
-        if (!captureShared(src, overlaySource, gen)) return backdrop
-
-        val shared = frameSlotFor(src)
-        val sharedBmp = shared.bitmap
-        if (sharedBmp == null || sharedBmp.isRecycled) {
-            shared.invalidate()
-            return backdrop
-        }
-
         var bmp = backdrop
         if (bmp == null || bmp.width != bw || bmp.height != bh || bmp.isRecycled) {
             bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
@@ -866,33 +750,40 @@ half4 main(float2 fragCoord) {
 
         getLocationInWindow(selfLoc)
         src.getLocationInWindow(srcLoc)
-        // 本卡片左上角在源坐标系里的位置（按 DOWNSCALE 缩放）
-        val offsetX = ((selfLoc[0] - srcLoc[0] - src.scrollX) / DOWNSCALE.toFloat())
-        val offsetY = ((selfLoc[1] - srcLoc[1] - src.scrollY) / DOWNSCALE.toFloat())
-        val srcRect = Rect(
-            offsetX.toInt(),
-            offsetY.toInt(),
-            offsetX.toInt() + bw,
-            offsetY.toInt() + bh
-        )
-        val dstRect = Rect(0, 0, bw, bh)
-        // 卡片位于源之外（例如已被滚出屏幕）时裁剪框会越界，这时放弃共享快照，
-        // 保持旧的一帧采样，不要画出一块空白。
-        val outOfBounds = srcRect.left < 0 || srcRect.top < 0 ||
-            srcRect.right > sharedBmp.width || srcRect.bottom > sharedBmp.height
-        if (outOfBounds) {
-            shared.invalidate()
-            return backdrop
-        }
         val saveCount = c.save()
+        c.clipRect(0, 0, bw, bh)
+        c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
+        c.translate(
+            (srcLoc[0] - selfLoc[0] - src.scrollX).toFloat(),
+            (srcLoc[1] - selfLoc[1] - src.scrollY).toFloat()
+        )
+
+        captureDepth++
         try {
-            c.drawBitmap(sharedBmp, srcRect, dstRect, null)
+            src.draw(c)
+
+            val overlay = overlaySource
+            if (overlay != null && overlay !== src && overlay.isShown) {
+                val saveOverlay = c.save()
+                overlay.getLocationInWindow(overlayLoc)
+                c.translate(
+                    (overlayLoc[0] - srcLoc[0] - overlay.scrollX).toFloat(),
+                    (overlayLoc[1] - srcLoc[1] - overlay.scrollY).toFloat()
+                )
+                try {
+                    overlay.draw(c)
+                } catch (_: Throwable) {
+                    AppLog.d(TAG, "采样 overlay 失败")
+                } finally {
+                    c.restoreToCount(saveOverlay)
+                }
+            }
         } catch (_: Throwable) {
-            AppLog.d(TAG, "裁剪共享采样失败")
+            AppLog.d(TAG, "采样背景失败")
         } finally {
+            captureDepth--
             c.restoreToCount(saveCount)
         }
-
         lastSignature = signature
         backdropGeneration++
         sampleAdaptiveLuma(bmp, signature)
