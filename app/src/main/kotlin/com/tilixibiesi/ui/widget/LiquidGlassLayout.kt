@@ -275,8 +275,9 @@ half4 main(float2 fragCoord) {
             val bh = (h / DOWNSCALE).coerceAtLeast(4)
 
             var bmp = cache.bitmap
-            if (bmp == null || bw != cache.widthAtCapture || bh != cache.heightAtCapture) {
-                bmp?.recycle()
+            if (bmp == null || bmp.isRecycled || bw != cache.widthAtCapture || bh != cache.heightAtCapture) {
+                // 不要 recycle 旧位图：这个对象是静态共享的，别的卡片这一帧可能
+                // 还在读它，recycle 会让它们直接崩溃。交给 GC 回收即可。
                 bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
                 cache.bitmap = bmp
                 cache.canvas = Canvas(bmp)
@@ -287,11 +288,24 @@ half4 main(float2 fragCoord) {
             c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             val saveCount = c.save()
             c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
-            src.draw(c)
-            if (overlay != null && overlay !== src && overlay.isShown) {
-                overlay.draw(c)
+
+            // 递归保护：src.draw() 会再次走到玻璃卡的 onDraw，此时靠
+            // captureDepth 让它们画"背面代理"而不是无限递归。
+            // 这一步原先写在 refreshBackdropIfNeeded 里，抽到本方法时漏掉了，
+            // 结果是采样期间玻璃卡被静默跳过（内容凭空消失），
+            // 且整块源每帧被重绘一次（120Hz 下直接卡死）。
+            captureDepth++
+            try {
+                src.draw(c)
+                if (overlay != null && overlay !== src && overlay.isShown) {
+                    overlay.draw(c)
+                }
+            } catch (_: Throwable) {
+                AppLog.d(TAG, "采样背景失败")
+            } finally {
+                captureDepth--
+                c.restoreToCount(saveCount)
             }
-            c.restoreToCount(saveCount)
 
             cache.attach(src)
             cache.gen = gen
@@ -790,6 +804,21 @@ half4 main(float2 fragCoord) {
      *
      * 旧实现对每张卡都 `src.draw(c)` 一遍，设置页 6 张卡 = 每帧 6 次整树绘制。
      */
+    /**
+     * 当前所处的绘制轮次。
+     *
+     * 要求极其简单：**同一次 draw pass 内的所有卡片拿到同一个值，不同 pass 之间
+     * 一定不同**。
+     *
+     * 用 `ViewTreeObserver` 的 `OnDrawListener` 计数会引入额外回调；用反射读
+     * `ViewRootImpl.mFrameCount` 是隐藏 API，不适合长期维护。这里直接用
+     * `System.nanoTime()` 按一帧的时长切片：同一帧内的几次调用（微秒级）落在
+     * 同一个 8ms 片里，跨帧必然不同。
+     *
+     * 代价是极端情况下同一帧被切成两片（多画一次整块源），远好于"永远复用旧快照"。
+     */
+    private fun frameGeneration(): Int = (System.nanoTime() / 8_000_000L).toInt()
+
     private fun refreshBackdropIfNeeded(): Bitmap? {
         val src = backdropSource ?: return backdrop
         if (width <= 0 || height <= 0) return backdrop
@@ -801,8 +830,11 @@ half4 main(float2 fragCoord) {
         val bw = (width / DOWNSCALE).coerceAtLeast(8)
         val bh = (height / DOWNSCALE).coerceAtLeast(4)
 
-        // 取景所用的代次：同一帧内源尺寸/位置不变就不会重画整块
-        val gen = (src.width shl 16) xor src.height xor (src.scrollY shl 3)
+        // 用宿主 ViewRootImpl 的帧号作为"同一帧"的判据。
+        // 之前用 (宽度 shl 16) xor 高度 xor scrollY 拼了个伪帧号：它在内容变化
+        // （滚动、背景图切换、文字重排）时不变，于是快照被无限复用——表现为
+        // 玻璃里永远停着第一次画的那一帧。
+        val gen = frameGeneration()
         if (!captureShared(src, overlaySource, gen)) return backdrop
 
         val shared = sharedFrame

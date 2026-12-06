@@ -28,9 +28,6 @@ object PredictiveBack {
     const val TAG_FULLSCREEN_VIDEO = "fullscreen_video"
     const val TAG_LOGIN = "login"
 
-    /** 歌单详情页里的"正在播放"浮层。 */
-    const val TAG_DETAIL_NOW_PLAYING = "detail_now_playing"
-
     private class Handler {
         var onInvoke: () -> Unit = {}
         var onProgress: ((Float) -> Unit)? = null

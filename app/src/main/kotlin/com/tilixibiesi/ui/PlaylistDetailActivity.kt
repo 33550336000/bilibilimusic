@@ -539,7 +539,6 @@ class PlaylistDetailActivity : BaseActivity() {
         playbackBar.refreshState()
         applyBackground()
         BackgroundHelper.setActive(bgHost, true)
-        registerPredictiveBack()
     }
 
     /**
@@ -581,28 +580,27 @@ class PlaylistDetailActivity : BaseActivity() {
     }
 
     /**
-     * 返回手势：先让"正在播放"页消费，消费不掉再退出本页。
+     * 返回手势的兜底路径（仅 30~32 会走到）。
      *
-     * 旧实现在 [onBackPressed] 里做这件事，但 targetSdk 33+ 注册了
-     * `OnBackInvokedCallback` 之后系统不再调用 `onBackPressed`，这段兜底实际
-     * 一直没生效（lint 的 GestureBackNavigation 报的就是这个）。现在与
-     * [MainPagerActivity] / [SearchPage] 一致，统一走 [PredictiveBack]。
+     * 33+ 的预测性返回由 [PlaybackBar] 里的 [com.tilixibiesi.ui.NowPlayingPage]
+     * 自己注册的 [PredictiveBack.TAG_NOW_PLAYING] 回调处理——它在本页"
+     * 正在播放"浮层可见时 `onInvoke` 消费掉手势，不可见时那个回调自己会
+     * `unregister`，于是手势自然落到系统默认行为（退出本页）。
      *
-     * 注意优先级：本页的"正在播放"页是盖在本页之上的浮层，所以要在
-     * [PredictiveBack.register] 的 onInvoke 里"消费掉就返回、不消费才交给默认"。
-     * 由于框架里没有"取消默认返回"的返回值通道，这里只负责消费：
-     * 未可见时不注册任何动作，交给系统默认行为。
+     * 这里**不要再注册新的 PRIORITY_DEFAULT 回调**：同一个 dispatcher 上挂两个
+     * 默认优先级回调会互相截断，表现为返回手势既不关浮层也不退页面，
+     * 预测性返回的进度动画也会消失。
      */
-    private fun registerPredictiveBack() {
-        PredictiveBack.register(
-            this,
-            PredictiveBack.TAG_DETAIL_NOW_PLAYING,
-            onInvoke = { if (!playbackBar.handleNowPlayingBack()) finish() }
-        )
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION", "GestureBackNavigation")
+    override fun onBackPressed() {
+        if (playbackBar.handleNowPlayingBack()) return
+        super.onBackPressed()
     }
 
     override fun onDestroy() {
-        PredictiveBack.clearAll(this)
+        // 不要在这里 clearAll：那会把播放条里 NowPlayingPage 注册的回调一起清掉。
+        // 本页自己不注册任何预测性返回回调（见 onBackPressed 的说明）。
         if (isDragging) stopDrag()
         playbackBar.release()
         BackgroundHelper.release(bgHost)
