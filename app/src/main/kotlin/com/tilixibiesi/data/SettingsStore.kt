@@ -2,6 +2,7 @@ package com.tilixibiesi.data
 
 import com.tilixibiesi.R
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.ContextUtils
@@ -38,7 +39,7 @@ object SettingsStore {
     fun settingsFile(): File = StoragePaths.resolveRead(SETTINGS_JSON_PATH_REL)
 
     fun deleteSettingsFile() {
-        runCatching { settingsFile().takeIf { it.exists() }?.delete() }
+        bestEffort { settingsFile().takeIf { it.exists() }?.delete() }
     }
 
     fun saveLanguage(langCode: String) {

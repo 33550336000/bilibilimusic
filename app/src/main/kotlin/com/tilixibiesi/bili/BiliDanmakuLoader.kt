@@ -2,6 +2,7 @@ package com.tilixibiesi.bili
 
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -29,12 +30,12 @@ object BiliDanmakuLoader {
             cancelled = true
             val c = conn
             conn = null
-            runCatching { c?.disconnect() }
+            bestEffort { c?.disconnect() }
         }
 
         internal fun bind(c: HttpURLConnection) {
             conn = c
-            if (cancelled) runCatching { c.disconnect() }
+            if (cancelled) bestEffort { c.disconnect() }
         }
     }
 

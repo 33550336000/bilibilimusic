@@ -3,6 +3,7 @@ package com.tilixibiesi.ui.page
 import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.ui.LocalizedViewFactory
 import com.tilixibiesi.util.ViewUtils
+import com.tilixibiesi.util.bestEffort
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -112,7 +113,7 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
     }
 
     fun unregisterPageReceiver(receiver: BroadcastReceiver) {
-        runCatching { activity.unregisterReceiver(receiver) }
+        bestEffort { activity.unregisterReceiver(receiver) }
         receivers.remove(receiver)
     }
 
@@ -126,6 +127,9 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
     open fun onResume() {}
     open fun onPause() {}
     open fun onDestroy() {
+        // 页面销毁后队列里的 post/postDelayed 回调仍持有本页并操作 View，
+        // 必须清空。子类在 super.onDestroy() 之前的清理不受影响。
+        mainHandler.removeCallbacksAndMessages(null)
         receivers.toList().forEach { unregisterPageReceiver(it) }
     }
 

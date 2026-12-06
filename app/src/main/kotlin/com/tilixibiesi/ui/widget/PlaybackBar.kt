@@ -10,6 +10,7 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.NowPlayingPage
 import com.tilixibiesi.ui.SongDetailDialogs
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.PlayTimer
@@ -49,7 +50,8 @@ import android.widget.TextView
 class PlaybackBar(
     private val activity: Activity,
     private val host: Host,
-    private val dialogFactory: (AlertDialog.Builder) -> AlertDialog
+    /** 只负责展示对话框；返回值不对外暴露，避免每个调用点都产生"未使用"噪音。 */
+    private val dialogFactory: (AlertDialog.Builder) -> Unit
 ) {
 
     /**
@@ -112,7 +114,10 @@ class PlaybackBar(
     private lateinit var btnDetail: Button
     private lateinit var seekBar: SeekBar
 
-    private val songDetailDialogs = SongDetailDialogs(activity) { dialogFactory(it) }
+    private val songDetailDialogs = SongDetailDialogs(activity) {
+        val dialog = DialogHelper.createStyledDialog(activity, it)
+        dialog
+    }
 
     /**
      * 「正在播放」全屏页，由播放条统一持有。
@@ -263,7 +268,8 @@ class PlaybackBar(
     fun release() {
         if (!bound) return
         songDetailDialogs.dismiss()
-        playTimer.cancel()
+        // 页面销毁时的清理不该弹"已取消定时"
+        playTimer.cancel(notify = false)
         nowPlayingPage?.release()
         nowPlayingPage = null
         syncedBean = null

@@ -71,10 +71,6 @@ object PrefsManager {
     private fun switchRecordFile(context: Context): File =
         File(context.filesDir, SWITCH_RECORD_FILE_NAME)
 
-    /** 存储根是否被用户改到了默认根以外。清理逻辑据此决定要不要保住那条记录。 */
-    internal fun hasCustomRoot(context: Context): Boolean =
-        resolveRoot(context.applicationContext) != StoragePaths.MAIN_ROOT
-
     fun main(): Prefs = mainPrefs ?: error("PrefsManager 尚未初始化，请先在 Application 中调用 init()")
 
     fun language(): Prefs =

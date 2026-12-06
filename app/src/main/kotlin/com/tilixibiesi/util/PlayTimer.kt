@@ -6,6 +6,7 @@ import com.tilixibiesi.data.LanguageUtils
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 class PlayTimer(
     private val context: Context,
@@ -14,23 +15,29 @@ class PlayTimer(
 
     private val handler = Handler(Looper.getMainLooper())
     private var runnable: Runnable? = null
-    private var endTimeMs = 0L
+
+    /**
+     * 用 [SystemClock.elapsedRealtime] 而不是墙上时钟：用户改系统时间或 NTP 校时
+     * 会让 `currentTimeMillis` 跳变，定时器会提前或延后触发。
+     */
+    private var endElapsedMs = 0L
     private var running = false
 
     fun start(seconds: Int) {
-        cancel()
+        // start() 里先 cancel 一次是"替换已有定时"，不该再吼一句"已取消"
+        cancel(notify = false)
         running = true
-        endTimeMs = System.currentTimeMillis() + seconds * 1000L
+        endElapsedMs = SystemClock.elapsedRealtime() + seconds * 1000L
         ToastUtils.show(
             context,
             LanguageUtils.getString(context, R.string.timer_start, formatDuration(seconds))
         )
         runnable = object : Runnable {
             override fun run() {
-                if (System.currentTimeMillis() >= endTimeMs) {
+                if (SystemClock.elapsedRealtime() >= endElapsedMs) {
                     onTimeout()
                     ToastUtils.show(context, LanguageUtils.getString(context, R.string.timer_end))
-                    cancel()
+                    cancel(notify = false)
                 } else {
                     handler.postDelayed(this, 1000L)
                 }
@@ -39,12 +46,18 @@ class PlayTimer(
         handler.post(runnable!!)
     }
 
-    fun cancel() {
+    /**
+     * 取消定时。
+     *
+     * @param notify 是否提示"已取消"。`start()` 内部的替换、到期自动结束、
+     *   页面销毁时的清理都不该弹这句。
+     */
+    fun cancel(notify: Boolean = true) {
         runnable?.let { handler.removeCallbacks(it) }
         runnable = null
         if (running) {
-            ToastUtils.show(context, LanguageUtils.getString(context, R.string.timer_cancel))
             running = false
+            if (notify) ToastUtils.show(context, LanguageUtils.getString(context, R.string.timer_cancel))
         }
     }
 

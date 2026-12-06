@@ -6,6 +6,7 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.NotificationHelper
 import com.tilixibiesi.util.VideoPlaybackController
 
@@ -198,7 +199,7 @@ class VideoPlaybackService : Service() {
         durationMs: Long = 0
     ) {
         val session = mediaSession ?: return
-        runCatching {
+        bestEffort {
             val effectiveDuration = if (isProgressEnabled()) durationMs else 0L
 
             if (effectiveDuration > 0 && sessionLastDuration != effectiveDuration) {
@@ -407,7 +408,7 @@ class VideoPlaybackService : Service() {
 
     private fun pushNotification(title: String, subtitle: String, playing: Boolean) {
         ensureMediaSession()
-        runCatching {
+        bestEffort {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .notify(NOTIFICATION_ID, buildNotification(title, subtitle, playing))
         }
@@ -419,7 +420,7 @@ class VideoPlaybackService : Service() {
         currentSubtitle = ""
         currentLyric = null
         releaseMediaSession()
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        bestEffort { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 

@@ -30,6 +30,23 @@ class SelectMusicActivity : BaseActivity() {
 
         const val EXTRA_PLAYLIST_ID = "playlist_id"
         const val EXTRA_SELECTED_MUSIC = "selected_music_list"
+
+        /**
+         * 从 `onActivityResult` 的 Intent 里取出用户选中的曲目。
+         *
+         * `getSerializableExtra(String)` 在 API 33 起废弃（不安全转型），
+         * 33+ 用带 Class 的重载，低版本就地抑制。
+         */
+        @Suppress("DEPRECATION", "UNCHECKED_CAST")
+        fun readSelectedMusic(intent: Intent?): List<MusicBean> {
+            if (intent == null) return emptyList()
+            val raw = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                intent.getSerializableExtra(EXTRA_SELECTED_MUSIC, ArrayList::class.java)
+            } else {
+                intent.getSerializableExtra(EXTRA_SELECTED_MUSIC)
+            }
+            return (raw as? List<MusicBean>).orEmpty()
+        }
     }
 
     private lateinit var allMusicList: MutableList<MusicBean>
@@ -87,6 +104,8 @@ class SelectMusicActivity : BaseActivity() {
                 return@setOnClickListener
             }
             val selectedList = selectedPositions.map { filteredList[it] }.toList()
+            // MusicBean 实现了 Serializable，结果需要用 ArrayList 承载（Intent 只认
+            // 具体的集合实现类）；接收端见 [readSelectedMusic]
             val resultIntent = Intent().apply {
                 putExtra(EXTRA_SELECTED_MUSIC, ArrayList(selectedList))
             }

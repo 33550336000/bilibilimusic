@@ -14,6 +14,7 @@ import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.widget.SquareLayout
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.PredictiveBack
@@ -729,6 +730,6 @@ class NowPlayingPage(
 
         PredictiveBack.unregister(activity, PredictiveBack.TAG_NOW_PLAYING)
         handler.removeCallbacksAndMessages(null)
-        runCatching { (root.parent as? ViewGroup)?.removeView(root) }
+        bestEffort { (root.parent as? ViewGroup)?.removeView(root) }
     }
 }

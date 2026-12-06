@@ -65,6 +65,16 @@ object PlaybackStatsWriter {
         val today = LocalDate.now().toString()
         if (today == activeDate) return
 
+        // 跨天前先把旧日快照落盘：直接 clear() 会丢掉最后一次 flush 以来
+        // （最多 MIN_FLUSH_INTERVAL_MS，且当天还没 load 完时更多）的播放秒数，
+        // 而零点前后连续播放正是最典型的场景。
+        if (dirty && todayTotals.isNotEmpty()) {
+            val snapshot = LinkedHashMap(todayTotals)
+            val date = activeDate
+            AppExecutors.io.execute { writeShard(date, snapshot) }
+            dirty = false
+        }
+
         activeDate = today
         todayTotals.clear()
         todayLoaded = false

@@ -1,6 +1,7 @@
 package com.tilixibiesi.data
 
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 
 import android.app.Application
@@ -11,24 +12,51 @@ import android.os.Looper
 import java.io.File
 import java.nio.file.Files
 
+/**
+ * 回收登录 WebView 留下的持久化垃圾。
+ *
+ * ## 它服务的场景
+ * 「我的」页扫码登录会开一个一次性 WebView：拿到 Cookie 后就 `destroy()`。
+ * 但 WebView 内核在 App 私有目录里留的东西不会随 `destroy()` 消失：
+ * - `app_webview/` 目录：Cookie / LocalStorage / Web Data / GPUCache，以及
+ *   `metrics/`、`prefs/` —— 内核进程**在 App 退到后台后仍会继续写**，只增不减
+ * - `app_textures/`、`app_tmpdir…`：纹理与临时目录
+ * - `databases/webview.db`、`webviewCache.db`
+ *
+ * 所以这个类做两件事：回收这些垃圾，以及在登录流程结束后抹掉凭据残留。
+ *
+ * ## 清理节奏（这段逻辑本身是对的，别改）
+ * `destroy()` 之后内核可能还在写，单次删不干净，因此采用
+ * "800ms 起跑 → 每 3 秒一轮 → 最多 24 轮（约 72 秒）→ 连续 4 轮没东西可删就提前收工"。
+ *
+ * ## 删除范围（白名单，不是整个 dataDir）
+ * 早期实现遍历 `dataDir` 全部子项递归删除，只对 `files/` 做了例外。那种写法
+ * 的安全性依赖"目录里恰好没有宝贵数据"，而不是"逻辑上不会碰宝贵数据"：
+ * `code_cache/`（ART 的 JIT/AOT 输出）被整目录删除、`databases/` 与 `no_backup/`
+ * 无差别清空，将来任何功能只要把私有数据放进这些目录，就会在**每个冷启动**被静默抹掉。
+ * 现在只删下面这张显式白名单里的东西，`files/` 一律不碰。
+ */
 object WebViewMetricsCleaner {
 
     private const val TAG = "WebViewMetricsCleaner"
 
-    private const val FILES_DIR = "files"
-
-    /*
-     * 清理节奏的取值理由：
-     * WebView 的内核进程在 App 退到后台后还会继续写各自的 metrics/prefs 目录，
-     * 过早删除会被它重新写出来，所以采用"短间隔、多轮次、连续空转就停"的轮询：
-     * - FIRST_DELAY_MS 800ms：等 WebView 先写完第一波
-     * - INTERVAL_MS 3s + MAX_ROUNDS 24：最长盯 72 秒左右
-     * - IDLE_ROUNDS 4：连续 4 轮没东西可删就认为写完了，提前收工
-     */
     private const val INTERVAL_MS = 3_000L
     private const val MAX_ROUNDS = 24
     private const val IDLE_ROUNDS = 4
     private const val FIRST_DELAY_MS = 800L
+
+    /**
+     * 允许删除的顶层目录名。
+     *
+     * - `app_webview`/`app_textures`：WebView 内核自己的数据目录
+     * - `app_tmpdir` 开头：内核临时目录（不同 ROM 命名略有差异，见 [isTempDir]）
+     *
+     * 这里**故意**不包含 `files`、`databases`、`no_backup`、`code_cache`、`cache`：
+     * 它们属于应用自身数据，清理 WebView 不应该顺手处理。
+     */
+    private val DIR_WHITELIST = setOf("app_webview", "app_textures")
+
+    private val DB_WHITELIST = setOf("webview.db", "webviewCache.db")
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -71,7 +99,7 @@ object WebViewMetricsCleaner {
     fun purge(context: Context): Boolean {
         return try {
             val app = context.applicationContext
-            var deleted = aggressiveDelete(app, File(app.applicationInfo.dataDir))
+            var deleted = purgeDataDir(app, File(app.applicationInfo.dataDir))
             if (purgeDeviceProtected(app)) deleted = true
             deleted
         } catch (_: Exception) {
@@ -86,43 +114,52 @@ object WebViewMetricsCleaner {
         for (dir in arrayOf(deContext.cacheDir, deContext.codeCacheDir)) {
             val children = dir?.listFiles() ?: continue
             for (child in children) {
+                // 只清理 WebView 自己的产物，别把整个 cache/code_cache 清空
+                if (!isWebViewArtifact(child.name)) continue
                 if (deleteNode(child)) deleted = true
             }
         }
         return deleted
     }
 
-    private fun aggressiveDelete(context: Context, dataDir: File): Boolean {
+    /** 按白名单清理 `dataDir` 下的 WebView 产物。 */
+    private fun purgeDataDir(context: Context, dataDir: File): Boolean {
         val children = dataDir.listFiles() ?: return false
         var deleted = false
-        val customRoot = PrefsManager.hasCustomRoot(context)
         for (child in children) {
             if (isSymlink(child)) continue
-            if (child.name == FILES_DIR && customRoot) {
-                if (sweepFilesDir(child)) deleted = true
-                continue
+            when {
+                child.isDirectory && isWebViewDir(child.name) -> {
+                    if (deleteNode(child)) deleted = true
+                }
+                child.name == "databases" -> {
+                    // databases/ 里只有 webview 相关的几个库是本次要清的
+                    if (purgeWebViewDatabases(child)) deleted = true
+                }
             }
-            if (deleteNode(child)) deleted = true
         }
         return deleted
     }
 
-    /**
-     * 只在用户**自定义过**存储根时才走这里：`files/` 里只有那条标记
-     * （[PrefsManager.SWITCH_RECORD_FILE_NAME]）需要保住。
-     *
-     * 标记一旦被删，下次启动会回落到默认根 `/sdcard/.Path`——用户会觉得数据凭空消失。
-     * 默认根或从未换过根时 `files/` 里没有值得保留的东西，直接整目录删。
-     */
-    private fun sweepFilesDir(dir: File): Boolean {
-        val files = dir.listFiles() ?: return false
+    private fun purgeWebViewDatabases(dir: File): Boolean {
         var deleted = false
-        for (f in files) {
-            if (f.name == PrefsManager.SWITCH_RECORD_FILE_NAME) continue
-            if (deleteNode(f)) deleted = true
+        val files = dir.listFiles() ?: return false
+        for (file in files) {
+            if (file.name !in DB_WHITELIST) continue
+            if (deleteNode(file)) deleted = true
         }
         return deleted
     }
+
+    private fun isWebViewDir(name: String): Boolean =
+        name in DIR_WHITELIST || isTempDir(name)
+
+    /** `app_tmpdir`、`app_tmpdir-1`、`app_tmpdir.xxx` 都算 WebView 的临时目录。 */
+    private fun isTempDir(name: String): Boolean =
+        name == "app_tmpdir" || name.startsWith("app_tmpdir-") || name.startsWith("app_tmpdir.")
+
+    private fun isWebViewArtifact(name: String): Boolean =
+        name in DIR_WHITELIST || name in DB_WHITELIST || isTempDir(name)
 
     private fun deleteNode(node: File): Boolean {
         if (!node.exists()) return false
@@ -141,13 +178,23 @@ object WebViewMetricsCleaner {
             false
         }
 
+    /**
+     * 登录流程结束后立即清一次（不等后台轮询）。
+     *
+     * 这次调用的价值在于"抹掉凭据残留"：Cookie 虽然由
+     * [android.webkit.CookieManager.removeAllCookies] 负责，但内核的
+     * `app_webview/` 里还会留下 LocalStorage / Web Data 等其它痕迹。
+     */
     fun purgeWebViewArtifacts(context: Context) {
         try {
             val app = context.applicationContext
             val dataDir = File(app.applicationInfo.dataDir)
-            runCatching { aggressiveDelete(app, dataDir) }
-            runCatching { app.deleteDatabase("webview.db") }
-            runCatching { app.deleteDatabase("webviewCache.db") }
-        } catch (e: Exception) { AppLog.d(TAG, "清理缓存目录失败: ${e.message}") }
+            bestEffort { purgeDataDir(app, dataDir) }
+            for (db in DB_WHITELIST) {
+                bestEffort { app.deleteDatabase(db) }
+            }
+        } catch (e: Exception) {
+            AppLog.d(TAG, "清理缓存目录失败: ${e.message}")
+        }
     }
 }

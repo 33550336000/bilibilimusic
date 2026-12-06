@@ -16,7 +16,9 @@ import android.widget.Button
 
 class SettingsToggleDialogs(
     private val context: Context,
-    private val showDialog: (AlertDialog.Builder) -> AlertDialog,
+    /** 展示一个已装配好的对话框。返回值刻意不暴露：调用方几乎都不需要它，
+     *  暴露出来只会让 7 处调用点各自产生"返回值未使用"的噪音。 */
+    private val showDialog: (AlertDialog.Builder) -> Unit,
     private val onSearchModeChanged: () -> Unit,
     private val onSearchBtnStyleChanged: () -> Unit
 ) {

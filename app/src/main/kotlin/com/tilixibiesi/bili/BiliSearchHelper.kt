@@ -5,6 +5,7 @@ import com.tilixibiesi.util.AppLog
 import org.json.JSONObject
 
 import android.text.Html
+import android.util.LruCache
 
 import java.net.URLEncoder
 
@@ -12,19 +13,29 @@ import java.net.URLEncoder
  * B 站 Web 接口的读取封装：搜索、视频详情、播放地址。
  *
  * 接口本身是公开的 `api.bilibili.com`，但有两道坎：
- * 1. **风控**：必须带 Referer/UA，高频请求会返回 412。失败一律交给
- *    [BiliRateLimit] 记账，进入限流状态后调用方会跳过请求直接用缓存。
+ * 1. **风控**：必须带 Referer/UA，高频请求会返回 412。所有请求发出前先过
+ *    [BiliRateLimit.guard]，被限流就立刻放弃（不再打请求）；失败按真实状态码
+ *    或业务 code 记账。
  * 2. **地址形态不统一**：`pic`/`durl`/`baseUrl` 里可能是 `//` 开头的协议相对地址、
  *    可能是 `http://`、可能带 `@480w.webp` 缩放后缀，统一走 [BiliUrls] 规整。
  *
  * 所有方法都是同步阻塞的，必须在后台线程调用。
  * 未登录也能搜到视频，但拿不到高清晰度播放地址（只能拿到 360P）。
+ *
+ * ## 解析策略
+ * 一律用 `opt*` 取值：服务端会把某些分支里的字段整个省掉（`data` 缺失、`result`
+ * 为 null、`owner` 为 null），用 `get*` 会让"服务端少给一个字段"变成"整页搜索失败"。
+ * 只有真正必需的字段（`bvid`、`cid`）做判空后 `continue`/返回 null。
  */
 object BiliSearchHelper {
     private const val TAG = "BiliSearchHelper"
     private const val AUDIO_RESOLVE_TIMEOUT_MS = 8_000
 
-    private val cidCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val CID_CACHE_CAPACITY = 512
+
+    /** cid 一经确定就不会变，但收藏多了会无限增长，所以给了容量上限。 */
+    private val cidCache = object : LruCache<String, Long>(CID_CACHE_CAPACITY) {}
+
     data class VideoDetail(
         val bvid: String,
         val cid: Long,
@@ -43,7 +54,6 @@ object BiliSearchHelper {
     )
 
     data class PlayUrlResult(
-        val directUrl: String,
         val videoQualities: List<QualityOption>,
         val audioQualities: List<QualityOption>
     )
@@ -57,20 +67,27 @@ object BiliSearchHelper {
     private fun cleanHtml(text: String): String =
         Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
 
+    private fun headersOf(cookie: String): Map<String, String> =
+        if (cookie.isEmpty()) emptyMap() else mapOf("Cookie" to cookie)
+
     fun resolveCid(bvid: String, cookie: String = ""): Long? {
-        cidCache[bvid]?.let { return it }
+        cidCache.get(bvid)?.let { return it }
+        val url = "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
         return try {
+            BiliRateLimit.guard()
             val json = HttpUtils.get(
-                "https://api.bilibili.com/x/web-interface/view?bvid=$bvid",
-                if (cookie.isNotEmpty()) mapOf("Cookie" to cookie) else emptyMap(),
+                url,
+                headersOf(cookie),
                 connectTimeout = AUDIO_RESOLVE_TIMEOUT_MS,
                 readTimeout = AUDIO_RESOLVE_TIMEOUT_MS
             )
             val obj = JSONObject(json)
-            val code = obj.optInt("code")
-            if (code != 0) return null
+            if (obj.optInt("code") != 0) return null
             val cid = obj.optJSONObject("data")?.optLong("cid", 0L) ?: 0L
-            if (cid <= 0L) null else cid.also { cidCache[bvid] = it }
+            if (cid <= 0L) null else cid.also { cidCache.put(bvid, it) }
+        } catch (e: HttpUtils.HttpStatusException) {
+            noteHttpFailure("获取 cid", e)
+            null
         } catch (e: Exception) {
             AppLog.d(TAG, "获取 cid 失败: ${e.message}")
             null
@@ -83,8 +100,9 @@ object BiliSearchHelper {
         preferredId: Int = BiliAudioQuality.DEFAULT.id
     ): List<String> {
         val cid = resolveCid(bvid, cookie) ?: return emptyList()
-        val headers = if (cookie.isNotEmpty()) mapOf("Cookie" to cookie) else emptyMap()
+        val headers = headersOf(cookie)
         val dashUrls = try {
+            BiliRateLimit.guard()
             val json = HttpUtils.getWithRetry(
                 "https://api.bilibili.com/x/player/playurl" +
                     "?bvid=$bvid&cid=$cid&qn=16&fnval=16&fnver=0&fourk=0&otype=json",
@@ -94,8 +112,7 @@ object BiliSearchHelper {
                 readTimeout = AUDIO_RESOLVE_TIMEOUT_MS
             )
             val obj = JSONObject(json)
-            val code = obj.optInt("code")
-            if (code != 0) emptyList()
+            if (obj.optInt("code") != 0) emptyList()
             else {
                 val audios = obj.optJSONObject("data")
                     ?.optJSONObject("dash")
@@ -104,7 +121,7 @@ object BiliSearchHelper {
                 else {
                     val byId = LinkedHashMap<Int, MutableList<String>>()
                     for (i in 0 until audios.length()) {
-                        val a = audios.getJSONObject(i)
+                        val a = audios.optJSONObject(i) ?: continue
                         val id = a.optInt("id", 0)
                         val base = a.optString("baseUrl", "")
                         if (id == 0 || base.isEmpty() || byId.containsKey(id)) continue
@@ -131,6 +148,7 @@ object BiliSearchHelper {
         if (dashUrls.isNotEmpty()) return dashUrls.distinct()
 
         return try {
+            BiliRateLimit.guard()
             val json = HttpUtils.get(
                 "https://api.bilibili.com/x/player/playurl" +
                     "?bvid=$bvid&cid=$cid&qn=16&fnval=1&fnver=0&fourk=0&otype=json",
@@ -139,10 +157,10 @@ object BiliSearchHelper {
                 readTimeout = AUDIO_RESOLVE_TIMEOUT_MS
             )
             val obj = JSONObject(json)
-            val code = obj.optInt("code")
             val durl = obj.optJSONObject("data")?.optJSONArray("durl")
-            if (code == 0 && durl != null && durl.length() > 0) {
-                listOf(normalizeUrl(durl.getJSONObject(0).getString("url")))
+            if (obj.optInt("code") == 0 && durl != null && durl.length() > 0) {
+                listOf(normalizeUrl(durl.optJSONObject(0)?.optString("url", "").orEmpty()))
+                    .filter { it.isNotEmpty() }
             } else emptyList()
         } catch (e: Exception) {
             AppLog.d(TAG, "解析 durl 播放地址失败: ${e.message}")
@@ -152,15 +170,31 @@ object BiliSearchHelper {
 
     private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
+    private fun noteHttpFailure(name: String, e: HttpUtils.HttpStatusException): Boolean {
+        if (e.isRateLimited) {
+            BiliRateLimit.markLimited()
+            AppLog.d(TAG, "$name 被风控（HTTP ${e.code}）")
+            return true
+        }
+        AppLog.d(TAG, "$name 失败: HTTP ${e.code}")
+        return false
+    }
+
     fun searchVideosPage(
         keyword: String,
         page: Int = 1,
         cookie: String = ""
     ): SearchResult {
         val encoded = URLEncoder.encode(keyword, "UTF-8")
-        val url = "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=$page&page_size=20"
+        val url = "https://api.bilibili.com/x/web-interface/search/type" +
+            "?search_type=video&keyword=$encoded&page=$page&page_size=20"
+        val headers = headersOf(cookie)
+        try {
+            BiliRateLimit.guard()
+        } catch (_: HttpUtils.RateLimitedException) {
+            return SearchResult(emptyList(), false, BiliAuthApi.CODE_RATE_LIMITED)
+        }
         return try {
-            val headers = if (cookie.isNotEmpty()) mapOf("Cookie" to cookie) else emptyMap()
             val json = HttpUtils.getWithRetry(url, headers)
             val obj = JSONObject(json)
             val code = obj.optInt("code", -1)
@@ -169,26 +203,34 @@ object BiliSearchHelper {
                 return SearchResult(emptyList(), false, code)
             }
             BiliRateLimit.markOk()
-            val data = obj.getJSONObject("data")
+            // data / result 缺失是正常分支（例如被降级过滤），不是异常
+            val data = obj.optJSONObject("data")
+                ?: return SearchResult(emptyList(), false, 0)
             val numPages = data.optInt("numPages", 0)
-            val result = data.getJSONArray("result")
+            val result = data.optJSONArray("result")
+                ?: return SearchResult(emptyList(), false, 0)
             val list = mutableListOf<BiliVideo>()
             for (i in 0 until result.length()) {
-                val item = result.getJSONObject(i)
+                val item = result.optJSONObject(i) ?: continue
                 if (item.optString("type") != "video") continue
-
-                list.add(BiliVideo(
-                    bvid = item.getString("bvid"),
-                    title = cleanHtml(item.getString("title")),
-                    author = item.getString("author"),
-                    coverUrl = item.getString("pic"),
-                    duration = item.getString("duration")
-                ))
+                val bvid = item.optString("bvid", "")
+                if (bvid.isEmpty()) continue
+                list.add(
+                    BiliVideo(
+                        bvid = bvid,
+                        title = cleanHtml(item.optString("title", "")),
+                        author = item.optString("author", ""),
+                        coverUrl = item.optString("pic", ""),
+                        duration = item.optString("duration", "")
+                    )
+                )
             }
             SearchResult(list, page < numPages, 0)
+        } catch (e: HttpUtils.HttpStatusException) {
+            noteHttpFailure("搜索", e)
+            SearchResult(emptyList(), false, if (e.isRateLimited) BiliAuthApi.CODE_RATE_LIMITED else -1)
         } catch (e: Exception) {
             AppLog.d(TAG, "搜索请求失败: ${e.message}")
-            if (BiliRateLimit.isRateLimitMessage(e.message)) BiliRateLimit.markLimited()
             SearchResult(emptyList(), false, -1)
         }
     }
@@ -196,83 +238,90 @@ object BiliSearchHelper {
     fun getVideoDetail(bvid: String, cookie: String = ""): VideoDetail? {
         val url = "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
         return try {
-            val headers = if (cookie.isNotEmpty()) mapOf("Cookie" to cookie) else emptyMap()
-            val json = HttpUtils.getWithRetry(url, headers)
+            BiliRateLimit.guard()
+            val json = HttpUtils.getWithRetry(url, headersOf(cookie))
             val obj = JSONObject(json)
-            val code = obj.optInt("code", -1)
-            if (code != 0) return null
-            val data = obj.getJSONObject("data")
+            if (obj.optInt("code", -1) != 0) return null
+            // 缺 data 时返回 null，而不是抛异常让整条详情消失
+            val data = obj.optJSONObject("data") ?: return null
+            val cid = data.optLong("cid", 0L)
+            if (cid <= 0L) return null
             VideoDetail(
-                bvid = data.getString("bvid"),
-                cid = data.getLong("cid"),
-                title = cleanHtml(data.getString("title")),
-                coverUrl = data.getString("pic"),
-                author = data.getJSONObject("owner").getString("name"),
-                duration = data.getInt("duration"),
+                bvid = data.optString("bvid", bvid),
+                cid = cid,
+                title = cleanHtml(data.optString("title", "")),
+                coverUrl = data.optString("pic", ""),
+                author = data.optJSONObject("owner")?.optString("name", "").orEmpty(),
+                duration = data.optInt("duration", 0),
                 collectionTitle = data.optJSONObject("ugc_season")
                     ?.optString("title", "")
                     ?.takeIf { it.isNotEmpty() }
             )
+        } catch (e: HttpUtils.HttpStatusException) {
+            noteHttpFailure("视频详情", e)
+            null
         } catch (e: Exception) {
-            AppLog.d(TAG, "解析视频详情失败")
+            AppLog.d(TAG, "解析视频详情失败: ${e.message}")
             null
         }
     }
 
     fun getPlayUrls(bvid: String, cid: Long, cookie: String = ""): PlayUrlResult? {
-        val url = "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=127&fnval=4048&fnver=0&fourk=1&otype=json"
+        val url = "https://api.bilibili.com/x/player/playurl" +
+            "?bvid=$bvid&cid=$cid&qn=127&fnval=4048&fnver=0&fourk=1&otype=json"
         return try {
-            val headers = mutableMapOf(
-                "Referer" to "https://www.bilibili.com/",
-                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            )
-            if (cookie.isNotEmpty()) headers["Cookie"] = cookie
-            val json = HttpUtils.getWithRetry(url, headers)
+            BiliRateLimit.guard()
+            val json = HttpUtils.getWithRetry(url, headersOf(cookie))
             val obj = JSONObject(json)
-            val code = obj.optInt("code", -1)
-            if (code != 0) return null
-            val data = obj.getJSONObject("data")
+            if (obj.optInt("code", -1) != 0) return null
+            val data = obj.optJSONObject("data") ?: return null
 
-            val durl = data.optJSONArray("durl")
-            val directUrl = if (durl != null && durl.length() > 0)
-                durl.getJSONObject(0).getString("url").replace("http://", "https://")
-            else ""
-
-            val dash = data.optJSONObject("dash")
             val videoQualities = mutableListOf<QualityOption>()
             val audioQualities = mutableListOf<QualityOption>()
 
+            val dash = data.optJSONObject("dash")
             if (dash != null) {
                 val videos = dash.optJSONArray("video")
                 if (videos != null) {
                     for (i in 0 until videos.length()) {
-                        val v = videos.getJSONObject(i)
-                        videoQualities.add(QualityOption(
-                            quality = v.optInt("id", 0),
-                            description = v.optString("codecs", "") + " " +
-                                formatResolution(v.optInt("width", 0), v.optInt("height", 0)),
-                            videoUrl = v.optString("baseUrl", "").replace("http://", "https://"),
-                            audioUrl = null
-                        ))
+                        val v = videos.optJSONObject(i) ?: continue
+                        val base = v.optString("baseUrl", "")
+                        if (base.isEmpty()) continue
+                        videoQualities.add(
+                            QualityOption(
+                                quality = v.optInt("id", 0),
+                                description = v.optString("codecs", "") + " " +
+                                    formatResolution(v.optInt("width", 0), v.optInt("height", 0)),
+                                videoUrl = normalizeUrl(base),
+                                audioUrl = null
+                            )
+                        )
                     }
                 }
                 val audios = dash.optJSONArray("audio")
                 if (audios != null) {
                     for (i in 0 until audios.length()) {
-                        val a = audios.getJSONObject(i)
-                        audioQualities.add(QualityOption(
-                            quality = a.optInt("id", 0),
-                            description = a.optString("codecs", "") +
-                                " " + (a.optInt("bandwidth", 0) / 1000).toString() + "kbps",
-                            videoUrl = null,
-                            audioUrl = a.optString("baseUrl", "").replace("http://", "https://")
-                        ))
+                        val a = audios.optJSONObject(i) ?: continue
+                        val base = a.optString("baseUrl", "")
+                        if (base.isEmpty()) continue
+                        audioQualities.add(
+                            QualityOption(
+                                quality = a.optInt("id", 0),
+                                description = a.optString("codecs", "") +
+                                    " " + (a.optInt("bandwidth", 0) / 1000).toString() + "kbps",
+                                videoUrl = null,
+                                audioUrl = normalizeUrl(base)
+                            )
+                        )
                     }
                 }
             }
-            PlayUrlResult(directUrl, videoQualities, audioQualities)
+            PlayUrlResult(videoQualities, audioQualities)
+        } catch (e: HttpUtils.HttpStatusException) {
+            noteHttpFailure("播放地址", e)
+            null
         } catch (e: Exception) {
-            AppLog.d(TAG, "解析播放地址失败")
+            AppLog.d(TAG, "解析播放地址失败: ${e.message}")
             null
         }
     }

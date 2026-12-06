@@ -1,6 +1,7 @@
 package com.tilixibiesi.ui.widget
 
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -13,6 +14,7 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -80,6 +82,15 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
         private const val CORNER_DP = 26f
         private const val BEVEL_DP = 18f
+
+        /**
+         * 同一帧内、同一采样源与同一尺寸的卡片共享一份离屏采样。
+         *
+         * 设置页有 6 个卡片各自挂 OnPreDraw 采样父容器，此前每帧要分配并绘制
+         * 6 张 Bitmap；它们画的其实是同一块背景，只是取景偏移不同。
+         * 这里把"整块采样源"缓存一帧，各卡片统一从同一份缓存里裁。
+         */
+        private val sharedFrame = SharedBackdrop()
 
         private const val TILT_SMOOTHING = 0.08f
         private const val TILT_DEADZONE = 0.02f
@@ -215,7 +226,78 @@ half4 main(float2 fragCoord) {
     return half4(half3(clamp(col, 0.0, 1.0) * mask), mask);
 }
 """
-    }
+    
+        /**
+         * 一帧内共享的采样源快照。
+         *
+         * `source` 用弱引用：这个对象挂在 companion（静态）上，直接持有 View 会
+         * 让已经销毁的界面整棵树无法回收（lint 的 StaticFieldLeak 报的就是这个）。
+         * 它唯一的用途是"判断本帧的采样源是不是同一个 View"，弱引用足够。
+         */
+        private class SharedBackdrop {
+            var sourceRef: java.lang.ref.WeakReference<android.view.View>? = null
+            var gen: Int = -1
+
+            /** 整块采样源（含 overlay）画好的快照，尺寸为源 × [DOWNSCALE] 缩小。 */
+            var bitmap: Bitmap? = null
+            var canvas: Canvas? = null
+            var widthAtCapture: Int = 0
+            var heightAtCapture: Int = 0
+
+            /** 当前快照属于哪个源。只比较身份，不阻止回收。 */
+            fun isFrom(src: android.view.View): Boolean = sourceRef?.get() === src
+
+            fun attach(src: android.view.View) {
+                sourceRef = java.lang.ref.WeakReference(src)
+            }
+
+            /**
+             * 共享快照作废（源变化、裁剪越界、显存回收）时放弃使用：
+             * 让调用方回退到自采样，避免整块玻璃变透明。
+             */
+            fun invalidate() {
+                sourceRef = null
+                gen = -1
+            }
+        }
+
+        /**
+         * 把 [src] 整块画进共享快照。只在"本帧还没有快照"或"源变了"时执行一次。
+         */
+        private fun captureShared(src: android.view.View, overlay: android.view.View?, gen: Int): Boolean {
+            val cache = sharedFrame
+            if (cache.bitmap != null && cache.isFrom(src) && cache.gen == gen) return true
+
+            val w = src.width
+            val h = src.height
+            if (w <= 0 || h <= 0) return false
+            val bw = (w / DOWNSCALE).coerceAtLeast(8)
+            val bh = (h / DOWNSCALE).coerceAtLeast(4)
+
+            var bmp = cache.bitmap
+            if (bmp == null || bw != cache.widthAtCapture || bh != cache.heightAtCapture) {
+                bmp?.recycle()
+                bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                cache.bitmap = bmp
+                cache.canvas = Canvas(bmp)
+                cache.widthAtCapture = bw
+                cache.heightAtCapture = bh
+            }
+            val c = cache.canvas ?: return false
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            val saveCount = c.save()
+            c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
+            src.draw(c)
+            if (overlay != null && overlay !== src && overlay.isShown) {
+                overlay.draw(c)
+            }
+            c.restoreToCount(saveCount)
+
+            cache.attach(src)
+            cache.gen = gen
+            return true
+        }
+}
 
     var backdropSource: View? = null
         set(value) {
@@ -386,6 +468,9 @@ half4 main(float2 fragCoord) {
     fun invalidateBackdrop() {
         lastSignature = Int.MIN_VALUE
         lastPreDrawSignature = Int.MIN_VALUE
+        // 背景/主题/布局变化时共享快照也必须作废，否则同帧内的其它卡片
+        // 会继续从旧的源快照里裁
+        sharedFrame.invalidate()
     }
 
     fun refreshBackdrop() {
@@ -426,13 +511,13 @@ half4 main(float2 fragCoord) {
     }
 
     private fun releaseBackdropResources() {
-        runCatching {
+        bestEffort {
             backdrop?.let { if (!it.isRecycled) it.recycle() }
         }
         backdrop = null
         captureCanvas = null
 
-        runCatching {
+        bestEffort {
             if (blurNode.hasDisplayList()) blurNode.setPosition(0, 0, 0, 0)
             if (shaderNode.hasDisplayList()) shaderNode.setPosition(0, 0, 0, 0)
         }
@@ -695,6 +780,16 @@ half4 main(float2 fragCoord) {
         canvas.restoreToCount(save)
     }
 
+    /**
+     * 按需刷新离屏采样。
+     *
+     * 采样源（父容器）在同一帧里对所有卡片是同一个东西，区别只在取景偏移。
+     * 所以不是"每张卡各画一遍源"，而是：
+     * 1. 每帧第一次调用时把**整块源**画进 [sharedFrame]（一次离屏绘制）
+     * 2. 其余卡片直接从快照里裁自己那一小块（一次 Bitmap 拷贝）
+     *
+     * 旧实现对每张卡都 `src.draw(c)` 一遍，设置页 6 张卡 = 每帧 6 次整树绘制。
+     */
     private fun refreshBackdropIfNeeded(): Bitmap? {
         val src = backdropSource ?: return backdrop
         if (width <= 0 || height <= 0) return backdrop
@@ -705,6 +800,18 @@ half4 main(float2 fragCoord) {
 
         val bw = (width / DOWNSCALE).coerceAtLeast(8)
         val bh = (height / DOWNSCALE).coerceAtLeast(4)
+
+        // 取景所用的代次：同一帧内源尺寸/位置不变就不会重画整块
+        val gen = (src.width shl 16) xor src.height xor (src.scrollY shl 3)
+        if (!captureShared(src, overlaySource, gen)) return backdrop
+
+        val shared = sharedFrame
+        val sharedBmp = shared.bitmap
+        if (sharedBmp == null || sharedBmp.isRecycled) {
+            shared.invalidate()
+            return backdrop
+        }
+
         var bmp = backdrop
         if (bmp == null || bmp.width != bw || bmp.height != bh || bmp.isRecycled) {
             bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
@@ -716,40 +823,33 @@ half4 main(float2 fragCoord) {
 
         getLocationInWindow(selfLoc)
         src.getLocationInWindow(srcLoc)
-        val saveCount = c.save()
-        c.clipRect(0, 0, bw, bh)
-        c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
-        c.translate(
-            (srcLoc[0] - selfLoc[0] - src.scrollX).toFloat(),
-            (srcLoc[1] - selfLoc[1] - src.scrollY).toFloat()
+        // 本卡片左上角在源坐标系里的位置（按 DOWNSCALE 缩放）
+        val offsetX = ((selfLoc[0] - srcLoc[0] - src.scrollX) / DOWNSCALE.toFloat())
+        val offsetY = ((selfLoc[1] - srcLoc[1] - src.scrollY) / DOWNSCALE.toFloat())
+        val srcRect = Rect(
+            offsetX.toInt(),
+            offsetY.toInt(),
+            offsetX.toInt() + bw,
+            offsetY.toInt() + bh
         )
-
-        captureDepth++
+        val dstRect = Rect(0, 0, bw, bh)
+        // 卡片位于源之外（例如已被滚出屏幕）时裁剪框会越界，这时放弃共享快照，
+        // 保持旧的一帧采样，不要画出一块空白。
+        val outOfBounds = srcRect.left < 0 || srcRect.top < 0 ||
+            srcRect.right > sharedBmp.width || srcRect.bottom > sharedBmp.height
+        if (outOfBounds) {
+            shared.invalidate()
+            return backdrop
+        }
+        val saveCount = c.save()
         try {
-            src.draw(c)
-
-            val overlay = overlaySource
-            if (overlay != null && overlay !== src && overlay.isShown) {
-                val saveOverlay = c.save()
-                overlay.getLocationInWindow(overlayLoc)
-                c.translate(
-                    (overlayLoc[0] - srcLoc[0] - overlay.scrollX).toFloat(),
-                    (overlayLoc[1] - srcLoc[1] - overlay.scrollY).toFloat()
-                )
-                try {
-                    overlay.draw(c)
-                } catch (_: Throwable) {
-                    AppLog.d(TAG, "采样 overlay 失败")
-                } finally {
-                    c.restoreToCount(saveOverlay)
-                }
-            }
+            c.drawBitmap(sharedBmp, srcRect, dstRect, null)
         } catch (_: Throwable) {
-            AppLog.d(TAG, "采样背景失败")
+            AppLog.d(TAG, "裁剪共享采样失败")
         } finally {
-            captureDepth--
             c.restoreToCount(saveCount)
         }
+
         lastSignature = signature
         backdropGeneration++
         sampleAdaptiveLuma(bmp, signature)

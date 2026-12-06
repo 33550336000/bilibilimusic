@@ -1,6 +1,7 @@
 package com.tilixibiesi.ui
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 
 /**
@@ -26,6 +27,13 @@ class BackGesturePrimerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         finish()
-        overridePendingTransition(0, 0)
+        // overridePendingTransition 在 API 34 起废弃，改走 Activity.overrideActivityTransition
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 }

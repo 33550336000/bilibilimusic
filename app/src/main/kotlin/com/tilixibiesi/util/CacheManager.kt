@@ -1,5 +1,7 @@
 package com.tilixibiesi.util
 
+import com.tilixibiesi.util.bestEffort
+
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliApiHelper
 import com.tilixibiesi.bili.BiliAudioQuality
@@ -213,7 +215,7 @@ class CacheManager {
             AppLog.d(TAG, "音频下载失败: ${e.message}")
             false
         } finally {
-            runCatching { conn?.disconnect() }
+            bestEffort { conn?.disconnect() }
         }
     }
 
@@ -250,7 +252,7 @@ class CacheManager {
                     true
                 } else false
             } finally {
-                runCatching { conn.disconnect() }
+                bestEffort { conn.disconnect() }
             }
         } catch (e: Exception) {
             AppLog.d(TAG, "下载封面失败: ${e.message}")

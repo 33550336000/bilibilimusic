@@ -4,6 +4,7 @@ import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.DialogHelper
@@ -33,6 +34,43 @@ import java.nio.ByteBuffer
 object BiliDownloadManager {
     private const val TAG = "BiliDownloadManager"
     private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * 连点下载按钮会同时起多路下载，每路各弹一个不可取消的对话框。
+     * 串行化到 1 路，既降低被风控的概率，也让进度与 toast 不会互相打架。
+     */
+    private val downloadPermits = java.util.concurrent.Semaphore(1)
+
+    /** 超过这个年龄的临时文件视为上次异常退出的残留，启动新一轮下载时清掉。 */
+    private const val STALE_TMP_MS = 24 * 60 * 60 * 1000L
+
+    private fun cleanupStaleTempFiles(dir: File) {
+        val cutoff = System.currentTimeMillis() - STALE_TMP_MS
+        dir.listFiles { f -> f.isFile && f.name.startsWith(".tmp_") }?.forEach { tmp ->
+            if (tmp.lastModified() < cutoff) {
+                bestEffort { tmp.delete() }
+                AppLog.d(TAG, "清理残留临时文件: ${tmp.name}")
+            }
+        }
+    }
+
+    /**
+     * 目标文件名去重：同名文件已存在时追加 ` (2)`、` (3)`…
+     *
+     * 旧实现直接 `renameTo(target)`，同一标题下载两次会**静默覆盖**前一份。
+     */
+    private fun uniqueTarget(dir: File, safeName: String): File {
+        val base = safeName.substringBeforeLast('.', safeName)
+        val ext = safeName.substringAfterLast('.', "")
+        val suffix = if (ext.isEmpty()) "" else "." + ext
+        var candidate = File(dir, safeName)
+        var n = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "${base} (${n})${suffix}")
+            n++
+        }
+        return candidate
+    }
 
     private fun createProgressDialog(context: Context, message: String): Pair<AlertDialog, ProgressBar> {
         val progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -81,25 +119,31 @@ object BiliDownloadManager {
         }
         val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
         AppExecutors.io.execute {
+            var vTemp: File? = null
+            var aTemp: File? = null
             try {
+                downloadPermits.acquire()
                 val dir = AppPaths.mp4DownloadDir()
-                dir.mkdirs()
-                val safeName = title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + "_$desc.mp4"
-                val target = File(dir, safeName)
-                val vTemp = File(dir, ".tmp_video_${System.currentTimeMillis()}")
-                val videoOk = downloadFileWithProgress(context, videoUrl, vTemp, progressBar, 0, if (audioUrl.isNotEmpty()) 40 else 100)
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw IOException("无法创建下载目录: ${dir.absolutePath}")
+                }
+                cleanupStaleTempFiles(dir)
+                val safeName = sanitize(title) + "_" + desc + ".mp4"
+                val target = uniqueTarget(dir, safeName)
+                vTemp = File(dir, ".tmp_video_" + System.currentTimeMillis())
+
+                val videoOk = downloadFileWithProgress(
+                    context, videoUrl, vTemp, progressBar, 0,
+                    if (audioUrl.isNotEmpty()) 40 else 100
+                )
                 if (!videoOk) {
-                    vTemp.delete()
                     handler.post { dialog.dismiss() }
                     return@execute
                 }
-                var aTemp: File? = null
                 if (audioUrl.isNotEmpty()) {
-                    aTemp = File(dir, ".tmp_audio_${System.currentTimeMillis()}")
+                    aTemp = File(dir, ".tmp_audio_" + System.currentTimeMillis())
                     val audioOk = downloadFileWithProgress(context, audioUrl, aTemp, progressBar, 40, 80)
                     if (!audioOk) {
-                        aTemp.delete()
-                        vTemp.delete()
                         handler.post { dialog.dismiss() }
                         return@execute
                     }
@@ -109,20 +153,24 @@ object BiliDownloadManager {
                 val message: String
                 if (aTemp != null && aTemp.exists()) {
                     if (muxVideoAndAudio(vTemp, aTemp, target)) {
-                        vTemp.delete()
-                        aTemp.delete()
                         success = true
-                        message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
+                        message = LanguageUtils.getString(context, R.string.download_complete_name, target.name)
                     } else {
-                        vTemp.renameTo(target)
-                        aTemp.delete()
+                        // 混流失败时保留视频流，但用去重后的名字，避免覆盖已有文件
+                        val fallback = uniqueTarget(dir, target.name)
+                        vTemp.renameTo(fallback)
                         success = false
-                        message = LanguageUtils.getString(context, R.string.mux_failed_keep_video, safeName)
+                        message = LanguageUtils.getString(context, R.string.mux_failed_keep_video, fallback.name)
                     }
                 } else {
-                    vTemp.renameTo(target)
+                    if (!vTemp.renameTo(target)) {
+                        throw IOException("无法写入目标文件: ${target.absolutePath}")
+                    }
                     success = true
-                    message = LanguageUtils.getString(context, R.string.download_complete_name, safeName)
+                    message = LanguageUtils.getString(context, R.string.download_complete_name, target.name)
+                }
+                if (success) {
+                    AppLog.d(TAG, "下载完成: ${target.name}")
                 }
 
                 handler.post {
@@ -130,11 +178,16 @@ object BiliDownloadManager {
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                AppLog.d(TAG, "下载封面失败: ${e.message}")
+                AppLog.d(TAG, "下载视频失败: ${e.message}")
                 handler.post {
                     dialog.dismiss()
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                // 无论成功、失败还是异常，都不留临时文件
+                bestEffort { vTemp?.delete() }
+                bestEffort { aTemp?.delete() }
+                downloadPermits.release()
             }
         }
     }
@@ -150,28 +203,60 @@ object BiliDownloadManager {
         }
         val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
         AppExecutors.io.execute {
+            var tmp: File? = null
             try {
+                downloadPermits.acquire()
                 val dir = AppPaths.mp4DownloadDir()
-                dir.mkdirs()
-                val safeName = title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + "_$desc.mp3"
-                val target = File(dir, safeName)
-                val ok = downloadFileWithProgress(context, audioUrl, target, progressBar, 0, 100)
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw IOException("无法创建下载目录: ${dir.absolutePath}")
+                }
+                cleanupStaleTempFiles(dir)
+                val safeName = sanitize(title) + "_" + desc + ".mp3"
+                val target = uniqueTarget(dir, safeName)
+
+                // 音频也必须先写临时文件再改名：直接写最终名时，进程被杀会留下
+                // "文件名合法、内容是截断的" mp3，而 CacheManager 只看扩展名，
+                // 会把它当成已缓存完成，于是这首歌永远坏且不会重下。
+                tmp = File(dir, ".tmp_audio_" + System.currentTimeMillis())
+                val ok = downloadFileWithProgress(context, audioUrl, tmp, progressBar, 0, 100)
                 if (!ok) {
-                    target.delete()
                     handler.post { dialog.dismiss() }
                     return@execute
                 }
+                if (tmp.length() <= 0L) {
+                    telemetryEmptyFile(context)
+                    handler.post { dialog.dismiss() }
+                    return@execute
+                }
+                if (!tmp.renameTo(target)) {
+                    throw IOException("无法写入目标文件: ${target.absolutePath}")
+                }
                 handler.post {
                     dialog.dismiss()
-                    Toast.makeText(context, LanguageUtils.getString(context, R.string.download_complete_name, safeName), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, LanguageUtils.getString(context, R.string.download_complete_name, target.name), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                AppLog.d(TAG, "下载视频失败: ${e.message}")
+                AppLog.d(TAG, "下载音频失败: ${e.message}")
                 handler.post {
                     dialog.dismiss()
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                bestEffort { tmp?.delete() }
+                downloadPermits.release()
             }
+        }
+    }
+
+    /** 目标文件为空是最难排查的失败，单独留一条日志。 */
+    private fun telemetryEmptyFile(context: Context) {
+        AppLog.d(TAG, "下载结果为空文件，已丢弃")
+        handler.post {
+            Toast.makeText(
+                context,
+                LanguageUtils.getString(context, R.string.download_failed_msg, "empty"),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -249,8 +334,11 @@ object BiliDownloadManager {
                         val pct = if (total > 0) {
                             fromPercent + ((toPercent - fromPercent) * downloaded / total).toInt()
                         } else {
-                            fromPercent + ((toPercent - fromPercent) * (downloaded % 1048576L) / 1048576L).toInt()
-                        }.coerceIn(0, 100)
+                            // 长度未知时按"已下载 MB 数对 64MB 取模"平滑推进。
+                            // 旧实现直接对 1MB 取模，进度条会周期性倒退。
+                            val step = (downloaded / 1048576L) % 64L
+                            fromPercent + ((toPercent - fromPercent) * step / 64L).toInt()
+                        }.coerceAtLeast(lastPercent).coerceIn(0, 100)
 
                         val now = System.currentTimeMillis()
                         if (pct != lastPercent && (now - lastPostAt >= 200 || pct >= toPercent)) {
@@ -260,6 +348,24 @@ object BiliDownloadManager {
                         }
                     }
                 }
+            }
+            // 连接被中途掐断时 read 会返回 -1，旧的实现会把这当成成功，
+            // 产出"文件名合法但内容截断"的文件，之后被 CacheManager 当成已缓存。
+            if (total > 0 && dest.length() != total) {
+                AppLog.d(TAG, "下载长度不符: 期望 $total 实际 ${dest.length()}")
+                dest.delete()
+                handler.post {
+                    Toast.makeText(
+                        context,
+                        LanguageUtils.getString(context, R.string.download_failed_msg, "length"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return false
+            }
+            if (downloaded <= 0L) {
+                dest.delete()
+                return false
             }
             return true
         } catch (e: Exception) {
@@ -303,6 +409,9 @@ object BiliDownloadManager {
 
             val buffer = ByteArray(256 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
+            // 没有任何样本被写入时，混流产物是 0 字节的"合法 mp4"，
+            // 旧实现照样返回 true 并删掉两个源文件，等于把用户的东西弄丢了。
+            var writtenSamples = 0
 
             fun readVideoSample(): Boolean {
                 val size = videoExtractor.readSampleData(ByteBuffer.wrap(buffer), 0)
@@ -312,6 +421,7 @@ object BiliDownloadManager {
                 bufferInfo.flags = if ((videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
                     MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 muxer.writeSampleData(outVideoTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
+                writtenSamples++
                 videoExtractor.advance()
                 return true
             }
@@ -323,6 +433,7 @@ object BiliDownloadManager {
                 bufferInfo.presentationTimeUs = audioExtractor.sampleTime
                 bufferInfo.flags = 0
                 muxer.writeSampleData(outAudioTrack, ByteBuffer.wrap(buffer, 0, size), bufferInfo)
+                writtenSamples++
                 audioExtractor.advance()
                 return true
             }
@@ -337,8 +448,13 @@ object BiliDownloadManager {
                 }
             }
 
+            if (writtenSamples == 0) {
+                AppLog.d(TAG, "混流未写入任何样本，判定失败")
+                return false
+            }
             return true
         } catch (e: Exception) {
+            AppLog.d(TAG, "混流失败: ${e.message}")
             return false
         } finally {
             try { videoExtractor?.release() } catch (e: Exception) { AppLog.d(TAG, "释放视频解复用器失败: ${e.message}") }

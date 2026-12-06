@@ -203,11 +203,9 @@ class PlaylistPage(base: Context) : BasePage(base) {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQUEST_SELECT_MUSIC && resultCode == android.app.Activity.RESULT_OK && data != null) {
-            @Suppress("UNCHECKED_CAST")
-            val selectedMusic =
-                data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
+            val selectedMusic = SelectMusicActivity.readSelectedMusic(data)
             val targetPlaylist = pendingPlaylistId
-            if (selectedMusic != null && selectedMusic.isNotEmpty() && targetPlaylist != null) {
+            if (selectedMusic.isNotEmpty() && targetPlaylist != null) {
                 for (music in selectedMusic) {
                     PlaylistManager.addMusicToPlaylist(this, targetPlaylist, music)
                 }

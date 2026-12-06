@@ -4,6 +4,7 @@ import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppExecutors
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 
@@ -207,6 +208,14 @@ object BiliCoverLoader {
     fun localCoverFile(displayName: String): File =
         File(AppPaths.biliCoverDir(), localCoverName(displayName))
 
+    /**
+     * 文件名索引（去掉扩展名的名字 → 真实文件名）。
+     *
+     * 构建要 `listFiles()` 遍历整个封面目录，所以：
+     * - 必须线程安全：[buildCoverIndex] 可能被 io 线程与主线程同时触发
+     * - 不要在 UI 线程首次调用：见 [localCoverFile] 的注释
+     */
+    @Volatile
     private var coverIndex: Map<String, String>? = null
 
     fun invalidateCoverIndex() {
@@ -215,7 +224,9 @@ object BiliCoverLoader {
 
     fun localCoverName(displayName: String): String {
         val base = AppPaths.sanitizeName(displayName)
-        val index = coverIndex ?: buildCoverIndex().also { coverIndex = it }
+        val index = coverIndex ?: synchronized(this) {
+            coverIndex ?: buildCoverIndex().also { coverIndex = it }
+        }
         return index[base] ?: "$base.jpg"
     }
 
@@ -230,6 +241,9 @@ object BiliCoverLoader {
         return map
     }
 
+    /** 单张封面允许的最大字节数，防止异常尺寸图片把内存打满。 */
+    private const val MAX_COVER_BYTES = 8 * 1024 * 1024
+
     private fun download(url: String, maxDimension: Int = MAX_DECODE_DIMENSION): Bitmap? {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
@@ -240,15 +254,33 @@ object BiliCoverLoader {
                 "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             )
+            // 之前不看状态码：403/404 时 inputStream 抛 IOException，被外层当成网络失败
+            // 记进 failed 集合，但日志里看不出去别。这里显式判一次。
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                AppLog.d(TAG, "封面下载失败: HTTP $code")
+                return null
+            }
             val bytes = conn.inputStream.use { input ->
                 ByteArrayOutputStream().use { out ->
-                    input.copyTo(out)
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_COVER_BYTES) {
+                            AppLog.d(TAG, "封面超过 ${MAX_COVER_BYTES / 1024 / 1024}MB，放弃")
+                            return null
+                        }
+                        out.write(buf, 0, n)
+                    }
                     out.toByteArray()
                 }
             }
             decodeCapped(bytes, maxDimension)
         } finally {
-            runCatching { conn.disconnect() }
+            bestEffort { conn.disconnect() }
         }
     }
 

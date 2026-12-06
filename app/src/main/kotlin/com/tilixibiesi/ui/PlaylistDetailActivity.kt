@@ -15,6 +15,7 @@ import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.WindowUtils
 
@@ -512,10 +513,9 @@ class PlaylistDetailActivity : BaseActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_SELECT_MUSIC && resultCode == RESULT_OK && data != null) {
-            @Suppress("UNCHECKED_CAST")
-            val selectedMusic = data.getSerializableExtra(SelectMusicActivity.EXTRA_SELECTED_MUSIC) as? List<MusicBean>
+            val selectedMusic = SelectMusicActivity.readSelectedMusic(data)
             val targetSubPlaylist = pendingSubPlaylistId
-            if (selectedMusic != null && selectedMusic.isNotEmpty() && targetSubPlaylist != null) {
+            if (selectedMusic.isNotEmpty() && targetSubPlaylist != null) {
                 for (music in selectedMusic) {
                     PlaylistManager.addMusicToPlaylist(this, targetSubPlaylist, music)
                 }
@@ -539,6 +539,7 @@ class PlaylistDetailActivity : BaseActivity() {
         playbackBar.refreshState()
         applyBackground()
         BackgroundHelper.setActive(bgHost, true)
+        registerPredictiveBack()
     }
 
     /**
@@ -572,21 +573,37 @@ class PlaylistDetailActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
+        // 拖拽中按返回/被系统回收时，ACTION_UP 不会再来：不主动收尾会留下
+        // 挂在 decorView 上的 ImageView（连带一张 Bitmap），原行也永久 INVISIBLE。
+        // 只在真的在拖拽时才走完整收尾——stopDrag 会重写整份歌单，不能无条件调。
+        if (isDragging) stopDrag()
         BackgroundHelper.setActive(bgHost, false)
     }
 
     /**
-     * 返回键：先让正在播放页消费（Android 13+ 由它自己的预测性返回回调处理，
-     * 这里兜住 30~32 的路径），否则退出本页。
+     * 返回手势：先让"正在播放"页消费，消费不掉再退出本页。
+     *
+     * 旧实现在 [onBackPressed] 里做这件事，但 targetSdk 33+ 注册了
+     * `OnBackInvokedCallback` 之后系统不再调用 `onBackPressed`，这段兜底实际
+     * 一直没生效（lint 的 GestureBackNavigation 报的就是这个）。现在与
+     * [MainPagerActivity] / [SearchPage] 一致，统一走 [PredictiveBack]。
+     *
+     * 注意优先级：本页的"正在播放"页是盖在本页之上的浮层，所以要在
+     * [PredictiveBack.register] 的 onInvoke 里"消费掉就返回、不消费才交给默认"。
+     * 由于框架里没有"取消默认返回"的返回值通道，这里只负责消费：
+     * 未可见时不注册任何动作，交给系统默认行为。
      */
-    @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (playbackBar.handleNowPlayingBack()) return
-        super.onBackPressed()
+    private fun registerPredictiveBack() {
+        PredictiveBack.register(
+            this,
+            PredictiveBack.TAG_DETAIL_NOW_PLAYING,
+            onInvoke = { if (!playbackBar.handleNowPlayingBack()) finish() }
+        )
     }
 
     override fun onDestroy() {
+        PredictiveBack.clearAll(this)
+        if (isDragging) stopDrag()
         playbackBar.release()
         BackgroundHelper.release(bgHost)
         super.onDestroy()

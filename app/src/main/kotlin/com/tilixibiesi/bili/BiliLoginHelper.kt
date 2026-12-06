@@ -6,11 +6,11 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.WindowUtils
-import org.json.JSONObject
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -33,8 +33,6 @@ import android.widget.ProgressBar
 import android.widget.Toast
 
 import java.lang.ref.WeakReference
-import java.net.HttpURLConnection
-import java.net.URL
 
 @SuppressLint("StaticFieldLeak")
 object BiliLoginHelper {
@@ -45,7 +43,6 @@ object BiliLoginHelper {
 
     private const val LOGIN_URL = "https://passport.bilibili.com/login"
     private const val COOKIE_QUERY_URL = "https://bilibili.com"
-    private const val NAV_API = "https://api.bilibili.com/x/web-interface/nav"
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -170,7 +167,7 @@ object BiliLoginHelper {
             (wv?.parent as? ViewGroup)?.removeView(wv)
             wv?.destroy()
         }.onFailure { AppLog.d(TAG, "销毁登录 WebView 失败: ${it.message}") }
-        runCatching { (container?.parent as? ViewGroup)?.removeView(container) }
+        bestEffort { (container?.parent as? ViewGroup)?.removeView(container) }
         activity?.let { WindowUtils.setFullScreen(it) }
 
         AppExecutors.io.execute {
@@ -289,26 +286,7 @@ object BiliLoginHelper {
         }
     }
 
-    fun navCode(cookie: String): Int {
-        if (cookie.isEmpty()) return -1
-        return try {
-            val conn = URL(NAV_API).openConnection() as HttpURLConnection
-            try {
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("Cookie", cookie)
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                if (conn.responseCode != 200) return -1
-                JSONObject(conn.inputStream.bufferedReader().readText()).optInt("code", -1)
-            } finally {
-                runCatching { conn.disconnect() }
-            }
-        } catch (_: Exception) {
-            AppLog.d(TAG, "获取登录信息失败")
-            -1
-        }
-    }
+    fun navCode(cookie: String): Int = BiliAuthApi.navCode(cookie)
 
     private fun extractValue(cookieString: String, key: String): String? =
         Regex("$key=([^;]*)").find(cookieString)?.groupValues?.get(1)?.trim()

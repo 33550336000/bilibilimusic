@@ -2,6 +2,7 @@ package com.tilixibiesi.bili
 import com.tilixibiesi.R
 import com.tilixibiesi.model.BiliVideo
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.bestEffort
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -199,7 +200,7 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
             } catch (e: Exception) {
                 AppLog.d(TAG, "封面加载失败 $coverUrl: ${e.message}")
             } finally {
-                runCatching { conn?.disconnect() }
+                bestEffort { conn?.disconnect() }
             }
 
             if (released) {

@@ -14,6 +14,7 @@ import com.tilixibiesi.ui.page.SongsPage
 import com.tilixibiesi.ui.widget.HorizontalPager
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.BackgroundHelper
+import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.WindowUtils
 
@@ -200,6 +201,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (!page.created) return
         page.onPageShow()
         updateNavHighlight()
+        // 页面的 onResume/onPause 只在"切页"时由这里驱动一次。
+        // Activity 自己的 onResume 也会调当前页的 onResume，两处都调会让
+        // SongsPage.onResume 这类带 IO 与整表 notify 的实现一次切换跑两遍。
         if (started) {
             page.onResume()
             pages.forEachIndexed { i, p ->
@@ -317,7 +321,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
         WindowUtils.setFullScreen(this)
         applyBackground()
         BackgroundHelper.setActive(backgroundLayer, true)
-        pages.getOrNull(currentPosition)?.takeIf { it.created }?.onResume()
+        // 当前页的 onResume 由 onStart 里的 notifyPageShown 驱动（onStart 一定先于
+        // onResume 执行），这里不再重复调用——否则每次回到前台页面 onResume 会跑两遍，
+        // 而 SongsPage.onResume 里有文件遍历与整表 notify。
         PredictiveBack.register(
             this,
             PredictiveBack.TAG_PAGER,
@@ -360,9 +366,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
         PredictiveBack.clearAll(this)
 
-        runCatching { BackgroundHelper.release(backgroundLayer) }
+        bestEffort { BackgroundHelper.release(backgroundLayer) }
         pages.forEach { page ->
-            if (page.created) runCatching { page.onDestroy() }
+            if (page.created) bestEffort { page.onDestroy() }
         }
         super.onDestroy()
     }

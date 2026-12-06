@@ -20,12 +20,21 @@ object MusicServiceCommands {
 
     private const val TAG = "MusicServiceCommands"
 
+    /**
+     * 发一条播放命令。
+     *
+     * `stopPlay()` 里会 `stopSelf()`，服务销毁后到 UI 侧感知之间有一个窗口；
+     * 后台时机（广播回调、定时器回调）在这个窗口里再发命令会抛
+     * `IllegalStateException: Not allowed to start service`，直接把 UI 进程崩掉。
+     * 所以这里必须兜住，而不是让调用方各自 runCatching。
+     */
     fun send(context: Context, action: String, vararg extras: Pair<String, Any>) {
         val intent = Intent(context, MusicPlayerService::class.java).apply {
             this.action = action
             extras.forEach { (key, value) -> putExtraSafely(this, key, value) }
         }
-        context.startService(intent)
+        runCatching { context.startService(intent) }
+            .onFailure { AppLog.d(TAG, "发送播放命令失败($action): ${it.message}") }
     }
 
     private fun putExtraSafely(intent: Intent, key: String, value: Any) {

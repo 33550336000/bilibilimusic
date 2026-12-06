@@ -122,11 +122,22 @@ internal fun SettingsPage.handlePickDefaultBackgroundResult(
     if (requestCode != SETTINGS_REQUEST_PICK_DEFAULT_BG) return false
     if (resultCode != Activity.RESULT_OK || data == null) return true
     val uri = data.data ?: return true
-    val newPath = SettingsStore.copyDefaultBackground(this, uri)
-    if (newPath != null) {
-        SpUtils.saveDefaultBackgroundPath(this, newPath)
-        applyBackground()
-        ToastUtils.show(this, LanguageUtils.getString(this, R.string.toast_default_bg_set))
+    // copyDefaultBackground 会把用户选的图完整复制进存储根（可能几十 MB），
+    // 放在结果回调的主线程上做会直接卡住界面。
+    val page = this
+    AppExecutors.io.execute {
+        val newPath = SettingsStore.copyDefaultBackground(page, uri)
+        page.runOnUiThread {
+            if (page.pageView == null) return@runOnUiThread
+            if (newPath != null) {
+                SpUtils.saveDefaultBackgroundPath(page, newPath)
+                page.applyBackground()
+                ToastUtils.show(
+                    page,
+                    LanguageUtils.getString(page, R.string.toast_default_bg_set)
+                )
+            }
+        }
     }
     return true
 }
