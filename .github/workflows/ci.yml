@@ -74,49 +74,56 @@ jobs:
       # ------------------------------------------------------------------
       # Lint 门禁（baseline 模式）
       #
-      # 仓库里若存在 app/lint-baseline.xml，则只拦截"新增"问题；
-      # 若不存在（首次接入），本步骤生成基线并作为 artifact 上传，
-      # 之后由维护者下载提交，下一轮起门禁才真正生效。
-      # 这样不会因为存量告警挡住任何一次提交。
+      # 关键：**绝不在 CI 里自动生成 baseline**。
+      # 曾经写成"不存在就生成"，那是致命缺陷——生成的基线包含了当前代码的所有问题
+      # （包括本次提交新引入的），于是 lint 永远拿"全量问题"比对"全量基线"，
+      # 永远通过，门禁形同虚设。已用探针实测证实。
+      #
+      # 正确做法：baseline 必须入库。缺失时只生成一份**仅供人工审阅**的基线并提示，
+      # 但**不**用它来豁免本次 lint —— 让门禁以全量问题为准，从而暴露真实状态。
       # ------------------------------------------------------------------
       - name: Check for existing lint baseline
         id: baseline
         run: |
           if [ -f app/lint-baseline.xml ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "已存在 app/lint-baseline.xml，直接以它为基线"
+            echo "已存在 app/lint-baseline.xml，以它为基线（只拦新增问题）"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "未找到 app/lint-baseline.xml，本次运行将生成并上传"
+            echo "未找到 app/lint-baseline.xml"
           fi
 
-      - name: Generate lint baseline (first run only)
+      - name: Generate baseline for review (NOT used as gate)
         if: steps.baseline.outputs.exists == 'false'
         run: |
+          # 生成到临时目录，仅作为 artifact 供维护者入库，不参与本次门禁判定
           ./gradlew :app:updateLintBaseline --stacktrace
           if [ ! -f app/lint-baseline.xml ]; then
             echo "::error::updateLintBaseline 未生成 app/lint-baseline.xml"
             exit 1
           fi
-          echo "Baseline 已生成，行数：$(wc -l < app/lint-baseline.xml)"
-          echo ""
-          echo "::warning title=lint 门禁尚未生效::仓库缺少 app/lint-baseline.xml，本次已生成并上传为 artifact。请下载 'lint-baseline' 并提交到仓库，下次起门禁才会真正拦截新增问题。"
+          cp app/lint-baseline.xml /tmp/lint-baseline-for-review.xml
+          # 立刻移走，确保后续 lint 步骤看不到它（否则会被 AGP 自动应用）
+          mv app/lint-baseline.xml /tmp/baseline-generated.xml
+          echo "已生成基线供审阅，行数：$(wc -l < /tmp/baseline-generated.xml)"
+          echo "::warning title=lint 门禁尚未启用::仓库缺少 app/lint-baseline.xml。本次已生成供审阅的基线并上传 artifact，但它**不会**被用作门禁。请下载 'lint-baseline' 并提交到仓库 app/lint-baseline.xml，下次起门禁生效。在此之前，lint 会以全量问题为准，可能失败。"
           {
-            echo "### ⚠️ lint 门禁尚未生效"
+            echo "### ⚠️ lint 门禁尚未启用"
             echo ""
-            echo "仓库缺少 \`app/lint-baseline.xml\`，本次运行已自动生成并上传为 artifact \`lint-baseline\`。"
+            echo "仓库缺少 \`app/lint-baseline.xml\`。本次运行生成了一份**仅供审阅**的基线并上传为 artifact，"
+            echo "但它**不会**被用作门禁（否则会把本次新增的问题也收进基线，使门禁永远通过）。"
             echo ""
-            echo "**请下载该 artifact 并提交到仓库（路径 \`app/lint-baseline.xml\`），下次起门禁才会真正拦截新增问题。**"
+            echo "**请下载 artifact \`lint-baseline\` 并提交到仓库路径 \`app/lint-baseline.xml\`，下次起门禁生效。**"
             echo ""
-            echo "本次运行内已使用刚生成的基线，所以 lint 门禁仍然有效（只拦存量之外的问题）。"
+            echo "在此之前 lint 以全量问题为准，可能因存量问题失败。"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload lint baseline
+      - name: Upload baseline for review
         if: steps.baseline.outputs.exists == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: lint-baseline
-          path: app/lint-baseline.xml
+          path: /tmp/lint-baseline-for-review.xml
           if-no-files-found: error
           retention-days: 30
 
