@@ -224,6 +224,9 @@ class SongsPage(base: Context) : BasePage(base) {
         PlaybackStatsManager.stopUpdater()
         PlaybackStatsManager.releaseViews()
         unregisterPageReceiver(playStateReceiver)
+        // 本页自己的 handler 与 BasePage.mainHandler 是两套队列，后台任务回主线程的
+        // post 都排在它上面；销毁时一并清空，否则回调继续持有已销毁的页面。
+        handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 

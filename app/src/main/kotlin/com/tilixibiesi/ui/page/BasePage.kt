@@ -131,6 +131,10 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
         // 必须清空。子类在 super.onDestroy() 之前的清理不受影响。
         mainHandler.removeCallbacksAndMessages(null)
         receivers.toList().forEach { unregisterPageReceiver(it) }
+        // 子类投递到后台线程的回调都用 `pageView == null` 当作"页面已销毁"的判据，
+        // 这里必须真的置空，否则守卫恒为 false，销毁后的回调仍会操作已脱离的 View。
+        pageView = null
+        created = false
     }
 
     open fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {}
