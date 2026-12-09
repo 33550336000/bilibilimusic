@@ -1,6 +1,9 @@
 name: Build Release APK
 
 on:
+  # 发布权只属于 main 与版本标签。
+  # 其他分支（如 test）由 ci.yml 负责校验，绝不进入本工作流 ——
+  # 否则测试包会被上传到线上最新 Release，并把正式包挤出 KEEP_ASSETS 窗口。
   push:
     branches:
       - main

@@ -22,8 +22,19 @@ android {
     }
 
     lint {
+        // debug 变体走 baseline 门禁：只拦截"新增"问题，存量告警由 lint-baseline.xml 记账。
+        // baseline 由 CI 首次运行 `./gradlew :app:updateLintBaseline` 生成并回传入库。
+        // 不存在时 AGP 会当作空基线处理，lint 仍能跑通（只是不豁免任何存量问题）。
+        baseline = file("lint-baseline.xml")
+
+        // 打开默认关闭的检查项。之前这些规则一条都没跑过，开启了才发现真实告警量。
+        checkAllWarnings = true
+
+        // 门禁语义：`abortOnError = true` 让 `:app:lintDebug` 在存在"未被 baseline 豁免"
+        // 的问题时返回非零退出码，CI 的 "Run lint gate" 步骤据此拦截。
+        // 因为有了 baseline，存量 118 条告警不会触发失败，只有新增问题会。
+        abortOnError = true
         checkReleaseBuilds = false
-        abortOnError = false
     }
 
     bundle {

@@ -1,0 +1,188 @@
+name: CI
+
+# 校验工作流：只负责"能不能编译 + lint 是否新增问题 + 产出可安装的 debug APK"。
+# 绝不触碰 Release —— 发布权只属于 build-release.yml（main / V* 标签）。
+#
+# 触发范围覆盖所有分支与 PR，这样 test 之类的临时分支也能拿到云端验证，
+# 本地老设备就不必跑 Gradle 了。
+
+on:
+  push:
+    # main 交给 build-release.yml（它本来就会 assembleRelease），这里避免重复构建。
+    # 其余所有分支都走本工作流，临时分支（test 等）因此也能拿到云端验证。
+    branches-ignore:
+      - main
+    tags-ignore:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TZ: Asia/Shanghai
+
+jobs:
+  verify:
+    name: Lint & Assemble Debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 26
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "26"
+
+      - name: Configure Android SDK location
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::No ANDROID_HOME / ANDROID_SDK_ROOT on this runner"
+            exit 1
+          fi
+          # local.properties 不入库（.gitignore 已忽略），这里显式指向 runner 上的 SDK
+          echo "sdk.dir=${SDK_ROOT}" > local.properties
+          echo "Using SDK: ${SDK_ROOT}"
+
+      - name: Ensure required SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ -d "${SDK_ROOT}/build-tools/37.0.0" ]; then
+            echo "platforms;android-37.0 + build-tools;37.0.0 already present"
+            exit 0
+          fi
+          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      # ------------------------------------------------------------------
+      # Lint 门禁（baseline 模式）
+      #
+      # 仓库里若存在 app/lint-baseline.xml，则只拦截"新增"问题；
+      # 若不存在（首次接入），本步骤生成基线并作为 artifact 上传，
+      # 之后由维护者下载提交，下一轮起门禁才真正生效。
+      # 这样不会因为存量告警挡住任何一次提交。
+      # ------------------------------------------------------------------
+      - name: Check for existing lint baseline
+        id: baseline
+        run: |
+          if [ -f app/lint-baseline.xml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "已存在 app/lint-baseline.xml，直接以它为基线"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "未找到 app/lint-baseline.xml，本次运行将生成并上传"
+          fi
+
+      - name: Generate lint baseline (first run only)
+        if: steps.baseline.outputs.exists == 'false'
+        run: |
+          ./gradlew :app:updateLintBaseline --stacktrace
+          if [ ! -f app/lint-baseline.xml ]; then
+            echo "::error::updateLintBaseline 未生成 app/lint-baseline.xml"
+            exit 1
+          fi
+          echo "Baseline 已生成，行数：$(wc -l < app/lint-baseline.xml)"
+
+      - name: Upload lint baseline
+        if: steps.baseline.outputs.exists == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-baseline
+          path: app/lint-baseline.xml
+          if-no-files-found: error
+          retention-days: 30
+
+      # 写入 baseline 之后 lint 才会以它为准。这里用 app/lint.xml + baseline 双重约束。
+      - name: Run lint gate
+        run: |
+          set +e
+          ./gradlew :app:lintDebug --stacktrace
+          LINT_STATUS=$?
+          set -e
+
+          REPORT="app/build/reports/lint-results-debug.txt"
+          if [ -f "$REPORT" ]; then
+            echo "=== lint 摘要 ==="
+            tail -5 "$REPORT"
+            COUNT="$(grep -cE '^\S+: (Warning|Error):' "$REPORT" || true)"
+            echo "lint 问题数：${COUNT}"
+          fi
+
+          if [ "$LINT_STATUS" -ne 0 ]; then
+            echo "::error::lint 门禁未通过（存在新增问题或 lint 本身执行失败）"
+            exit "$LINT_STATUS"
+          fi
+          echo "lint 门禁通过"
+
+      - name: Upload lint reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-reports
+          path: |
+            app/build/reports/lint-results-*.txt
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      # ------------------------------------------------------------------
+      # Kotlin 编译器告警：Gradle 控制台默认不打印（走 problems report），
+      # 这里单独抓出来，作为可见性信号（不阻断构建）。
+      # ------------------------------------------------------------------
+      - name: Kotlin compiler warnings
+        run: |
+          ./gradlew :app:compileDebugKotlin --rerun-tasks --console=plain 2>&1 | tee /tmp/kotlinc.log
+          WARN="$(grep -cE '^w: ' /tmp/kotlinc.log || true)"
+          echo "Kotlin 编译器告警：${WARN} 条"
+          if [ "$WARN" -gt 0 ]; then
+            grep -E '^w: ' /tmp/kotlinc.log | head -50
+          fi
+
+      - name: Assemble debug
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Locate and rename APK
+        id: apk
+        run: |
+          SRC_DIR="app/build/outputs/apk/debug"
+          SRC="$SRC_DIR/app-debug.apk"
+          if [ ! -f "$SRC" ]; then
+            echo "::error::debug APK not found at $SRC"
+            ls -R "$SRC_DIR" || true
+            exit 1
+          fi
+          BRANCH="${GITHUB_REF_NAME//\//-}"
+          STAMP="$(TZ="${BUILD_TZ}" date +%Y%m%d-%H%M%S)"
+          NAME="debug-${BRANCH}-${STAMP}.apk"
+          cp "$SRC" "$NAME"
+          {
+            echo "name=$NAME"
+            echo "path=$PWD/$NAME"
+          } >> "$GITHUB_OUTPUT"
+          echo "Built: $NAME ($(stat -c%s "$NAME") bytes)"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
