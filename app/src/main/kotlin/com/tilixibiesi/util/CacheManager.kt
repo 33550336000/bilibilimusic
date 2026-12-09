@@ -59,10 +59,49 @@ class CacheManager {
             return result.sortedWith(compareBy({ isBiliAudioFile(it) }, { it.name }))
         }
 
+        /*
+         * 音频缓存的内存索引：`baseName -> File`。
+         *
+         * 为什么需要它：[findAudioFile] 原本每次调用都 `listFiles()` 两个目录 + 过滤 + 排序。
+         * 这个函数在**每次切歌**时都会经由 [getCachedFilePath] 走一遍（还有 [biliCacheQualityMismatch]
+         * 之类的路径），而 `/sdcard` 是 FUSE 挂载，冷缓存下一次目录扫描实测可达几十毫秒——
+         * 那是实打实的切歌掉帧。
+         *
+         * 现在扫描只在索引失效后的第一次查询时做一次，切歌路径退化成 HashMap 查表 + 一次
+         * `isFile`。`isFile` 是为了兜住"用户用文件管理器把缓存删了"这种外部改动——索引过期的
+         * 代价只是回到扫描一次，不会误播一个已经不存在的文件。
+         *
+         * 写法与 [BiliCoverLoader.localCoverName] 的封面索引保持一致：`@Volatile` 持有不可变
+         * Map，双重检查锁重建，调用方可以是任意线程。失效点集中在 CacheManager 内部
+         * （写入新缓存后、删除过期缓存后各一次），外界只读，不需要关心它的存在。
+         */
+        @Volatile
+        private var audioIndex: Map<String, File>? = null
+
+        /** 预热索引。放在 io 线程调，把首次扫描的代价挪出切歌路径。 */
+        fun refreshAudioIndex() {
+            buildAudioIndex()?.let { audioIndex = it }
+        }
+
+        /** 使索引失效；下次 [findAudioFile] 触发一次重建。 */
+        fun invalidateAudioIndex() {
+            audioIndex = null
+        }
+
         fun findAudioFile(name: String): File? {
             val target = AppPaths.sanitizeName(name)
             if (target.isEmpty()) return null
-            return listAudioFiles().firstOrNull { nameOf(it) == target }
+            val index = audioIndex ?: synchronized(this) {
+                audioIndex ?: buildAudioIndex().also { audioIndex = it }
+            } ?: return null
+            return index[target]?.takeIf { it.isFile }
+        }
+
+        private fun buildAudioIndex(): Map<String, File> {
+            val files = listAudioFiles()
+            val map = HashMap<String, File>(files.size)
+            files.forEach { file -> map.putIfAbsent(nameOf(file), file) }
+            return map
         }
 
         fun audioFileName(baseName: String, extension: String): String =
@@ -133,6 +172,8 @@ class CacheManager {
                     backup?.delete()
                     if (isBili) writeQuality(finalFile, qualityId)
                     musicBean.localPath = finalFile.absolutePath
+                    // 目录里多了一个文件，索引必须失效，否则切歌时查不到这份新缓存。
+                    invalidateAudioIndex()
                     DownloadNotifier.finish(
                         context,
                         musicBean.musicName,
@@ -287,6 +328,8 @@ class CacheManager {
             val recorded = readQualityIndex()[file.name] ?: return false
             if (recorded == qualityId) return false
             if (!file.delete()) return false
+            // 目录里少了一个文件：索引里还留着它，下次切歌会命中一个不存在的路径。
+            invalidateAudioIndex()
             writeQualityIndexLocked(readQualityIndex().toMutableMap().apply { remove(file.name) })
         }
         return true

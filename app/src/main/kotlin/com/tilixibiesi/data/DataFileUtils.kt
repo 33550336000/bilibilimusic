@@ -44,35 +44,54 @@ object DataFileUtils {
     private fun relWrite(rel: String): File =
         StoragePaths.resolveWrite(rel).apply { parentFile?.mkdirs() }
 
-    private val renameMap = mutableMapOf<String, String>()
+    /*
+     * 重命名表的两份索引，都是**不可变快照**，靠整表换引用来保证可见性。
+     *
+     * 为什么不能直接用可变的 Map：这两个表被两个线程并发写——
+     * [com.tilixibiesi.ui.page.SongsPage] 的 onCreate 在 io 线程调 [initRenameMap]，
+     * 而 [com.tilixibiesi.service.MusicPlayerService] 的 onCreate 在主线程也调一次；
+     * 与此同时有 50 多处 [getDisplayName] 在各线程上读。`mutableMapOf` 的
+     * clear()+写入期间读到的是**半初始化**状态（表被清空、只填了一半），
+     * 表现为"偶发的歌曲显示成原始名"。
+     *
+     * 现在写入方只碰这两份不可变表，最后一步 `@Volatile` 赋值原子生效；
+     * 读取方拿到的永远是某一次完整构建的结果，不可能读到中间态，且不加锁。
+     */
+    @Volatile
+    private var renameSnapshot: Map<String, String> = emptyMap()
 
-    private val renameMapByFileName = mutableMapOf<String, String>()
+    @Volatile
+    private var renameFileSnapshot: Map<String, String> = emptyMap()
 
     fun initRenameMap() {
-        renameMap.clear()
-        renameMapByFileName.clear()
+        val byRaw = HashMap<String, String>()
+        val byFileName = HashMap<String, String>()
         val file = relRead(RENAME_FILE_REL)
-        if (!file.exists()) return
-        try {
-            BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
-                reader.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { line ->
-                        val idx = line.indexOf('=')
-                        if (idx > 0 && idx < line.length - 1) {
-                            val original = line.substring(0, idx).trim()
-                            val newName = line.substring(idx + 1).trim()
-                            if (original.isNotEmpty() && newName.isNotEmpty()) {
-                                renameMap[original] = newName
-                                renameMapByFileName[fileNameKey(original)] = newName
+        if (file.exists()) {
+            try {
+                BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
+                    reader.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { line ->
+                            val idx = line.indexOf('=')
+                            if (idx > 0 && idx < line.length - 1) {
+                                val original = line.substring(0, idx).trim()
+                                val newName = line.substring(idx + 1).trim()
+                                if (original.isNotEmpty() && newName.isNotEmpty()) {
+                                    byRaw[original] = newName
+                                    byFileName[fileNameKey(original)] = newName
+                                }
                             }
                         }
-                    }
+                }
+            } catch (e: Exception) {
+                AppLog.d(TAG, "初始化重命名映射失败: ${e.message}")
             }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "初始化重命名映射失败: ${e.message}")
         }
+        // 文件不存在/解析失败都落到空表，语义与原来的 clear() 一致。
+        renameSnapshot = byRaw
+        renameFileSnapshot = byFileName
     }
 
     private fun fileNameKey(name: String): String =
@@ -80,10 +99,12 @@ object DataFileUtils {
 
     fun getDisplayName(rawName: String?): String {
         if (rawName == null) return ""
-        renameMap[rawName]?.let { return it }
+        // 一次方法调用内复用同一份快照，避免两个字段在并发重建时取自不同代次。
+        val byRaw = renameSnapshot
+        byRaw[rawName]?.let { return it }
         val stripped = stripAudioExtension(rawName)
-        renameMap[stripped]?.let { return it }
-        renameMapByFileName[AppPaths.sanitizeName(stripped)]?.let { return it }
+        byRaw[stripped]?.let { return it }
+        renameFileSnapshot[AppPaths.sanitizeName(stripped)]?.let { return it }
         return stripped
     }
 
@@ -97,8 +118,11 @@ object DataFileUtils {
 
     fun saveRenameEntry(originalName: String?, newDisplayName: String?) {
         if (originalName == null || newDisplayName == null) return
-        renameMap[originalName] = newDisplayName
-        renameMapByFileName[fileNameKey(originalName)] = newDisplayName
+        // 复制-改-换引用：不原地改快照，读方永远看到完整的一代。
+        renameSnapshot = HashMap(renameSnapshot).apply { put(originalName, newDisplayName) }
+        renameFileSnapshot = HashMap(renameFileSnapshot).apply {
+            put(fileNameKey(originalName), newDisplayName)
+        }
         try {
             val dir = relWrite(APPDATA_REL)
             if (!dir.exists()) dir.mkdirs()
@@ -109,9 +133,11 @@ object DataFileUtils {
     }
 
     fun removeRenameEntry(originalName: String): Boolean {
-        val removed = renameMap.remove(originalName) != null
-        renameMapByFileName.remove(fileNameKey(originalName))
+        val key = fileNameKey(originalName)
+        val removed = renameSnapshot.containsKey(originalName)
         if (removed) {
+            renameSnapshot = HashMap(renameSnapshot).apply { remove(originalName) }
+            renameFileSnapshot = HashMap(renameFileSnapshot).apply { remove(key) }
             try {
                 val dir = relWrite(APPDATA_REL)
                 if (!dir.exists()) dir.mkdirs()
@@ -125,7 +151,7 @@ object DataFileUtils {
 
     private fun writeRenameFile() {
         val sb = StringBuilder()
-        renameMap.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
+        renameSnapshot.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
         AtomicFileWriter.writeText(relWrite(RENAME_FILE_REL), sb.toString())
     }
 
