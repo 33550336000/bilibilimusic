@@ -58,7 +58,40 @@ class FocusController(
 
     private var audioFocus: AudioFocusController? = null
     private var policy: Policy = Policy.FULL
-    private var pendingResumeOnGain = false
+
+    /**
+     * 是否处在「系统延迟授予焦点、之后会自动续播」的状态。
+     *
+     * `DELAYED` 时置 true，[handleGain] 消费它并回调
+     * [Listener.onFocusGainResume]；`GRANTED` / `FAILED` / [abandon] 都置 false。
+     *
+     * 服务侧需要**读**它来做判决：`onPrepared` 发现没焦点时可以据此区分两种情形——
+     * true 表示"系统稍后会授予，安静地停在暂停态等回调就行"；false 表示"这次干脆没
+     * 拿到，不会有人来叫我们续播"，状态要如实落成用户可见的暂停。
+     *
+     * 写入口只在本类内部（`private set`），状态归属仍然单一。
+     */
+    var pendingResumeOnGain: Boolean = false
+        private set
+
+    /**
+     * 此刻是否**确认**持有播放所需的音频焦点。
+     *
+     * 与 [pendingResumeOnGain] 的分工（两者不能互相替代）：
+     * - [pendingResumeOnGain] 回答的是「系统之后回 GAIN 时，要不要自动续播」——它是
+     *   一个**重试信号**，只在 `DELAYED` 时置位；
+     * - 本属性回答的是「**此刻**能不能真的出声」——它是**判决依据**，供那些
+     *   "申请焦点的结果早就返回了、现在才真正要出声"的时机查询，典型就是
+     *   `prepare` 是异步的：`onPrepared` 到达时可能已经过了几秒，这期间焦点可能
+     *   从未授予（通话中）或被系统拿走。
+     *
+     * 置 true 的时机只有两个：`requestForPlayback()` 拿到 `GRANTED`、或收到
+     * `AUDIOFOCUS_GAIN` 回调（延迟授予后系统兑现）。`abandon()` 与任何 LOSS 都置 false，
+     * 宁可少出声也不要在没焦点时硬播。
+     */
+    @Volatile
+    var isHeld: Boolean = false
+        private set
 
     /**
      * [Policy.FULL] 下唯一的「重抢焦点」重试。
@@ -73,7 +106,10 @@ class FocusController(
             // 只有真的重新拿到焦点才续播；仍被占用就保持暂停，
             // 把续播的决定权交回给系统的下一次 GAIN 回调。
             if (focus.request() == AudioFocusController.Result.GRANTED) {
+                isHeld = true
                 listener.onFocusGainResume()
+            } else {
+                isHeld = false
             }
         }
     }
@@ -108,14 +144,17 @@ class FocusController(
         return when (val result = focus.request()) {
             AudioFocusController.Result.GRANTED -> {
                 pendingResumeOnGain = false
+                isHeld = true
                 result
             }
             AudioFocusController.Result.DELAYED -> {
                 pendingResumeOnGain = true
+                isHeld = false
                 result
             }
             AudioFocusController.Result.FAILED -> {
                 pendingResumeOnGain = false
+                isHeld = false
                 result
             }
         }
@@ -125,6 +164,9 @@ class FocusController(
     fun abandon() {
         handler.removeCallbacks(resumeRunnable)
         pendingResumeOnGain = false
+        // 主动放弃之后就不再有"可以出声"的授权了：直到下一次拿到 GRANTED 为止，
+        // 任何"要出声"的判断都应当被拒绝。
+        isHeld = false
         audioFocus?.abandon()
     }
 
@@ -173,6 +215,8 @@ class FocusController(
      * 这里无权替他决定用户是不是手动暂停的。
      */
     private fun handleGain() {
+        // 系统回 GAIN 就意味着焦点现在确实在我们手上（含 DELAYED 之后的兑现）。
+        isHeld = true
         if (pendingResumeOnGain) {
             pendingResumeOnGain = false
             listener.onFocusGainResume()
@@ -186,6 +230,8 @@ class FocusController(
      *   `LOSS_TRANSIENT*`（通话、导航播报）为 false。
      */
     private fun handleLoss(permanent: Boolean) {
+        // 焦点被拿走（含瞬态）：在重新拿到 GRANTED 之前都不许出声。
+        isHeld = false
         when (policy) {
             Policy.INTERRUPTIVE -> {
                 // 事件驱动：暂停就好，焦点留着，等系统回 GAIN 再续播。

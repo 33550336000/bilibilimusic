@@ -57,7 +57,32 @@ class PlaybackResolver(
 
         /** 重试同一首时被调用：宿主负责同步展示状态与队列副作用。 */
         fun onTrackRestarting()
+
+        /**
+         * 宿主是否仍然存活（服务未销毁）。
+         *
+         * ### 为什么除了代际号还要这一道
+         * 代际号只能识别"解析途中换了一首歌"，识别不了"服务已经销毁"。而
+         * `stopPlay() → stopSelf() → onDestroy` 这条路径上**没有任何代码递增代际号**，
+         * 于是 onDestroy 之后迟到的解析结果会顺利通过 `isCurrent` 校验，一路走到
+         * `MediaPlayerHolder.prepare()` 并重建播放器——用户已经停掉的歌重新响起来，
+         * 且此时通知栏、媒体会话、UI 全部已释放，**没有任何入口能停下来**。
+         *
+         * 所以所有异步回调落地时都必须**同时**校验这条。它与
+         * `MediaPlayerHolder.destroyed` 是两道独立的闸：这里拦住绝大多数路径，
+         * 万一以后新增了绕过 resolver 的异步起播，holder 那一道仍然兜得住。
+         */
+        fun isAlive(): Boolean
     }
+
+    /**
+     * 异步回调落地前的统一门。
+     *
+     * 必须**同时**满足两个条件才允许继续：代际号仍然是当前代，**且**宿主还活着。
+     * 集中成一个方法而不是每处手写两行判断，是为了让"新增异步回调忘了校验"这件事
+     * 在评审时一眼能看出来——本类的所有 `mainHandler.post` 里出现的都是它。
+     */
+    private fun isCallbackValid(gen: Int): Boolean = source.isAlive() && session.isCurrent(gen)
 
     private companion object {
         const val TAG = "PlaybackResolver"
@@ -158,7 +183,7 @@ class PlaybackResolver(
         val preferred = audioQuality().id
         urls.resolve(
             gen = gen,
-            isCurrent = session::isCurrent,
+            isCurrent = ::isCallbackValid,
             fetch = { audioUrls(bean, preferred) },
             onResult = { list ->
                 val first = list.first()
@@ -177,7 +202,7 @@ class PlaybackResolver(
             val preferred = audioQuality().id
             val list = audioUrls(bean, preferred)
             mainHandler.post {
-                if (!session.isCurrent(gen)) return@post
+                if (!isCallbackValid(gen)) return@post
                 urls.applyResolvedWithPrimary(bvid, firstUrl, list, preferred)
             }
         }
@@ -198,7 +223,7 @@ class PlaybackResolver(
         AppExecutors.io.execute {
             val list = audioUrls(bean, qualityId)
             mainHandler.post {
-                if (!session.isCurrent(gen)) return@post
+                if (!isCallbackValid(gen)) return@post
                 urls.applyResolved(bvid, list, qualityId, resetRetry = false)
                 val qualityUrl = list.firstOrNull() ?: playingPath
                 cacheManager.startBackgroundCache(bean, context, qualityUrl)
@@ -218,13 +243,13 @@ class PlaybackResolver(
         // 不要求强一致，所以整体异步；回调在主线程，后续动作沿用原来的顺序。
         cacheManager.removeOutdatedBiliCache(bean, quality.id) { needReResolve ->
             if (!needReResolve) return@removeOutdatedBiliCache
-            if (!session.isCurrent(gen)) return@removeOutdatedBiliCache
+            if (!isCallbackValid(gen)) return@removeOutdatedBiliCache
             // 只在真正需要重解析时才清本地路径：否则保留缓存的 localPath 直接返回。
             bean.localPath = null
             AppExecutors.io.execute {
                 val list = audioUrls(bean, quality.id)
                 mainHandler.post {
-                    if (!session.isCurrent(gen)) return@post
+                    if (!isCallbackValid(gen)) return@post
                     val first = list.firstOrNull() ?: return@post
                     urls.applyResolved(bvid, list, quality.id, resetRetry = true)
                     bean.musicUrl = first
@@ -251,7 +276,7 @@ class PlaybackResolver(
         AppExecutors.io.execute {
             val list = audioUrls(bean, quality.id)
             mainHandler.post {
-                if (!session.isCurrent(gen)) return@post
+                if (!isCallbackValid(gen)) return@post
                 urls.applyResolved(bvid, list, quality.id, resetRetry = false)
                 val url = list.firstOrNull() ?: return@post
                 cacheManager.startBackgroundCache(bean, context, url)
@@ -295,7 +320,7 @@ class PlaybackResolver(
                 val preferred = audioQuality().id
                 urls.resolve(
                     gen = session.generation,
-                    isCurrent = session::isCurrent,
+                    isCurrent = ::isCallbackValid,
                     fetch = { audioUrls(bean, preferred) },
                     onResult = { list ->
                         val fresh = list.first()

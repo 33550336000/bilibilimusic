@@ -114,10 +114,7 @@ class MusicPlayerService : Service(),
         const val ACTION_UPDATE_FOCUS_MODE = "com.tilixibiesi.ACTION_UPDATE_FOCUS_MODE"
         const val ACTION_PAUSE_FOR_VIDEO = "com.tilixibiesi.ACTION_PAUSE_FOR_VIDEO"
         const val ACTION_REFRESH_PROGRESS_SETTING = "com.tilixibiesi.ACTION_REFRESH_PROGRESS_SETTING"
-        const val ACTION_KEEP_ALIVE = "com.tilixibiesi.ACTION_KEEP_ALIVE"
         const val ACTION_UPDATE_AUDIO_QUALITY = "com.tilixibiesi.ACTION_UPDATE_AUDIO_QUALITY"
-
-        private const val ACTION_BOOT_START = "com.tilixibiesi.ACTION_BOOT_START"
 
         const val EXTRA_POSITION = "EXTRA_POSITION"
         const val EXTRA_TOGGLE_IF_CURRENT = "EXTRA_TOGGLE_IF_CURRENT"
@@ -132,9 +129,6 @@ class MusicPlayerService : Service(),
         const val EXTRA_PLAY_MODE = "EXTRA_PLAY_MODE"
         const val EXTRA_CURRENT_POSITION = "CURRENT_POSITION"
         const val EXTRA_DURATION = "DURATION"
-
-        @Volatile
-        private var foregroundDeferred = false
 
         // ---- 对 UI 暴露的只读状态（服务维护，UI 只读）----
 
@@ -194,15 +188,6 @@ class MusicPlayerService : Service(),
         /** 列表原地刷新：新列表里没有正在播的歌时放弃这次同步。 */
         fun syncQueue(list: List<MusicBean>) {
             PlayQueue.syncQueue(list, serviceSession?.bean)
-        }
-
-        fun startSilentlyFromBoot(context: Context) {
-            foregroundDeferred = true
-            runCatching {
-                context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                    action = ACTION_BOOT_START
-                })
-            }.onFailure { AppLog.d(TAG, "开机启动服务失败: ${it.message}") }
         }
 
         fun pauseForVideoPlayback(context: Context) {
@@ -314,6 +299,9 @@ class MusicPlayerService : Service(),
             DataFileUtils.initRenameMap()
             val full = if (needRebuild) queue.buildFullListBlocking() else null
             mainHandler.post {
+                // 列表构建要读全量 JSON，慢盘上可能跑到 onDestroy 之后。此时再去
+                // 写会话状态、刷通知就是对着一个已销毁的服务操作了。
+                if (!isServiceRunning) return@post
                 if (full != null) PlayQueue.setQueue(full, session.bean)
                 holder.setLooping(session.playMode == SpUtils.PlayMode.SINGLE_LOOP)
                 restorePlayState()
@@ -332,32 +320,18 @@ class MusicPlayerService : Service(),
      * 可能走完全不同分支（例如 [ACTION_PLAY] 在 toggleIfCurrent / 指定位置 /
      * 暂停恢复 / 文件模式 四种情况下行为都不一样）。
      *
-     * 除 [ACTION_KEEP_ALIVE] 等少数立即返回的分支外，末尾统一返回 START_STICKY，
-     * 让系统在内存回收后重建服务并触发 [restorePlayState] 续播。
+     * 末尾统一返回 START_STICKY，让系统在内存回收后重建服务并触发 [restorePlayState]
+     * 续播。**不要**再加 `onTaskRemoved` 里自拉起的覆写：Android 12+ 从后台启动
+     * 前台服务必然抛 `ForegroundServiceStartNotAllowedException`，那条路径纯耗电零收益。
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null && intent.action != ACTION_BOOT_START) foregroundDeferred = false
-
-        // 只要不是开机静默启动，进来就先无条件进前台：系统对 startForegroundService()
-        // 只给 5 秒，把 startForeground 挂在后面的异步恢复流程上必然偶发超时崩溃。
-        // 开机路径不在这里进前台（系统会拒绝），等用户打开界面时有真实 Intent 再进。
-        if (!foregroundDeferred) notifications.enterForeground()
+        // 进来就先无条件进前台：系统对 startForegroundService() 只给 5 秒，把
+        // startForeground 挂在后面的异步恢复流程上必然偶发超时崩溃。
+        notifications.enterForeground()
 
         when (intent?.action) {
-            ACTION_KEEP_ALIVE -> {
-                // 顶部已经无条件进过前台了，这里什么都不用做。
-                // 旧实现在这个分支又 startForeground 了一次（重建通知 + 读播放器），
-                // 等于每条保活命令都多一次无谓的 binder 往返与通知重绘。
-                // 真正需要的"把服务钉在前台"已经由上面的 enterForeground() 完成。
-                return START_STICKY
-            }
-
             ACTION_UPDATE_FOCUS_MODE -> {
-                focus.init()
-                holder.applyAudioAttributes()
-                if (session.displayName != null && holder.playing()) {
-                    focus.requestForPlayback()
-                }
+                applyFocusModeChange()
                 return START_STICKY
             }
 
@@ -567,7 +541,16 @@ class MusicPlayerService : Service(),
         ticker.stop()
         holder.reset()
         clearLyricState()
-        focus.requestForPlayback()
+        // [P0-4] 起播前申请焦点，但**不因结果非 GRANTED 就中止**：这里的 prepare 是异步的，
+        // 真正出声发生在 onPrepared，那时会用 focus.isHeld 做最终判决。这里只是尽早发起
+        // 申请——DELAYED 时 FocusController 会记下 pendingResumeOnGain，系统回 GAIN 就续播。
+        // 继续寻址而不 return 的理由：地址解析/缓存命中本身与音频路由无关，把播放器准备好
+        // 之后停在"就绪但暂停"的位置，用户再点播放是瞬时的；这比"什么都没准备、再点一次
+        // 又要等一轮解析"体验更好，也不会在无焦点时出声。
+        val focusResult = focus.requestForPlayback()
+        if (focusResult != AudioFocusController.Result.GRANTED) {
+            AppLog.d(TAG, "起播时焦点未立即授予($focusResult)，将停在暂停态等待")
+        }
 
         if (isFileMode && filePath != null) {
             resolver.resolveAndPlay(bean, gen, autoCache = false)
@@ -590,7 +573,13 @@ class MusicPlayerService : Service(),
         ticker.stop()
         holder.reset()
         clearLyricState()
-        focus.requestForPlayback()
+        // 同 startTrack：发起焦点申请，最终"能不能出声"由 onPrepared 的 isHeld 判决。
+        // 重试路径上即便 FAILED 也继续寻址——地址解析与音频路由无关，
+        // 拿到地址后 onPrepared 会停在暂停态等焦点，比让用户在无提示的情况下干等要好。
+        val focusResult = focus.requestForPlayback()
+        if (focusResult != AudioFocusController.Result.GRANTED) {
+            AppLog.d(TAG, "重试时焦点未立即授予($focusResult)，将停在暂停态等待")
+        }
         resolver.resolveAndPlay(bean, gen, autoCache = false)
     }
 
@@ -611,7 +600,27 @@ class MusicPlayerService : Service(),
             session.pendingResumePlaying = false
         }
 
-        holder.start()
+        // ---- [P0-4] 出声前的最后一道焦点判决 ----
+        // startTrack 里的 focus.requestForPlayback() 只是**发起**申请，而 prepare 是异步的：
+        // 结果可能几秒后才回来。这期间焦点可能从未授予（通话/导航占用 → DELAYED 或 FAILED），
+        // 或已经被别的应用拿走。旧实现不看结果就 holder.start()，于是"通话中点了播放，
+        // 声音直接从听筒/外放挤出来"。这里用 FocusController.isHeld（权威的"此刻是否持有
+        // 焦点"）做最终判断，而不是去猜申请时的返回值。
+        //
+        // 注意 isHeld 与 pendingResumeOnGain 的分工：若当初返回 DELAYED，
+        // pendingResumeOnGain 已被 FocusController 置 true，系统回 GAIN 时会走
+        // onFocusGainResume → resumePlay 自动续播，所以这里不需要自己排定时器。
+        var pendingFocusResume = false
+        if (startPlaying && !focus.isHeld) {
+            AppLog.d(TAG, "prepare 完成但未持有音频焦点，保持暂停等待续播")
+            startPlaying = false
+            // 只有"系统稍后会授予"（DELAYED）时才有续播机会：
+            // pendingResumeOnGain 为 true 表示 onFocusGainResume 会被调用。
+            pendingFocusResume = focus.pendingResumeOnGain
+        }
+
+        // 未获焦点就**根本不调 start()**：先 start 再 pause 会漏出一声爆音。
+        if (startPlaying) holder.start()
         if (resumeTarget > 0 && resumeTarget < holder.durationMs()) {
             holder.seekTo(resumeTarget)
         }
@@ -625,11 +634,16 @@ class MusicPlayerService : Service(),
                 holder.seekTo(target.coerceAtMost(holder.durationMs().toInt().coerceAtLeast(0)))
             }
         }
-        if (!startPlaying) holder.pause()
+        // 旧实现在这里有一个无条件的 `if (!startPlaying) holder.pause()`：那是因为它先
+        // 无条件 start() 再按 pendingResumePlaying 回退。现在 start() 本身就有条件，
+        // "恢复成暂停态"这条路径从未 start 过，不需要 pause()，也就少一次状态切换。
 
         session.isPlaying = startPlaying
         session.isPaused = !startPlaying
-        session.isUserPaused = !startPlaying
+        // pendingFocusResume 时**不能**记成 isUserPaused：那个标记的含义是"用户主动暂停"，
+        // 而这里恰恰是"用户想听、只是暂时没焦点"。记错会让 onFocusGainResume 直接 return，
+        // 导致延迟授予后永远不续播。
+        session.isUserPaused = !startPlaying && !pendingFocusResume
         syncStatics()
 
         val name = session.displayName ?: ""
@@ -776,6 +790,102 @@ class MusicPlayerService : Service(),
         if (focus.shouldAbandonOnPermanentLoss()) focus.abandon()
     }
 
+    /**
+     * 设置页切换"音频焦点模式 / 通话音量优化"后的落地动作。
+     *
+     * ### 两件事，顺序不能反
+     * 1. [FocusController.init]：重量级，先丢弃旧的 `AudioFocusRequest` 再按新设置重建；
+     * 2. 刷新播放器音频属性（[P1]）。`MediaPlayer.setAudioAttributes()` **只在 Idle 态
+     *    可调用**，播放中调用会抛 `IllegalStateException`——旧实现用 runCatching 吞掉，
+     *    于是"设置保存成功、实际没生效"且没有任何反馈。
+     *
+     * 这里按 [MediaPlayerHolder.AudioAttributesResult] 分流：
+     * - [MediaPlayerHolder.AudioAttributesResult.APPLIED]：播放器本来就在 Idle 态，改完即可；
+     * - [MediaPlayerHolder.AudioAttributesResult.RECREATED]：播放器非 Idle 被换掉了，
+     *   **必须重新 prepare 才能恢复出声**。用 `pendingResumePosition/Playing` 让
+     *   `onPrepared` 回到原位置，用户听感上只是"顿一下"而不是"停了"；
+     * - [MediaPlayerHolder.AudioAttributesResult.UNAVAILABLE]：播放器不可用，什么也不做。
+     *
+     * 焦点也重新申请一次（仅在真的在播时）：`focus.init()` 刚才已经 abandon 掉了旧请求，
+     * 不重新申请的话，改个设置就会让当前播放失去焦点保护，下一次通话打断再也收不到通知。
+     */
+    private fun applyFocusModeChange() {
+        focus.init()
+
+        // 换实例会打断播放，所以位置与播放状态必须在切换之前取。
+        val wasPlaying = holder.playing()
+        val resumePosition = holder.positionMs()
+
+        when (holder.refreshAudioAttributes()) {
+            MediaPlayerHolder.AudioAttributesResult.RECREATED -> {
+                // 播放器已被换成 Idle 态的新实例，数据源没了：用同一个地址重新挂上。
+                if (session.displayName == null) return
+                // 位置与"是否要出声"先记账，onPrepared 会消费它们。
+                session.pendingResumePosition = resumePosition.toInt()
+                session.pendingResumePlaying = wasPlaying
+                if (wasPlaying) {
+                    // 关键：`focus.init()` 已经 abandon 掉旧请求（isHeld 归 false），
+                    // 不在这里重新申请的话，onPrepared 的焦点判决会一律拒绝出声，
+                    // 表现为"改一下设置就再也不播了"。
+                    val result = focus.requestForPlayback()
+                    if (result != AudioFocusController.Result.GRANTED) {
+                        // 拿不到焦点就干脆不要出声：把 pendingResumePlaying 清成 false，
+                        // 让 onPrepared 直接落成暂停态（pendingResumeOnGain 由
+                        // FocusController 维护，系统回 GAIN 时仍会续播）。
+                        AppLog.d(TAG, "改设置后申请焦点未授予($result)，本次不续播")
+                        session.pendingResumePlaying = false
+                    }
+                }
+                if (!holder.reprepareLast()) {
+                    AppLog.d(TAG, "刷新音频属性后重新准备失败，当前曲目无法续播")
+                    session.pendingResumePosition = -1
+                    session.pendingResumePlaying = false
+                    session.isPlaying = false
+                    session.isPaused = true
+                    syncStatics()
+                    ticker.stop()
+                    notifications.update(session.displayName ?: "", false)
+                } else {
+                    // 重新 prepare 期间通知栏/广播要如实反映"没在出声"，否则用户会看到
+                    // 一个"显示播放中但没声音"的假状态。
+                    session.isPlaying = false
+                    session.isPaused = false
+                    syncStatics()
+                    notifications.update(session.displayName ?: "", false)
+                }
+            }
+
+            MediaPlayerHolder.AudioAttributesResult.APPLIED -> {
+                // 播放器没被换，只是换了属性。`focus.init()` 已 abandon 旧请求，
+                // 正在播就必须补一次申请，否则当前播放会在无焦点保护下裸奔：
+                // 下一次通话打断收不到回调，声音会一直往通话里灌。
+                if (wasPlaying && session.displayName != null) {
+                    val result = focus.requestForPlayback()
+                    if (result != AudioFocusController.Result.GRANTED) {
+                        // 属性已经生效，但此刻拿不到焦点：立刻停声，等 onFocusGain 续播。
+                        // 不这么做的话，"通话中改设置"会变成"通话中突然外放"。
+                        AppLog.d(TAG, "改设置后申请焦点未授予($result)，先暂停等待")
+                        holder.pause()
+                        session.isPaused = true
+                        // 不能记成用户主动暂停：onFocusGainResume 用它做闸门。
+                        session.isUserPaused = false
+                        session.isPlaying = false
+                        syncStatics()
+                        ticker.stop()
+                        mediaSessionManager.updatePlaybackState(
+                            PlaybackState.STATE_PAUSED, holder.positionMs(), 0f
+                        )
+                        sendPlayStateBroadcast(false, session.displayName ?: "")
+                        notifications.update(session.displayName ?: "", false)
+                        savePlayState()
+                    }
+                }
+            }
+
+            MediaPlayerHolder.AudioAttributesResult.UNAVAILABLE -> Unit
+        }
+    }
+
     // ==================================================================
     // 播放控制
     // ==================================================================
@@ -791,9 +901,43 @@ class MusicPlayerService : Service(),
         }
     }
 
+    /**
+     * 续播。
+     *
+     * ### [P0-4] 焦点结果**必须**被尊重
+     * 旧实现在这里调完 `requestForPlayback()` 就把返回值丢掉，接着无条件 `holder.start()`。
+     * 后果：通话中 / 导航播报中（申请结果是 `DELAYED`）点播放，声音会立刻挤出来；
+     * 被别的应用永久占了焦点（`FAILED`）时也一样——**"暂停"这个动作被完全绕过**。
+     *
+     * 现在按三态分流：
+     * - [AudioFocusController.Result.GRANTED]：正常续播；
+     * - [AudioFocusController.Result.DELAYED]：**不出声**，保持暂停，只记状态等系统回调。
+     *   `FocusController` 内部已经把 `pendingResumeOnGain` 置 true，系统回 `GAIN` 时
+     *   会走 [onFocusGainResume] → 回到本方法并拿到 GRANTED 完成续播；
+     * - [AudioFocusController.Result.FAILED]：同样不出声，保持暂停，等用户重新点。
+     *
+     * 关键细节：DELAYED 分支**不能**把 `isUserPaused` 置 true。它的语义是"用户主动暂停"，
+     * 而 [onFocusGainResume] 恰恰用 `isUserPaused` 做闸门；置错就永远等不到续播。
+     */
     private fun resumePlay() {
         if (!session.isPaused) return
-        focus.requestForPlayback()
+        val focusResult = focus.requestForPlayback()
+        if (focusResult != AudioFocusController.Result.GRANTED) {
+            // 不出声：只把"想播但没授权"的状态落地，并让通知栏如实显示暂停。
+            // 这里不释放 WiFi 锁（本来就是没播的暂停态），也不 ticker.start()。
+            AppLog.d(TAG, "续播申请焦点未授予($focusResult)，保持暂停等待系统回调")
+            session.isPaused = true
+            session.isUserPaused = false
+            session.isPlaying = false
+            syncStatics()
+            ticker.stop()
+            mediaSessionManager.updatePlaybackState(
+                PlaybackState.STATE_PAUSED, holder.positionMs(), 0f
+            )
+            notifications.update(session.displayName ?: "", false)
+            savePlayState()
+            return
+        }
         if (!holder.start()) return
         session.isPaused = false
         session.isUserPaused = false
@@ -852,11 +996,37 @@ class MusicPlayerService : Service(),
         sendPlayStateBroadcast(false, "")
     }
 
-    /** 单曲循环：原地重新开始。 */
+    /**
+     * 单曲循环：原地重新开始。
+     *
+     * ### [P0-4] 必须先拿焦点、再出声（顺序与旧实现相反）
+     * 旧实现是先 `seekTo(0)` + `start()` **再**申请焦点，两个问题：
+     * 1. 申请结果被丢弃，通话中单曲循环会一直往通话里灌歌；
+     * 2. 先 start 后申请，等于"先出声再问许可"，被打断时已经漏出一段声音。
+     *
+     * 现在先申请、拿到 GRANTED 才 seek + start；否则停在曲首保持暂停，等
+     * [onFocusGainResume] 续播（此时 `isPaused` 为 true 正是续播的入口条件）。
+     */
     private fun restartFromStart() {
+        val focusResult = focus.requestForPlayback()
+        if (focusResult != AudioFocusController.Result.GRANTED) {
+            AppLog.d(TAG, "单曲循环重播申请焦点未授予($focusResult)，停在曲首等待")
+            // 位置回到曲首但仍保持暂停：用户看到的是"从头开始但暂停"，
+            // 而不是"循环卡住不动"。
+            holder.seekTo(0)
+            session.isPaused = true
+            session.isUserPaused = false
+            session.isPlaying = false
+            syncStatics()
+            ticker.stop()
+            mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
+            sendPlayStateBroadcast(false, session.displayName ?: "")
+            notifications.update(session.displayName ?: "", false)
+            savePlayState()
+            return
+        }
         holder.seekTo(0)
         holder.start()
-        focus.requestForPlayback()
         ticker.start()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
         acquireWifiLock()
@@ -960,6 +1130,8 @@ class MusicPlayerService : Service(),
                 DataFileUtils.getDisplayName(it.musicName) == savedDisplayName
             }
             mainHandler.post {
+                // 同上：读整份收藏 JSON 可能跨过 onDestroy，落地前先确认服务还在。
+                if (!isServiceRunning) return@post
                 if (biliBean != null) {
                     queue.enterHistoryMode(history, biliBean)
                     session.resetForNewTrack(biliBean, savedDisplayName, biliBean.musicName)
@@ -1197,10 +1369,23 @@ class MusicPlayerService : Service(),
     // PlaybackResolver.Source / ProgressTicker.State
     // ==================================================================
 
-    /** 解析器需要宿主做的四件事：起播、推进、放弃、判断播放意图。 */
+    /** 解析器需要宿主做的事：起播、推进、放弃、判断播放意图、判断是否还活着。 */
     private val resolverSource = object : PlaybackResolver.Source {
         override fun prepare(path: String, headers: Map<String, String>): Boolean =
             holder.prepare(path, headers)
+
+        /**
+         * [P0-1] 服务是否仍然存活。
+         *
+         * 用 companion 的 [isServiceRunning] 判断：它在 `onCreate` 首行置 true、
+         * `onDestroy` 首行置 false，且是 `@Volatile`，所以被 io 线程投递回主线程的
+         * 回调读到的值是最新的。
+         *
+         * 注意判断依据**不能**用 `serviceSession != null`：那个字段在 onDestroy 末尾
+         * 才置 null，而且在 onCreate 里也晚于 isServiceRunning 赋值，两段窗口都不如
+         * isServiceRunning 精确。
+         */
+        override fun isAlive(): Boolean = isServiceRunning
 
         override fun advance() {
             queue.playNext()
@@ -1255,9 +1440,33 @@ class MusicPlayerService : Service(),
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * 服务销毁：**先断掉一切可能让声音重新响起来的路径**，再释放资源。
+     *
+     * ### 首行 `session.nextGeneration()` 为什么必须是首行
+     * `stopPlay() → stopSelf() → onDestroy` 这条路径上其他代码都不会推进代际号。
+     * 于是在途的异步任务（B 站地址解析、换音质的重解析、收藏历史加载）回到主线程时，
+     * `session.isCurrent(gen)` 仍然返回 **true**，校验通过后一路走到
+     * `MediaPlayerHolder.prepare()`，重建出一个新的 `MediaPlayer` 并播放用户已经停掉的歌。
+     * 此时通知栏被 `STOP_FOREGROUND_REMOVE` 撤掉、媒体会话已 release、UI 也不在，
+     * **没有任何入口能把这声音停下来**——这就是"幽灵播放"。
+     *
+     * 现在有三道闸，且彼此独立（任何一道单独成立都能阻断）：
+     * 1. 本方法首行推进代际号 → 所有在途回调的 `isCurrent` 立即失效；
+     * 2. `PlaybackResolver` 的每个回调额外校验 [PlaybackResolver.Source.isAlive]；
+     * 3. `MediaPlayerHolder.release()` 置 `destroyed`，`ensureCreated()`/`prepare()`
+     *    此后一律拒绝创建播放器。
+     *
+     * 顺序也有讲究：先推进代际号（一行，最快）把在途回调全部作废，再停定时器、
+     * 最后才拆播放器，避免此刻正在跑的 tick 或回调读到半释放的播放器。
+     */
     override fun onDestroy() {
         isServiceRunning = false
+        // 1) 立刻让所有在途异步回调失效（见上面的 KDoc，必须在最前面）
+        session.nextGeneration()
+        // 2) 停掉每秒一次的 tick，之后才开始拆播放器
         ticker.stop()
+        // 3) 释放播放器并永久禁用 holder：这是"幽灵播放"的最后一道闸
         holder.release()
         releaseWifiLock()
         focus.release()
@@ -1268,17 +1477,5 @@ class MusicPlayerService : Service(),
         // 在慢盘上足以触发 ANR。这里只提交任务，进程存活窗口内会完成。
         AppExecutors.io.execute { PlaybackStatsWriter.flushBlocking() }
         super.onDestroy()
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        super.onTaskRemoved(rootIntent)
-        savePlayState()
-
-        runCatching {
-            val keepAlive = Intent(this, MusicPlayerService::class.java).apply {
-                action = ACTION_KEEP_ALIVE
-            }
-            startForegroundService(keepAlive)
-        }.onFailure { AppLog.d(TAG, "任务移除后自拉起失败: ${it.message}") }
     }
 }
