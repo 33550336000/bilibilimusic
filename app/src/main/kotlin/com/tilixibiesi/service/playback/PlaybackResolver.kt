@@ -210,27 +210,32 @@ class PlaybackResolver(
     fun reloadWithNewQuality(bean: MusicBean, resumePosition: Int, wasPlaying: Boolean) {
         val bvid = bean.biliKey ?: return
         val quality = audioQuality()
-        val removed = cacheManager.removeOutdatedBiliCache(bean, quality.id)
-        if (removed || cacheManager.getCachedFilePath(bean) == null) {
-            bean.localPath = null
-        } else {
-            return
-        }
+        // 代际号在发起时同步取，不能等磁盘任务回来再取：否则清理期间用户切了歌，
+        // 这里会把"上一首"的代际当成当前代。
         val gen = session.generation
-        AppExecutors.io.execute {
-            val list = audioUrls(bean, quality.id)
-            mainHandler.post {
-                if (!session.isCurrent(gen)) return@post
-                val first = list.firstOrNull() ?: return@post
-                urls.applyResolved(bvid, list, quality.id, resetRetry = true)
-                bean.musicUrl = first
-                if (SpUtils.isAutoCacheEnabled(context)) {
-                    cacheManager.startBackgroundCache(bean, context, first)
+        // 清缓存是磁盘活（读 quality_index.json + delete + 重写索引），而本方法是
+        // "切音质"这一下在主线程被调用的。清理结果只用来决定要不要重新解析地址，
+        // 不要求强一致，所以整体异步；回调在主线程，后续动作沿用原来的顺序。
+        cacheManager.removeOutdatedBiliCache(bean, quality.id) { needReResolve ->
+            if (!needReResolve) return@removeOutdatedBiliCache
+            if (!session.isCurrent(gen)) return@removeOutdatedBiliCache
+            // 只在真正需要重解析时才清本地路径：否则保留缓存的 localPath 直接返回。
+            bean.localPath = null
+            AppExecutors.io.execute {
+                val list = audioUrls(bean, quality.id)
+                mainHandler.post {
+                    if (!session.isCurrent(gen)) return@post
+                    val first = list.firstOrNull() ?: return@post
+                    urls.applyResolved(bvid, list, quality.id, resetRetry = true)
+                    bean.musicUrl = first
+                    if (SpUtils.isAutoCacheEnabled(context)) {
+                        cacheManager.startBackgroundCache(bean, context, first)
+                    }
+                    session.pendingResumePosition = resumePosition
+                    session.pendingResumePlaying = wasPlaying
+                    session.currentBean = bean
+                    source.prepare(first, headers(first))
                 }
-                session.pendingResumePosition = resumePosition
-                session.pendingResumePlaying = wasPlaying
-                session.currentBean = bean
-                source.prepare(first, headers(first))
             }
         }
     }

@@ -15,6 +15,8 @@ import com.tilixibiesi.model.MusicBean
 import org.json.JSONObject
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 
 import java.io.File
 import java.io.FileOutputStream
@@ -78,14 +80,76 @@ class CacheManager {
         @Volatile
         private var audioIndex: Map<String, File>? = null
 
+        /*
+         * 音质索引 `quality_index.json` 的进程内副本：`缓存文件名 -> 音质 id`。
+         *
+         * 为什么需要：[readQualityIndexFromDisk] 要 `readText()` + `JSONObject` 解析，
+         * 而它的调用方里有两条在**主线程**上：`PlaybackResolver.refreshCacheQuality`
+         * （切歌时探测缓存音质）和 `reloadWithNewQuality`（切音质）。文件不大，但解析
+         * JSON 是纯 CPU 抖动，放在切歌/切音质的关键帧上就是一次掉帧。
+         *
+         * 现在索引只在"第一次访问"或显式 [refreshAudioIndex] 时读盘，之后都是查表。
+         * 写入（[writeQualityIndexLocked]）成功后同步更新这份副本，因此不存在
+         * "刚写完缓存、索引还是旧的"的窗口；写失败则丢掉副本，下次重新以文件为准。
+         *
+         * 线程安全：`@Volatile` + 不可变 Map 换引用，读取方不加锁；重建走
+         * [qualityIndexCacheLock] 双重检查，避免多个线程同时读盘。
+         */
+        @Volatile
+        private var qualityIndexCache: Map<String, Int>? = null
+
+        private val qualityIndexCacheLock = Any()
+
         /** 预热索引。放在 io 线程调，把首次扫描的代价挪出切歌路径。 */
         fun refreshAudioIndex() {
             buildAudioIndex()?.let { audioIndex = it }
+            // 音质索引一并预载：切音质路径要读它，不能等主线程第一次访问时才去读盘。
+            // 只在"还没人写过"时填充：若后台下载已经写过新索引，不能被这份迟到的
+            // 旧快照覆盖回去。
+            synchronized(qualityIndexCacheLock) {
+                if (qualityIndexCache == null) qualityIndexCache = readQualityIndexFromDisk()
+            }
         }
 
         /** 使索引失效；下次 [findAudioFile] 触发一次重建。 */
         fun invalidateAudioIndex() {
             audioIndex = null
+        }
+
+        /** 使音质索引的内存副本失效；下次读取重新解析 `quality_index.json`。 */
+        fun invalidateQualityIndex() {
+            synchronized(qualityIndexCacheLock) { qualityIndexCache = null }
+        }
+
+        /** 发布新的音质索引快照。所有写入都必须经过这里，保证不会与预载交错。 */
+        private fun publishQualityIndex(map: Map<String, Int>) {
+            synchronized(qualityIndexCacheLock) { qualityIndexCache = map }
+        }
+
+        private fun readQualityIndexCached(): Map<String, Int> {
+            qualityIndexCache?.let { return it }
+            synchronized(qualityIndexCacheLock) {
+                qualityIndexCache?.let { return it }
+                return readQualityIndexFromDisk().also { qualityIndexCache = it }
+            }
+        }
+
+        private fun readQualityIndexFromDisk(): Map<String, Int> {
+            val file = File(AppPaths.biliAudioCacheDir(), QUALITY_INDEX_FILE)
+            if (!file.exists()) return emptyMap()
+            return try {
+                val obj = JSONObject(file.readText())
+                val map = mutableMapOf<String, Int>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = obj.optInt(key, -1)
+                }
+                map
+            } catch (e: Exception) {
+                AppLog.d(TAG, "读取音质索引失败，回退空表: ${e.message}")
+                emptyMap()
+            }
         }
 
         fun findAudioFile(name: String): File? {
@@ -200,7 +264,7 @@ class CacheManager {
 
     private fun needsRedownload(file: File, isBili: Boolean, qualityId: Int): Boolean {
         if (!isBili) return false
-        val recorded = readQualityIndex()[file.name] ?: return false
+        val recorded = readQualityIndexCached()[file.name] ?: return false
         return recorded != qualityId
     }
 
@@ -318,45 +382,66 @@ class CacheManager {
     fun biliCacheQualityMismatch(musicBean: MusicBean, qualityId: Int): Boolean {
         val file = findAudioFile(baseNameOf(musicBean)) ?: return false
         if (!isBiliAudioFile(file)) return false
-        return readQualityIndex()[file.name] != qualityId
+        // 这份调用在切歌路径上（PlaybackResolver.refreshCacheQuality），属于主线程，
+        // 所以只查内存副本、绝不在这里读盘。索引由 MusicPlayerService.onCreate 里的
+        // CacheManager.refreshAudioIndex() 在 io 线程预载；万一还没预热完（极窄的启动竞态），
+        // 按"无音质不一致"处理——只是这一次不触发后台补缓存，不影响播放。
+        val index = qualityIndexCache ?: return false
+        return index[file.name] != qualityId
     }
 
-    fun removeOutdatedBiliCache(musicBean: MusicBean, qualityId: Int): Boolean {
+    /**
+     * 删掉"音质不匹配的 B 站缓存"，并顺带判断要不要重新解析地址。
+     *
+     * 这是切音质路径上的清理动作（[com.tilixibiesi.service.playback.PlaybackResolver.reloadWithNewQuality]
+     * 调用）：读 `quality_index.json`、`File.delete()`、重写索引，全是磁盘 IO。
+     * 改造前它整段在主线程同步执行，切音质那一下必然掉帧。现在整段丢给
+     * [AppExecutors.io]，结果回主线程回调。
+     *
+     * @param onDone 在**主线程**回调。参数为 true 表示"当前缓存不可用，需要重新解析
+     * 播放地址"（原来的返回值语义是 removed，这里把调用方紧接着做的
+     * `getCachedFilePath() == null` 也一并算进来，避免主线程再碰一次磁盘）：
+     * ```
+     * val needReResolve = removeOutdatedBiliCacheBlocking(bean, qualityId) ||
+     *     getCachedFilePath(bean) == null
+     * ```
+     */
+    fun removeOutdatedBiliCache(musicBean: MusicBean, qualityId: Int, onDone: (Boolean) -> Unit) {
+        AppExecutors.io.execute {
+            val needReResolve = try {
+                removeOutdatedBiliCacheBlocking(musicBean, qualityId) ||
+                    getCachedFilePath(musicBean) == null
+            } catch (e: Exception) {
+                AppLog.d(TAG, "清理过期缓存失败，按需要重解析处理: ${e.message}")
+                true
+            }
+            mainHandler.post { onDone(needReResolve) }
+        }
+    }
+
+    /**
+     * [removeOutdatedBiliCache] 的同步实现，**只允许在 io 线程调用**。
+     *
+     * 返回 true 表示确实删掉了一份音质不匹配的缓存。
+     */
+    private fun removeOutdatedBiliCacheBlocking(musicBean: MusicBean, qualityId: Int): Boolean {
         val file = findAudioFile(baseNameOf(musicBean)) ?: return false
         if (!isBiliAudioFile(file)) return false
         synchronized(qualityIndexLock) {
-            val recorded = readQualityIndex()[file.name] ?: return false
+            val recorded = readQualityIndexCached()[file.name] ?: return false
             if (recorded == qualityId) return false
             if (!file.delete()) return false
             // 目录里少了一个文件：索引里还留着它，下次切歌会命中一个不存在的路径。
             invalidateAudioIndex()
-            writeQualityIndexLocked(readQualityIndex().toMutableMap().apply { remove(file.name) })
+            writeQualityIndexLocked(readQualityIndexCached().toMutableMap().apply { remove(file.name) })
         }
         return true
-    }
-
-    private fun readQualityIndex(): Map<String, Int> {
-        val file = File(AppPaths.biliAudioCacheDir(), QUALITY_INDEX_FILE)
-        if (!file.exists()) return emptyMap()
-        return try {
-            val obj = JSONObject(file.readText())
-            val map = mutableMapOf<String, Int>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                map[key] = obj.optInt(key, -1)
-            }
-            map
-        } catch (e: Exception) {
-            AppLog.d(TAG, "读取音质索引失败，回退空表: ${e.message}")
-            emptyMap()
-        }
     }
 
     private fun writeQuality(file: File, qualityId: Int) {
 
         synchronized(qualityIndexLock) {
-            val map = readQualityIndex().toMutableMap()
+            val map = readQualityIndexCached().toMutableMap()
             map[file.name] = qualityId
             writeQualityIndexLocked(map)
         }
@@ -368,9 +453,15 @@ class CacheManager {
             indexFile.parentFile?.mkdirs()
             val obj = JSONObject()
             map.forEach { (name, id) -> obj.put(name, id) }
-            AtomicFileWriter.writeText(indexFile, obj.toString())
+            if (AtomicFileWriter.writeText(indexFile, obj.toString())) {
+                // 写成功才让内存副本跟进；失败的话保留旧副本也没意义，直接失效重读。
+                publishQualityIndex(map)
+            } else {
+                invalidateQualityIndex()
+            }
         } catch (e: Exception) {
             AppLog.d(TAG, "音质索引写入失败: ${e.message}")
+            invalidateQualityIndex()
         }
     }
 
@@ -391,4 +482,7 @@ class CacheManager {
     }
 
     private val qualityIndexLock = Any()
+
+    /** 回主线程用的 handler：异步清理完成后要把结果交给调用方（播放解析在主线程）。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
 }

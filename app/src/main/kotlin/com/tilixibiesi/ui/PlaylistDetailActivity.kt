@@ -12,6 +12,7 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.adapter.MusicAdapter
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.ui.widget.PlaybackBar
+import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
@@ -89,6 +90,21 @@ class PlaylistDetailActivity : BaseActivity() {
 
         /** 与 [PlaylistPage] 约定的歌单 id 传参键。 */
         const val EXTRA_PLAYLIST_ID = "playlist_id"
+
+        /**
+         * 在歌单树里按 id 查找（递归子歌单）。
+         *
+         * 放在 companion 里而不是实例方法：拖拽收尾的落盘任务在 io 线程跑，
+         * 它需要这个查找，写成实例方法就会把整个 Activity 一起捕获进后台任务。
+         */
+        private fun findPlaylistById(list: List<PlaylistBean>, id: String): PlaylistBean? {
+            for (pl in list) {
+                if (pl.id == id) return pl
+                val found = findPlaylistById(pl.subPlaylists, id)
+                if (found != null) return found
+            }
+            return null
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -294,25 +310,24 @@ class PlaylistDetailActivity : BaseActivity() {
         lastSwappedPosition = -1
 
         val currentPlaylistId = playlistId ?: return
-        val allPlaylists = PlaylistManager.getPlaylists(this)
-        val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId)
-        targetPlaylist?.let { pl ->
-            pl.musicList.clear()
-            pl.musicList.addAll(musicList)
-            PlaylistManager.savePlaylists(this, allPlaylists)
+        // 拖拽收尾要整份重写 Playlist.txt：读盘 + 全量 JSON 序列化 + 原子写，
+        // 三样都是磁盘操作，而松手的那一刻正是动画收尾的关键帧。这里在调用线程只取
+        // 一份内存快照，读-改-写整段丢给 io 线程；UI 立即用快照刷新，不等落盘。
+        // 快照是不可变 List，后台线程不会与主线程同时遍历 musicList。
+        // 后台任务只捕获 id、快照和 applicationContext，不把 Activity 带进去。
+        val reordered = musicList.toList()
+        val appContext = applicationContext
+        AppExecutors.io.execute {
+            val allPlaylists = PlaylistManager.getPlaylists(appContext)
+            val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId) ?: return@execute
+            targetPlaylist.musicList.clear()
+            targetPlaylist.musicList.addAll(reordered)
+            PlaylistManager.savePlaylists(appContext, allPlaylists)
         }
-        allMusicList = musicList.toList()
+        allMusicList = reordered
         musicAdapter.notifyDataSetChanged()
     }
 
-    private fun findPlaylistById(list: List<PlaylistBean>, id: String): PlaylistBean? {
-        for (pl in list) {
-            if (pl.id == id) return pl
-            val found = findPlaylistById(pl.subPlaylists, id)
-            if (found != null) return found
-        }
-        return null
-    }
     private fun filterMusicInPlaylist(keyword: String) {
         filteredMusicList.clear()
         if (keyword.isEmpty()) {
@@ -340,8 +355,16 @@ class PlaylistDetailActivity : BaseActivity() {
         )
     }
 
-    private fun refreshMusicList() {
-        val currentPlaylist = playlistId?.let { PlaylistManager.getPlaylistById(this, it) }
+    /**
+     * 用一份"已经读过盘的歌单快照"刷新本页，[playlists] 为 null 时自己读一次。
+     *
+     * 之所以允许外部传快照进来：[onResume] 必须先读一次判断"有没有变化"，
+     * 若变化再让本方法自己读一次，同一次 onResume 就会解析两遍整份 Playlist.txt。
+     * 由调用方读一次、把结果传进来，就只剩一次解析。
+     */
+    private fun refreshMusicList(playlists: List<PlaylistBean>? = null) {
+        val snapshot = playlists ?: PlaylistManager.getPlaylists(this)
+        val currentPlaylist = playlistId?.let { findPlaylistById(snapshot, it) }
         musicList = currentPlaylist?.musicList?.toMutableList() ?: mutableListOf()
         DataFileUtils.removeInvisible(musicList)
 
@@ -351,12 +374,15 @@ class PlaylistDetailActivity : BaseActivity() {
         if (::musicAdapter.isInitialized) {
             musicAdapter.notifyDataSetChanged()
         }
-        refreshSubPlaylists()
+        refreshSubPlaylists(snapshot)
     }
 
-    private fun refreshSubPlaylists() {
+    private fun refreshSubPlaylists(playlists: List<PlaylistBean>? = null) {
         val lvSubPlaylist = findViewById<ListView>(R.id.lv_sub_playlist)
-        val subPlaylists = playlistId?.let { PlaylistManager.getSubPlaylists(this, it) } ?: emptyList()
+        val subPlaylists: List<PlaylistBean> = playlistId?.let { id ->
+            val snapshot = playlists ?: PlaylistManager.getPlaylists(this)
+            findPlaylistById(snapshot, id)?.subPlaylists
+        } ?: emptyList()
         if (subPlaylists.isEmpty()) {
             lvSubPlaylist.visibility = View.GONE
         } else {
@@ -533,9 +559,14 @@ class PlaylistDetailActivity : BaseActivity() {
         // onCreate 设过一次，于是播放页始终拿不到进度帧。
         setFullScreen()
         // 只有数据真的变了才重建列表：从"正在播放"页返回时歌单内容通常一成不变，
-        // 而 refreshMusicList 会重读 Playlist.txt、重建子歌单 adapter 并触发
-        // fitSubPlaylistHeight 的逐行测量，每次都跑一遍会明显卡顿。
-        if (playlistContentChanged()) refreshMusicList()
+        // 而 refreshMusicList 会重建子歌单 adapter 并触发 fitSubPlaylistHeight 的
+        // 逐行测量，每次都跑一遍会明显卡顿。
+        //
+        // 这里的判定与刷新**共用同一次读盘**：改造前 playlistContentChanged() 读一次
+        // Playlist.txt、确认变化后 refreshMusicList() 再读一次，每次 onResume 至少
+        // 全量解析两遍。现在只读一次，读到的快照直接喂给刷新。
+        val playlists = PlaylistManager.getPlaylists(this)
+        if (playlistContentChanged(playlists)) refreshMusicList(playlists)
         playbackBar.refreshState()
         applyBackground()
         BackgroundHelper.setActive(bgHost, true)
@@ -546,10 +577,13 @@ class PlaylistDetailActivity : BaseActivity() {
      *
      * 失焦期间用户可能通过"添加歌曲"返回本页，那种情况必须重建；
      * 只是去看了眼正在播放页就没必要。
+     *
+     * [playlists] 是本轮已经读过盘的快照，调用方传进来即可避免重复解析 Playlist.txt。
      */
-    private fun playlistContentChanged(): Boolean {
+    private fun playlistContentChanged(playlists: List<PlaylistBean>? = null): Boolean {
         if (!::musicAdapter.isInitialized) return true
-        val current = playlistId?.let { PlaylistManager.getPlaylistById(this, it) } ?: return false
+        val snapshot = playlists ?: PlaylistManager.getPlaylists(this)
+        val current = playlistId?.let { findPlaylistById(snapshot, it) } ?: return false
         val loaded = current.musicList.toMutableList()
         DataFileUtils.removeInvisible(loaded)
         if (loaded.size != allMusicList.size) return true
