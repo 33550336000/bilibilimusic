@@ -99,6 +99,17 @@ jobs:
             exit 1
           fi
           echo "Baseline 已生成，行数：$(wc -l < app/lint-baseline.xml)"
+          echo ""
+          echo "::warning title=lint 门禁尚未生效::仓库缺少 app/lint-baseline.xml，本次已生成并上传为 artifact。请下载 'lint-baseline' 并提交到仓库，下次起门禁才会真正拦截新增问题。"
+          {
+            echo "### ⚠️ lint 门禁尚未生效"
+            echo ""
+            echo "仓库缺少 \`app/lint-baseline.xml\`，本次运行已自动生成并上传为 artifact \`lint-baseline\`。"
+            echo ""
+            echo "**请下载该 artifact 并提交到仓库（路径 \`app/lint-baseline.xml\`），下次起门禁才会真正拦截新增问题。**"
+            echo ""
+            echo "本次运行内已使用刚生成的基线，所以 lint 门禁仍然有效（只拦存量之外的问题）。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload lint baseline
         if: steps.baseline.outputs.exists == 'false'
