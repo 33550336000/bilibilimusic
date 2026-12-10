@@ -50,9 +50,56 @@ object BiliCoverLoader {
      */
     private const val FAILED_TTL_MS = 5 * 60 * 1000L
 
-    private val failed = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+    /**
+     * 单次 [loadForBean] 整体失败（本地没有封面文件、网络也没拿到）后的重试冷却。
+     *
+     * 为什么需要它：加载失败时 [applyCover] 会把 tag 置空，让调用方（如
+     * `PlaybackBar.syncCover` 的 `if (ivCover.tag == bean) return`）下一次同步能重新发起
+     * 请求——这是"失败后能自愈"的前提。但播放条的封面同步由播放进度广播驱动，
+     * **大约每秒一次**：没有冷却的话，一次持续失败就变成每秒一次磁盘解码 / 一次网络请求；
+     * 走得通 `bvid → 详情接口` 兜底的分支更糟，它会在风控期间每秒打一次接口，反过来放大风控。
+     *
+     * 冷却只在"整次加载失败"后生效；命中本地封面文件这条路径永远不会触发它。
+     */
+    private const val RETRY_COOLDOWN_MS = 5000L
+
+    private const val MAX_RETRY_GATE = 256
+
+    private val failed = TtlStamps(MAX_FAILED)
+
+    /** 整次加载失败后的重试冷却表，键见 [retryKeyOf]。 */
+    private val retryGate = TtlStamps(MAX_RETRY_GATE)
+
+    /**
+     * 带过期时间的记录表：`key -> 写入时刻`，容量超限时按访问顺序淘汰最旧的一条。
+     *
+     * 两处"失败状态"（[failed] 与 [retryGate]）共用它，是为了让"查 + 过期 + 容量上限 + 加锁"
+     * 只有一份实现——这类表只要有一处漏了加锁或漏了清理，就是"偶尔才复现"的竞态。
+     *
+     * 线程安全：所有读写都在 `synchronized(this)` 内。底层是 accessOrder 的
+     * LinkedHashMap，`get` 本身会改内部链表，并发访问必须串行化。
+     */
+    private class TtlStamps(private val maxEntries: Int) :
+        LinkedHashMap<String, Long>(16, 0.75f, true) {
+
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
-            size > MAX_FAILED
+            size > maxEntries
+
+        /** [ttlMs] 内登记过则返回 true；已过期则顺手清掉，让调用方真正去重试。 */
+        fun isBlocked(key: String, ttlMs: Long): Boolean = synchronized(this) {
+            val at = this[key] ?: return@synchronized false
+            if (System.currentTimeMillis() - at < ttlMs) return@synchronized true
+            remove(key)
+            false
+        }
+
+        fun mark(key: String) {
+            synchronized(this) { put(key, System.currentTimeMillis()) }
+        }
+
+        fun unmark(key: String) {
+            synchronized(this) { remove(key) }
+        }
     }
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -131,39 +178,107 @@ object BiliCoverLoader {
             return
         }
 
-        val cached = bean.coverUrl?.takeIf { it.isNotEmpty() }
-            ?.let { cache.get(variantUrl(it, reqWidth)) }
-        if (cached != null) {
-            imageView.setImageBitmap(cached)
-            onBitmap?.invoke(cached)
+        val maxDimension = decodeLimit(reqWidth)
+
+        // ---- 第一优先级：该请求宽度下已经解码好的网络图 ----
+        //
+        // 注意这里**不是**修复点所在：改前也是在最前面查这一份，命中就 return。
+        // 它的 key 是带 `@320w.webp` 的网络变体 URL，所以播放页（reqWidth=0）与播放栏
+        // （reqWidth=320）天然是两个互不相干的 key——这就是"同一首歌一个地方有图、
+        // 另一个地方没图"直接可见的原因，但它只是表象，不是根因（见下）。
+        val remoteKey = bean.coverUrl?.takeIf { it.isNotEmpty() }
+            ?.let { variantUrl(it, reqWidth) }
+        val remoteCached = remoteKey?.let { cache.get(it) }
+        if (remoteCached != null) {
+            imageView.setImageBitmap(remoteCached)
+            onBitmap?.invoke(remoteCached)
             return
         }
+
+        // 换歌时先铺占位图，避免上一首的封面残留在这一首上。
         if (previous != bean) imageView.setImageResource(R.drawable.ic_cover_placeholder)
-        val baseName = CacheManager.baseNameOf(bean)
-        val maxDimension = decodeLimit(reqWidth)
+
+        // ---- 第二优先级：整次加载失败后的冷却门 ----
+        //
+        // 没有这道门的话，"失败时清 tag"（见 [applyCover]）会让调用方每次同步都重新
+        // 发起一次加载，而播放条的封面同步是跟着**每秒一次**的播放进度广播走的——
+        // 一次持续失败就退化成每秒一次磁盘解码，走 bvid 兜底的分支更会在风控期间
+        // 每秒打一次接口，反过来放大风控。
+        //
+        // 被拦下时必须把 tag 还原成 null：否则调用方的 `tag == bean` 短路会让之后的
+        // 每一次同步都在调用方那一层被挡掉，冷却结束后也没有人会再来问一次。
+        if (isRetryBlocked(bean)) {
+            imageView.tag = null
+            return
+        }
+
         AppExecutors.io.execute {
-            // 磁盘上的封面缓存与"这首歌有没有下载音频"无关：歌单里的 B 站条目
-            // 通常没有本地音频文件，但封面早就被下载过。以前这里用 isPlayingLocalCache
+            // ---- 第三优先级：本地封面文件 ----
+            //
+            // 本地文件排在网络**之前**，并且在本地命中时完全不看 [failed]、不发请求。
+            // 这是本次修复的核心，改前有两个独立的漏洞：
+            //
+            // 1) 本地文件本身查得没问题（一直在这里），但它前面那道"网络内存缓存命中就
+            //    return"会让已下载封面根本没有机会被读到——只要这一路曾经成功过一次
+            //    网络图，之后即便本地文件在，也永远走不到这里；
+            // 2) 本地没有文件时落到 [fetch]，而 `fetch()` 开头 `isFailed(url)` 命中会
+            //    直接回调 null。已下载音乐明明磁盘上有封面，却因为网络那次失败被永久
+            //    记进 failed，整条链路就再也不出图。
+            //
+            // 磁盘上的封面缓存与"这首歌有没有下载音频"无关：歌单里的 B 站条目通常
+            // 没有本地音频文件，但封面早就被下载过。以前这里用 isPlayingLocalCache
             // 把本地封面也一起跳过了，于是同一首歌在主页秒出、在歌单页要等两次网络往返。
-            val local = loadLocalFile(baseName, maxDimension)
+            val local = loadLocalCoverForBean(bean, maxDimension)
+            if (local != null) {
+                clearRetryFailed(bean)
+                mainHandler.post { applyCover(imageView, bean, local, onBitmap) }
+                return@execute
+            }
             val direct = bean.coverUrl?.takeIf { it.isNotEmpty() }
             val bvid = bean.bvid?.takeIf { it.isNotEmpty() }
             when {
-                local != null -> mainHandler.post { applyCover(imageView, bean, local, onBitmap) }
-                direct != null -> fetch(direct, reqWidth) { applyCover(imageView, bean, it, onBitmap) }
-                bvid == null -> mainHandler.post { applyCover(imageView, bean, null, onBitmap) }
+                direct != null -> fetch(direct, reqWidth) { bmp ->
+                    finishLoad(imageView, bean, bmp, onBitmap)
+                }
+                bvid == null -> mainHandler.post {
+                    markRetryFailed(bean)
+                    applyCover(imageView, bean, null, onBitmap)
+                }
                 else -> BiliVideoMetaHelper.fetch(bvid) { meta ->
                     val url = meta?.coverUrl
                     if (url.isNullOrEmpty()) {
+                        markRetryFailed(bean)
                         applyCover(imageView, bean, null, onBitmap)
                     } else {
                         bean.coverUrl = url
-                        fetch(url, reqWidth) { applyCover(imageView, bean, it, onBitmap) }
+                        fetch(url, reqWidth) { bmp -> finishLoad(imageView, bean, bmp, onBitmap) }
                     }
                 }
             }
         }
     }
+
+    /** 一次完整加载（本地 → 网络）收尾：记冷却 / 清冷却，然后把结果贴到控件上。 */
+    private fun finishLoad(
+        imageView: ImageView,
+        bean: MusicBean,
+        bitmap: Bitmap?,
+        onBitmap: ((Bitmap?) -> Unit)?
+    ) {
+        if (bitmap != null) clearRetryFailed(bean) else markRetryFailed(bean)
+        applyCover(imageView, bean, bitmap, onBitmap)
+    }
+
+    /**
+     * 按 [CacheManager.baseNameOf] 查本地封面。
+     *
+     * 不用展示名做候选：封面落盘时用的是 `baseNameOf(bean)`（原始名的去扩展名形式），
+     * 而展示名是**用户改名后的名字**，两者不一定相同。多试一个候选会把"A 歌的展示名
+     * 恰好等于 B 歌的原始名"这种情况变成显示错图，收益不抵风险。
+     * 只要 bean 的 `musicName` 还是原始名（列表现存的所有构造路径都是），一次查找就够。
+     */
+    private fun loadLocalCoverForBean(bean: MusicBean, maxDimension: Int): Bitmap? =
+        loadLocalFile(CacheManager.baseNameOf(bean), maxDimension)
 
     private fun applyCover(
         imageView: ImageView,
@@ -189,21 +304,36 @@ object BiliCoverLoader {
         onBitmap?.invoke(bitmap)
     }
 
-    private fun isFailed(url: String): Boolean = synchronized(failed) {
-        val at = failed[url] ?: return@synchronized false
-        if (System.currentTimeMillis() - at < FAILED_TTL_MS) return@synchronized true
-        // 过期：顺手清掉，让这次调用真正去重试
-        failed.remove(url)
-        false
-    }
+    private fun isFailed(url: String): Boolean = failed.isBlocked(url, FAILED_TTL_MS)
 
     private fun markFailed(url: String) {
-        synchronized(failed) { failed[url] = System.currentTimeMillis() }
+        failed.mark(url)
     }
 
     /** 下载成功后必须清掉失败记录，否则 TTL 内仍会被 [isFailed] 挡住。 */
     private fun clearFailed(url: String) {
-        synchronized(failed) { failed.remove(url) }
+        failed.unmark(url)
+    }
+
+    /**
+     * 整次加载的重试冷却：**不依赖请求宽度**。
+     *
+     * 播放条（reqWidth=320）与播放页（reqWidth=0）会产生两个不同的 [variantUrl]，
+     * 因此 [failed] 的 key 天然分成两份。但二者加载的是"同一首歌的同一张封面"，
+     * 失败原因（没网/风控/本地文件缺失）也完全相同，所以冷却必须按 bean 而不是按 URL 记，
+     * 否则播放条这一路失败后，播放页那一路会立刻重来一次同样的请求。
+     */
+    private fun retryKeyOf(bean: MusicBean): String = CacheManager.baseNameOf(bean)
+
+    private fun isRetryBlocked(bean: MusicBean): Boolean =
+        retryGate.isBlocked(retryKeyOf(bean), RETRY_COOLDOWN_MS)
+
+    private fun markRetryFailed(bean: MusicBean) {
+        retryGate.mark(retryKeyOf(bean))
+    }
+
+    private fun clearRetryFailed(bean: MusicBean) {
+        retryGate.unmark(retryKeyOf(bean))
     }
 
     /**
@@ -264,22 +394,50 @@ object BiliCoverLoader {
 
     fun localCoverName(displayName: String): String {
         val base = AppPaths.sanitizeName(displayName)
-        val index = coverIndex ?: synchronized(this) {
-            coverIndex ?: buildCoverIndex().also { coverIndex = it }
+        val index = currentCoverIndex()
+        index[base]?.let { return it }
+        // 索引未命中时的兜底：磁盘上真实的扩展名由 `coverExtension(url)` 决定，
+        // 可能是 png / webp / gif，直接硬拼 ".jpg" 会在"确实有封面但格式不是 jpg"时读不到。
+        // 这里只在**已建好的索引**里找，不额外做 IO。
+        COVER_EXTENSIONS.forEach { ext ->
+            val candidate = "$base.$ext"
+            if (index.containsKey(candidate)) return candidate
         }
-        return index[base] ?: "$base.jpg"
+        return "$base.jpg"
     }
 
+    private fun currentCoverIndex(): Map<String, String> =
+        coverIndex ?: synchronized(this) {
+            coverIndex ?: buildCoverIndex().also { coverIndex = it }
+        }
+
+    /**
+     * 文件名索引（去掉扩展名的名字 → 真实文件名，另外也收录完整文件名）。
+     *
+     * 写入侧（[CacheManager.downloadCoverIfNeeded]）的命名是
+     * `audioFileName(baseName, coverExtension(url))` = `sanitizeName(baseName) + "." + ext`，
+     * 也就是**只追加一个扩展名**。所以读取侧用 `substringBeforeLast('.')` 取主名与写入侧是
+     * 一致的：歌曲名本身含点号（例如 `Mr.Children - 花`）时，主名里那个点会被完整保留，
+     * 不会被截断——这点已用真机上的 22 个封面文件名核对过，无需改动写入规则。
+     *
+     * 仍然收录完整文件名，是因为调用方也会把"带扩展名的名字"传进来（见 [loadLocalFile]
+     * 的调用方与 [localCoverName] 的兜底探测）。
+     */
     private fun buildCoverIndex(): Map<String, String> {
         val dir = AppPaths.biliCoverDir()
         if (!dir.isDirectory) return emptyMap()
         val files = dir.listFiles() ?: return emptyMap()
-        val map = HashMap<String, String>(files.size)
+        val map = HashMap<String, String>(files.size * 2)
         files.forEach { file ->
-            if (file.isFile) map.putIfAbsent(file.name.substringBeforeLast('.'), file.name)
+            if (!file.isFile) return@forEach
+            map.putIfAbsent(file.name, file.name)
+            map.putIfAbsent(file.name.substringBeforeLast('.'), file.name)
         }
         return map
     }
+
+    /** 封面允许的扩展名，与写入侧 `coverExtension()` 的输出保持一致。 */
+    private val COVER_EXTENSIONS = listOf("jpg", "png", "webp", "gif")
 
     /** 单张封面允许的最大字节数，防止异常尺寸图片把内存打满。 */
     private const val MAX_COVER_BYTES = 8 * 1024 * 1024

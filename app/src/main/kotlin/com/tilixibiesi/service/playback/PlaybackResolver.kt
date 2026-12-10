@@ -2,6 +2,7 @@ package com.tilixibiesi.service.playback
 
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliSearchHelper
+import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppExecutors
@@ -354,7 +355,11 @@ class PlaybackResolver(
      */
     private fun retry(bean: MusicBean) {
         val gen = session.nextGeneration()
-        session.resetForNewTrack(bean, bean.musicName, bean.musicName)
+        session.resetForNewTrack(
+            bean,
+            DataFileUtils.getDisplayName(bean.musicName),
+            bean.musicName
+        )
         // 状态落地（含把 isPlaying 同步到 UI 读的静态字段）由宿主统一负责：
         // 解析器不持有那份静态状态，自己改 session 会漏掉同步。
         source.onTrackRestarting()

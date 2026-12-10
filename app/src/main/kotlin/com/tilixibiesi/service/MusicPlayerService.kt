@@ -531,10 +531,18 @@ class MusicPlayerService : Service(),
             // PlayQueue 的"下一首/上一首"。如果这里把列表重置成单元素，
             // 后一种用途就永远只能原地循环。
             queue.markFileMode(filePath, bean.musicName)
-            session.resetForNewTrack(null, bean.musicName, File(filePath).name)
+            session.resetForNewTrack(
+                null,
+                DataFileUtils.getDisplayName(bean.musicName),
+                File(filePath).name
+            )
             session.queueMode = PlaybackSession.QueueMode.FILE
         } else {
-            session.resetForNextTrack(bean, bean.musicName, bean.musicName)
+            session.resetForNextTrack(
+                bean,
+                DataFileUtils.getDisplayName(bean.musicName),
+                bean.musicName
+            )
             session.isPlaying = true
         }
         syncStatics()
@@ -567,7 +575,11 @@ class MusicPlayerService : Service(),
     /** 重试当前曲目：**不新增代际号之外的状态重置，也不清失败计数**。 */
     private fun retryCurrentTrack(bean: MusicBean) {
         val gen = session.nextGeneration()
-        session.resetForNewTrack(bean, bean.musicName, bean.musicName)
+        session.resetForNewTrack(
+            bean,
+            DataFileUtils.getDisplayName(bean.musicName),
+            bean.musicName
+        )
         session.isPlaying = true
         syncStatics()
         ticker.stop()
