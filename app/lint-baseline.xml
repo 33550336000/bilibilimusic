@@ -1,0 +1,1408 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.5.3" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.3)" variant="all" version="9.5.3">
+
+    <issue
+        id="Registered"
+        message="The `&lt;activity> com.tilixibiesi.ui.BaseActivity` is not registered in the manifest"
+        errorLine1="open class BaseActivity : Activity() {"
+        errorLine2="           ~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/BaseActivity.kt"
+            line="34"
+            column="12"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `extractCookie` of class `BiliLoginHelper` requires synthetic accessor"
+        errorLine1="                extractCookie()"
+        errorLine2="                ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
+            line="206"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `extractCookie` of class `BiliLoginHelper` requires synthetic accessor"
+        errorLine1="                extractCookie()"
+        errorLine2="                ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
+            line="206"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `verifyLoggedIn` of class `BiliLoginHelper` requires synthetic accessor"
+        errorLine1="                if (!loggedInThisSession) verifyLoggedIn()"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
+            line="207"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `verifyLoggedIn` of class `BiliLoginHelper` requires synthetic accessor"
+        errorLine1="                if (!loggedInThisSession) verifyLoggedIn()"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
+            line="207"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `loadImageWithRetry` of class `BiliVideoGridAdapter` requires synthetic accessor"
+        errorLine1="            loadImageWithRetry(coverUrl, maxRetries)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoGridAdapter.kt"
+            line="231"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                        formatTime(progress),"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="248"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                        formatTime(progress),"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="248"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                        formatTime(mediaPlayer?.duration ?: 0)"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="249"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                        formatTime(mediaPlayer?.duration ?: 0)"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="249"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `saveProgress` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                    currentBvid?.let { bvid -> saveProgress(bvid, pos) }"
+        errorLine2="                                               ~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="262"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `flushProgress` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                    flushProgress(sync = true)"
+        errorLine2="                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="263"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `updateLayoutForOrientation` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="            textureView.post { updateLayoutForOrientation() }"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="287"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `updateLayoutForOrientation` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="            updateLayoutForOrientation()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="291"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `syncDanmakuToPosition` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                        syncDanmakuToPosition(position)"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="836"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                            formatTime(position),"
+        errorLine2="                            ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="840"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                            formatTime(position),"
+        errorLine2="                            ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="840"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                            formatTime(duration)"
+        errorLine2="                            ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="841"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                            formatTime(duration)"
+        errorLine2="                            ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="841"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `readQualityIndexCached` of class `Companion` requires synthetic accessor"
+        errorLine1="        val recorded = readQualityIndexCached()[file.name] ?: return false"
+        errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
+            line="267"
+            column="24"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `readQualityIndexCached` of class `Companion` requires synthetic accessor"
+        errorLine1="            val recorded = readQualityIndexCached()[file.name] ?: return false"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
+            line="431"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `readQualityIndexCached` of class `Companion` requires synthetic accessor"
+        errorLine1="            writeQualityIndexLocked(readQualityIndexCached().toMutableMap().apply { remove(file.name) })"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
+            line="436"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `readQualityIndexCached` of class `Companion` requires synthetic accessor"
+        errorLine1="            val map = readQualityIndexCached().toMutableMap()"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
+            line="444"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `publishQualityIndex` of class `Companion` requires synthetic accessor"
+        errorLine1="                publishQualityIndex(map)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
+            line="458"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `tick` of class `DanmakuView` requires synthetic accessor"
+        errorLine1="            tick(frameTimeNanos)"
+        errorLine2="            ~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/DanmakuView.kt"
+            line="117"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `scheduleFrame` of class `DanmakuView` requires synthetic accessor"
+        errorLine1="            scheduleFrame()"
+        errorLine2="            ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/DanmakuView.kt"
+            line="118"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `setTextViewColorRecursive` of class `DialogHelper` requires synthetic accessor"
+        errorLine1="                            setTextViewColorRecursive(v, fontColor(activity))"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/DialogHelper.kt"
+            line="84"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `setTextViewColorRecursive` of class `DialogHelper` requires synthetic accessor"
+        errorLine1="                            setTextViewColorRecursive(v, fontColor(activity))"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/DialogHelper.kt"
+            line="84"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
+        errorLine1="        val bmp = if (shaderSupported) refreshBackdropIfNeeded() else null"
+        errorLine2="                      ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
+            line="546"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
+        errorLine1="            if (!shaderSupported &amp;&amp; !solidWhenDisabled) return"
+        errorLine2="                 ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
+            line="548"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
+        errorLine1="        if (shaderEffect == null &amp;&amp; !shaderSupported) {"
+        errorLine2="                                     ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
+            line="878"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `applyPlayerBarInsetTo` of class `MainPagerActivity` requires synthetic accessor"
+        errorLine1="                        if (playerBarInset > 0) applyPlayerBarInsetTo(view)"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
+            line="117"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `notifyPageShown` of class `MainPagerActivity` requires synthetic accessor"
+        errorLine1="                        if (position == currentPosition) notifyPageShown(position)"
+        errorLine2="                                                         ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
+            line="118"
+            column="58"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `applyPlayerBarInset` of class `MainPagerActivity` requires synthetic accessor"
+        errorLine1="                    applyPlayerBarInset()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
+            line="421"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `giveUpCurrentTrack` of class `MusicPlayerService` requires synthetic accessor"
+        errorLine1="            giveUpCurrentTrack(bvid)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
+            line="1395"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `syncStatics` of class `MusicPlayerService` requires synthetic accessor"
+        errorLine1="        override fun onTrackRestarting() = syncStatics()"
+        errorLine2="                                           ~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
+            line="1400"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `resolveDurationMs` of class `MusicPlayerService` requires synthetic accessor"
+        errorLine1="            return if (fromPlayer > 0) fromPlayer else resolveDurationMs()"
+        errorLine2="                                                       ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
+            line="1411"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `NowPlayingPage` requires synthetic accessor"
+        errorLine1="                if (fromUser) tvCur.text = formatTime(progress)"
+        errorLine2="                                           ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/NowPlayingPage.kt"
+            line="387"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `NowPlayingPage` requires synthetic accessor"
+        errorLine1="                if (fromUser) tvCur.text = formatTime(progress)"
+        errorLine2="                                           ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/NowPlayingPage.kt"
+            line="387"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `setQueueIndex` of class `Companion` requires synthetic accessor"
+        errorLine1="        setQueueIndex(index)"
+        errorLine2="        ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/playback/PlayQueue.kt"
+            line="447"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `scheduleAt` of class `PlayTimer` requires synthetic accessor"
+        errorLine1="                scheduleAt(endElapsedMs)"
+        errorLine2="                ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/util/PlayTimer.kt"
+            line="51"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `handlePlayStateBroadcast` of class `PlaybackBar` requires synthetic accessor"
+        errorLine1="            handlePlayStateBroadcast(intent)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
+            line="148"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `sendAction` of class `PlaybackBar` requires synthetic accessor"
+        errorLine1="                sendAction("
+        errorLine2="                ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
+            line="228"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `sendAction` of class `PlaybackBar` requires synthetic accessor"
+        errorLine1="                sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)"
+        errorLine2="                ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
+            line="232"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `updateDisplay` of class `PlaybackStatsManager` requires synthetic accessor"
+        errorLine1="                updateDisplay()"
+        errorLine2="                ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/data/PlaybackStatsManager.kt"
+            line="59"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `resolveCurrentBean` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="        override fun resolveCurrentBean(): MusicBean? = this@PlaylistDetailActivity.resolveCurrentBean()"
+        errorLine2="                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="71"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `applyPlayerBarInset` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="            if (visible) applyPlayerBarInset() else clearPlayerBarInset()"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="74"
+            column="26"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `clearPlayerBarInset` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="            if (visible) applyPlayerBarInset() else clearPlayerBarInset()"
+        errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="74"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showLongPressActionDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="                    showLongPressActionDialog(musicBean)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="145"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `filterMusicInPlaylist` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="                filterMusicInPlaylist(s.toString())"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="154"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `confirmRemoveFromPlaylist` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="                confirmRemoveFromPlaylist(musicBean)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="185"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="            val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId) ?: return@execute"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="322"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="        val currentPlaylist = playlistId?.let { findPlaylistById(snapshot, it) }"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="367"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="            findPlaylistById(snapshot, id)?.subPlaylists"
+        errorLine2="            ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="384"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="        val current = playlistId?.let { findPlaylistById(snapshot, it) } ?: return false"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="586"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="742"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="760"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="767"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `refreshSubPlaylists` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="                        refreshSubPlaylists()"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="772"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="787"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="800"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `refreshSubPlaylists` of class `PlaylistDetailActivity` requires synthetic accessor"
+        errorLine1="                        refreshSubPlaylists()"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="805"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showPlaylistOptionsDialog` of class `PlaylistPage` requires synthetic accessor"
+        errorLine1="                showPlaylistOptionsDialog(pl)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/PlaylistPage.kt"
+            line="266"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `tick` of class `ProgressTicker` requires synthetic accessor"
+        errorLine1="                    tick()"
+        errorLine2="                    ~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/playback/ProgressTicker.kt"
+            line="98"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `persistAsync` of class `RootPrefs` requires synthetic accessor"
+        errorLine1="                persistAsync(next)"
+        errorLine2="                ~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/data/RootPrefs.kt"
+            line="179"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `persist` of class `RootPrefs` requires synthetic accessor"
+        errorLine1="                return persist(next, seq).also { ok ->"
+        errorLine2="                       ~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/data/RootPrefs.kt"
+            line="191"
+            column="24"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `dismissSearchHistory` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                dismissSearchHistory()"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="349"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `clearSearchResults` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                if (s.isNullOrEmpty()) clearSearchResults()"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="351"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `registerVideoPredictiveBack` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                    registerVideoPredictiveBack()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="466"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `restoreSystemUI` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                override fun restoreSystemUI() = this@SearchPage.restoreSystemUI()"
+        errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="474"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `setFullScreen` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                override fun setFullScreen() = this@SearchPage.setFullScreen()"
+        errorLine2="                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="475"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `loadPage` of class `SearchPage` requires synthetic accessor"
+        errorLine1="                    loadPage(currentPage + 1)"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
+            line="557"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `filterMusic` of class `SelectMusicActivity` requires synthetic accessor"
+        errorLine1="                filterMusic(s.toString())"
+        errorLine2="                ~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/SelectMusicActivity.kt"
+            line="95"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `applyPickedFontColor` of class `SettingsPage` requires synthetic accessor"
+        errorLine1="                    applyPickedFontColor(color, syncInput = false)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SettingsPage.kt"
+            line="202"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `resolveCurrentBean` of class `SongsPage` requires synthetic accessor"
+        errorLine1="        override fun resolveCurrentBean(): MusicBean? = this@SongsPage.resolveCurrentBean()"
+        errorLine2="                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="101"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `loadNextZonePage` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                    loadNextZonePage()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="345"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `showDeleteSongDialog` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                showDeleteSongDialog(musicBean)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="361"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `applyMusicListUpdate` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                    applyMusicListUpdate(filtered)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="428"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `checkLocalFiles` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                    checkLocalFiles()"
+        errorLine2="                    ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="429"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `loadBiliHistoryToMusicList` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                    loadBiliHistoryToMusicList()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="434"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `loadBiliHistoryToMusicList` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                    loadBiliHistoryToMusicList()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="443"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `updateCurrentMusicInfo` of class `SongsPage` requires synthetic accessor"
+        errorLine1="                updateCurrentMusicInfo(musicName, index, notifyList = false)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
+            line="1142"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `finishSelf` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                        finishSelf()"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="130"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `syncStateSoon` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    syncStateSoon()"
+        errorLine2="                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="134"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `restartProgressTicker` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    restartProgressTicker()"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="135"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `syncStateSoon` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    syncStateSoon()"
+        errorLine2="                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="140"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `finishSelf` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                        finishSelf()"
+        errorLine2="                        ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="145"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `syncStateSoon` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    syncStateSoon()"
+        errorLine2="                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="149"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `finishSelf` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    finishSelf()"
+        errorLine2="                    ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="161"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `finishSelf` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    finishSelf()"
+        errorLine2="                    ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="378"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `videoPositionMs` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                val pos = videoPositionMs()"
+        errorLine2="                          ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="383"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `isProgressEnabled` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                if (isProgressEnabled()) {"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="385"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `updateSession` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    updateSession(currentTitle, currentSubtitle, playing, pos, dur)"
+        errorLine2="                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="386"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `contentTextChanged` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    if (contentTextChanged(pos, currentSubtitle, playing)) {"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="389"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `pushNotification` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                        pushNotification(currentTitle, currentSubtitle, playing)"
+        errorLine2="                        ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="390"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `pushNotification` of class `VideoPlaybackService` requires synthetic accessor"
+        errorLine1="                    pushNotification(currentTitle, currentSubtitle, playing)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
+            line="395"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.activity_main_root` appears to be unused"
+        errorLine1="        android:id=&quot;@+id/activity_main_root&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_main.xml"
+            line="7"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.me_root` appears to be unused"
+        errorLine1="    android:id=&quot;@+id/me_root&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_me.xml"
+            line="3"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.playlist_root` appears to be unused"
+        errorLine1="    android:id=&quot;@+id/playlist_root&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_playlist.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.detail_root` appears to be unused"
+        errorLine1="            android:id=&quot;@+id/detail_root&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_playlist_detail.xml"
+            line="19"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.tv_sub_playlist_title` appears to be unused"
+        errorLine1="                android:id=&quot;@+id/tv_sub_playlist_title&quot;/>"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_playlist_detail.xml"
+            line="47"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.hsv_sub_playlists` appears to be unused"
+        errorLine1="                android:id=&quot;@+id/hsv_sub_playlists&quot;"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_playlist_detail.xml"
+            line="50"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.ll_sub_playlists` appears to be unused"
+        errorLine1="                    android:id=&quot;@+id/ll_sub_playlists&quot;"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_playlist_detail.xml"
+            line="60"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.select_root` appears to be unused"
+        errorLine1="    android:id=&quot;@+id/select_root&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_select_music.xml"
+            line="9"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.tv_loading_text` appears to be unused"
+        errorLine1="        android:id=&quot;@+id/tv_loading_text&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/footer_loading.xml"
+            line="16"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.layout_text` appears to be unused"
+        errorLine1="        android:id=&quot;@+id/layout_text&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_music.xml"
+            line="24"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.np_root` appears to be unused"
+        errorLine1="    android:id=&quot;@+id/np_root&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="5"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.np_topbar` appears to be unused"
+        errorLine1="            android:id=&quot;@+id/np_topbar&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="19"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedIds"
+        message="The resource `R.id.np_times` appears to be unused"
+        errorLine1="                    android:id=&quot;@+id/np_times&quot;"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="129"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="IconExpectedSize"
+        message="Incorrect icon size for `mipmap-mdpi/ic_launcher.webp`: expected 48x48, but was 600x600">
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher.webp"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_me.xml"
+            line="101"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_me.xml"
+            line="109"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="                &lt;TextView"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_search.xml"
+            line="175"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="                &lt;TextView"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_search.xml"
+            line="184"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/activity_search.xml"
+            line="221"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="&lt;TextView"
+        errorLine2=" ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_bili_video.xml"
+            line="23"
+            column="2"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="        &lt;TextView"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_bili_video.xml"
+            line="37"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="        &lt;TextView"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_bili_video.xml"
+            line="53"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="        &lt;TextView"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_music.xml"
+            line="32"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="    &lt;TextView"
+        errorLine2="     ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_music_select.xml"
+            line="7"
+            column="6"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="    &lt;TextView"
+        errorLine2="     ~~~~~~~~">
+        <location
+            file="src/main/res/layout/item_playlist.xml"
+            line="10"
+            column="6"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="        &lt;TextView"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/res/layout/layout_floating_player.xml"
+            line="34"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="                &lt;TextView"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="67"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="                    &lt;TextView"
+        errorLine2="                     ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="85"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="                &lt;TextView"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="107"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="251"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="262"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SelectableText"
+        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
+        errorLine1="            &lt;TextView"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="src/main/res/layout/page_now_playing.xml"
+            line="273"
+            column="14"/>
+    </issue>
+
+</issues>

@@ -1,0 +1,132 @@
+name: Lint Baseline Bootstrap
+
+# 一次性工具工作流：用**当前代码状态**生成 lint baseline 并提交回仓库。
+#
+# 为什么需要它：ci.yml 的 lint 门禁要求 app/lint-baseline.xml 已入库。
+# 该文件必须由与代码状态一致的扫描产生，本地生成容易因行号漂移而失准，
+# 所以交给 CI 在干净环境里生成并直接回传。
+#
+# 为什么不在 ci.yml 里自动生成：那会让基线把本次提交新引入的问题也收进去，
+# 门禁从此永远通过（已用探针实测证实过这个缺陷）。
+#
+# 触发方式：手动 workflow_dispatch，或推送带 [bootstrap-baseline] 的提交信息。
+# 生成后自动提交到当前分支，随后的 ci.yml 就会以它为基线。
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore:
+      - main
+    tags-ignore:
+      - "**"
+
+concurrency:
+  group: bootstrap-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  BUILD_TZ: Asia/Shanghai
+
+jobs:
+  bootstrap:
+    name: Generate & commit lint baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # 只在明确要求时运行：手动触发，或提交信息含 [bootstrap-baseline]
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[bootstrap-baseline]')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # 用 token 以便后续能有推送权限
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up JDK 26
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "26"
+
+      - name: Configure Android SDK location
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::No ANDROID_HOME / ANDROID_SDK_ROOT on this runner"
+            exit 1
+          fi
+          echo "sdk.dir=${SDK_ROOT}" > local.properties
+          echo "Using SDK: ${SDK_ROOT}"
+
+      - name: Ensure required SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ -d "${SDK_ROOT}/build-tools/37.0.0" ]; then
+            echo "SDK packages already present"
+            exit 0
+          fi
+          SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Generate baseline
+        run: |
+          ./gradlew :app:updateLintBaseline --stacktrace
+          if [ ! -f app/lint-baseline.xml ]; then
+            echo "::error::updateLintBaseline 未生成 app/lint-baseline.xml"
+            exit 1
+          fi
+          echo "生成完成，行数：$(wc -l < app/lint-baseline.xml)"
+
+      - name: Summarize baseline
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          r = ET.parse('app/lint-baseline.xml').getroot()
+          issues = r.findall('issue')
+          c = Counter(i.get('id') for i in issues)
+          print("### lint baseline 已生成\n")
+          print(f"共 **{len(issues)}** 条记录：\n")
+          print("| 规则 | 条数 |")
+          print("| --- | --- |")
+          for k, v in c.most_common():
+              print(f"| `{k}` | {v} |")
+          PY
+
+      - name: Commit and push baseline
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/lint-baseline.xml
+          if git diff --cached --quiet; then
+            echo "baseline 无变化，跳过提交"
+            exit 0
+          fi
+          # 注意：GitHub 会**阻止** GITHUB_TOKEN 推送的提交触发新的 workflow 运行
+          # （防递归机制）。所以这次提交不会自动唤醒 ci.yml。
+          # 提交完成后，请在 Actions 页手动 Run 一次 "CI" 工作流，或再推一个普通提交，
+          # 以验证"baseline 入库后门禁按预期放行存量问题"。
+          git commit -m "chore: 入库 lint baseline（CI 自动生成，用于启用新增问题门禁）"
+          git push
+          echo "::notice title=下一步::baseline 已入库。由于 GITHUB_TOKEN 的防递归限制，本次提交不会自动触发 CI。请在 Actions 页手动运行一次 'CI' 工作流以验证门禁已按要求放行存量问题。"
+
+      - name: Upload baseline artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-baseline
+          path: app/lint-baseline.xml
+          if-no-files-found: error
+          retention-days: 30

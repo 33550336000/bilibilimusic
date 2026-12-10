@@ -131,6 +131,13 @@ class MainPagerActivity : BaseActivity(), PageHost {
         root.addView(contentLayer)
         floatingPlayerBar = layoutInflater.inflate(R.layout.layout_floating_player, root, false)
         (floatingPlayerBar as? LiquidGlassLayout)?.apply {
+            // 采样源暂保持 contentLayer（内容透出观感）。
+            //
+            // 曾经改成过 backgroundLayer 以消除列表滚动时的整树重采样
+            // （contentLayer 含整个 Pager，列表滚动会让 scrollSignature 每秒变化
+            //  数十次，每次 miss 都要把整棵树软件重绘进离屏 Bitmap 再模糊）。
+            // 但那样播放条下方就不再透出页面内容了，属于观感变化，
+            // 因此回退为默认保留内容透出，计划后续做成用户可选设置项。
             backdropSource = contentLayer
             glassEnabled = SpUtils.getLiquidGlassEnabled(this@MainPagerActivity)
             pressEnabled = true

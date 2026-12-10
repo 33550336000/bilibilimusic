@@ -139,8 +139,11 @@ class SearchPage(base: Context) : BasePage(base) {
         initFullscreenVideo()
         applySettings()
 
+        // SongsPage.musicList 只在主线程被增删改，进后台前先在这里复制一份快照，
+        // 否则后台线程会与主线程的 add/clear 并发，读到半更新的列表甚至 CME。
+        val snapshot = SongsPage.musicList.toList()
         AppExecutors.io.execute {
-            val source = buildSourceList()
+            val source = buildSourceList(snapshot)
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
                 allMusicList = source.toMutableList()
@@ -151,8 +154,8 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
-    private fun buildSourceList(): List<MusicBean> {
-        val source = SongsPage.musicList.takeIf { it.isNotEmpty() }
+    private fun buildSourceList(snapshot: List<MusicBean>): List<MusicBean> {
+        val source = snapshot.takeIf { it.isNotEmpty() }
             ?: DataFileUtils.loadMusicList()
         val visible = source.toMutableList()
         DataFileUtils.removeInvisible(visible)
@@ -182,12 +185,27 @@ class SearchPage(base: Context) : BasePage(base) {
     private fun refreshSearchSource() {
         val sourceSize = SongsPage.musicList.size
         if (sourceSize == lastSourceSize && ::allMusicList.isInitialized && sourceSize != 0) return
+        // 去重判据按"已提交"记账：一次切页触发的 onPageShow/onResume 可能连着进来，
+        // 先写 lastSourceSize 才能保证同一个 size 只提交一份读盘任务。
         lastSourceSize = sourceSize
-        allMusicList = buildSourceList().toMutableList()
 
-        val kw = submittedKeyword
-        if (::etSearch.isInitialized && kw.isNotEmpty()) {
-            if (!isBiliMode) filterMusic(kw)
+        // 快照必须在主线程取：SongsPage.musicList 只由主线程增删改，
+        // 直接把引用丢进后台会与其并发，读到半更新的列表。
+        val snapshot = SongsPage.musicList.toList()
+
+        // buildSourceList 会 readText 整份 music.txt 再 JSONArray 解析，
+        // 绝不放在主线程；建好后回主线程替换列表并补做一次过滤。
+        AppExecutors.io.execute {
+            val source = buildSourceList(snapshot)
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                allMusicList = source.toMutableList()
+
+                val kw = submittedKeyword
+                if (::etSearch.isInitialized && kw.isNotEmpty()) {
+                    if (!isBiliMode) filterMusic(kw)
+                }
+            }
         }
     }
 
@@ -207,6 +225,9 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     override fun onDestroy() {
+        // 本页自己的 handler 与 BasePage.mainHandler 是两套队列，后台任务回主线程的
+        // post 都排在它上面；销毁时一并清空，否则回调继续持有已销毁的页面。
+        handler.removeCallbacksAndMessages(null)
         dismissDownloadLoading()
         runCatching { dismissSearchHistory() }
             .onFailure { AppLog.d("SearchPage", "销毁时关闭搜索历史失败: ${it.message}") }

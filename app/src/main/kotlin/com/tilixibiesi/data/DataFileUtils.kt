@@ -44,35 +44,54 @@ object DataFileUtils {
     private fun relWrite(rel: String): File =
         StoragePaths.resolveWrite(rel).apply { parentFile?.mkdirs() }
 
-    private val renameMap = mutableMapOf<String, String>()
+    /*
+     * 重命名表的两份索引，都是**不可变快照**，靠整表换引用来保证可见性。
+     *
+     * 为什么不能直接用可变的 Map：这两个表被两个线程并发写——
+     * [com.tilixibiesi.ui.page.SongsPage] 的 onCreate 在 io 线程调 [initRenameMap]，
+     * 而 [com.tilixibiesi.service.MusicPlayerService] 的 onCreate 在主线程也调一次；
+     * 与此同时有 50 多处 [getDisplayName] 在各线程上读。`mutableMapOf` 的
+     * clear()+写入期间读到的是**半初始化**状态（表被清空、只填了一半），
+     * 表现为"偶发的歌曲显示成原始名"。
+     *
+     * 现在写入方只碰这两份不可变表，最后一步 `@Volatile` 赋值原子生效；
+     * 读取方拿到的永远是某一次完整构建的结果，不可能读到中间态，且不加锁。
+     */
+    @Volatile
+    private var renameSnapshot: Map<String, String> = emptyMap()
 
-    private val renameMapByFileName = mutableMapOf<String, String>()
+    @Volatile
+    private var renameFileSnapshot: Map<String, String> = emptyMap()
 
     fun initRenameMap() {
-        renameMap.clear()
-        renameMapByFileName.clear()
+        val byRaw = HashMap<String, String>()
+        val byFileName = HashMap<String, String>()
         val file = relRead(RENAME_FILE_REL)
-        if (!file.exists()) return
-        try {
-            BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
-                reader.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { line ->
-                        val idx = line.indexOf('=')
-                        if (idx > 0 && idx < line.length - 1) {
-                            val original = line.substring(0, idx).trim()
-                            val newName = line.substring(idx + 1).trim()
-                            if (original.isNotEmpty() && newName.isNotEmpty()) {
-                                renameMap[original] = newName
-                                renameMapByFileName[fileNameKey(original)] = newName
+        if (file.exists()) {
+            try {
+                BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
+                    reader.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { line ->
+                            val idx = line.indexOf('=')
+                            if (idx > 0 && idx < line.length - 1) {
+                                val original = line.substring(0, idx).trim()
+                                val newName = line.substring(idx + 1).trim()
+                                if (original.isNotEmpty() && newName.isNotEmpty()) {
+                                    byRaw[original] = newName
+                                    byFileName[fileNameKey(original)] = newName
+                                }
                             }
                         }
-                    }
+                }
+            } catch (e: Exception) {
+                AppLog.d(TAG, "初始化重命名映射失败: ${e.message}")
             }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "初始化重命名映射失败: ${e.message}")
         }
+        // 文件不存在/解析失败都落到空表，语义与原来的 clear() 一致。
+        renameSnapshot = byRaw
+        renameFileSnapshot = byFileName
     }
 
     private fun fileNameKey(name: String): String =
@@ -80,10 +99,12 @@ object DataFileUtils {
 
     fun getDisplayName(rawName: String?): String {
         if (rawName == null) return ""
-        renameMap[rawName]?.let { return it }
+        // 一次方法调用内复用同一份快照，避免两个字段在并发重建时取自不同代次。
+        val byRaw = renameSnapshot
+        byRaw[rawName]?.let { return it }
         val stripped = stripAudioExtension(rawName)
-        renameMap[stripped]?.let { return it }
-        renameMapByFileName[AppPaths.sanitizeName(stripped)]?.let { return it }
+        byRaw[stripped]?.let { return it }
+        renameFileSnapshot[AppPaths.sanitizeName(stripped)]?.let { return it }
         return stripped
     }
 
@@ -97,8 +118,11 @@ object DataFileUtils {
 
     fun saveRenameEntry(originalName: String?, newDisplayName: String?) {
         if (originalName == null || newDisplayName == null) return
-        renameMap[originalName] = newDisplayName
-        renameMapByFileName[fileNameKey(originalName)] = newDisplayName
+        // 复制-改-换引用：不原地改快照，读方永远看到完整的一代。
+        renameSnapshot = HashMap(renameSnapshot).apply { put(originalName, newDisplayName) }
+        renameFileSnapshot = HashMap(renameFileSnapshot).apply {
+            put(fileNameKey(originalName), newDisplayName)
+        }
         try {
             val dir = relWrite(APPDATA_REL)
             if (!dir.exists()) dir.mkdirs()
@@ -109,9 +133,11 @@ object DataFileUtils {
     }
 
     fun removeRenameEntry(originalName: String): Boolean {
-        val removed = renameMap.remove(originalName) != null
-        renameMapByFileName.remove(fileNameKey(originalName))
+        val key = fileNameKey(originalName)
+        val removed = renameSnapshot.containsKey(originalName)
         if (removed) {
+            renameSnapshot = HashMap(renameSnapshot).apply { remove(originalName) }
+            renameFileSnapshot = HashMap(renameFileSnapshot).apply { remove(key) }
             try {
                 val dir = relWrite(APPDATA_REL)
                 if (!dir.exists()) dir.mkdirs()
@@ -125,7 +151,7 @@ object DataFileUtils {
 
     private fun writeRenameFile() {
         val sb = StringBuilder()
-        renameMap.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
+        renameSnapshot.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
         AtomicFileWriter.writeText(relWrite(RENAME_FILE_REL), sb.toString())
     }
 
@@ -340,7 +366,57 @@ object DataFileUtils {
             coverUrl = obj.optString("coverUrl", "").ifEmpty { null }
         }
 
+    /*
+     * 屏蔽词的进程内缓存。
+     *
+     * 为什么需要：[loadBlockedWords] 是"列表里每条歌都要过一遍"的热路径——
+     * [com.tilixibiesi.ui.page.SongsPage] 刷列表要调 3 次、
+     * [com.tilixibiesi.service.playback.PlayQueue] 建全量队列要调 2~3 次、
+     * [com.tilixibiesi.util.ShareHelper] 分享歌单要调 1 次，而它每次都 `BufferedReader`
+     * 读一遍 `/sdcard` 上的 blocked_words.txt。文件本身只有几十行，但 `/sdcard` 是 FUSE
+     * 挂载，冷缓存下一次 open+read 就是毫秒级，主线程上重复做几十次非常不划算。
+     *
+     * 失效机制（**改屏蔽词必须走这三个入口之一**）：
+     * - [saveBlockedWords]：写盘成功后直接把缓存换成刚写下去的内容（不失效、不重读盘）；
+     *   写盘失败则 [invalidateBlockedWords]，宁可下次重新读盘也不要内存与文件不一致。
+     * - [addBlockedWord] / [removeBlockedWord]：都委托给 [saveBlockedWords]，因此自动覆盖。
+     * - [invalidateBlockedWords]：给"用户绕过 App 直接编辑 txt""切换存储根"这类
+     *   外部改动留的手动刷新入口。另外缓存记住自己是从哪个存储根读出来的
+     *   （[blockedWordsCacheRoot]），换根之后即使没人调 [invalidateBlockedWords]
+     *   也会自动重读，不会把旧根那份屏蔽词一直用到进程结束。
+     *
+     * 与 [renameSnapshot] 一样用"不可变快照 + @Volatile 换引用"：读取方不加锁，
+     * 拿到的永远是某一次完整读盘的结果。注意 [loadBlockedWords] 返回的是**副本**，
+     * 因为 [addBlockedWord] 这类调用方会在返回值上直接 `add`/`remove`，
+     * 直接吐缓存会污染进程级状态。
+     */
+    @Volatile
+    private var blockedWordsCache: Set<String>? = null
+
+    /** 缓存是基于哪个存储根读出来的：换了存储根缓存就指向旧文件，必须重新读。 */
+    @Volatile
+    private var blockedWordsCacheRoot: String? = null
+
+    private val blockedWordsLock = Any()
+
     fun loadBlockedWords(): HashSet<String> {
+        val cached = blockedWordsCache
+        if (cached != null && blockedWordsCacheRoot == StoragePaths.root()) return HashSet(cached)
+        val loaded = synchronized(blockedWordsLock) {
+            // 双重检查：并发的第一次调用只允许一个线程真的读盘。
+            // 根目录在这里再取一次：等锁期间可能刚好切换了存储根。
+            val rootNow = StoragePaths.root()
+            blockedWordsCache
+                ?.takeIf { blockedWordsCacheRoot == rootNow }
+                ?: readBlockedWordsFromDisk().also {
+                    blockedWordsCache = it
+                    blockedWordsCacheRoot = rootNow
+                }
+        }
+        return HashSet(loaded)
+    }
+
+    private fun readBlockedWordsFromDisk(): Set<String> {
         val words = HashSet<String>()
         try {
             val file = relRead(BLOCKED_WORDS_FILE_REL)
@@ -357,15 +433,31 @@ object DataFileUtils {
         return words
     }
 
+    /** 手动失效屏蔽词缓存（例如用户在 App 之外直接编辑了 blocked_words.txt 之后）。 */
+    fun invalidateBlockedWords() {
+        blockedWordsCache = null
+        blockedWordsCacheRoot = null
+    }
+
     fun saveBlockedWords(words: Collection<String>) {
-        try {
+        val snapshot = words.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val written = try {
             val dir = relWrite(APPDATA_REL)
             if (!dir.exists()) dir.mkdirs()
             val sb = StringBuilder()
-            words.forEach { sb.append(it).append('\n') }
+            snapshot.forEach { sb.append(it).append('\n') }
             AtomicFileWriter.writeText(relWrite(BLOCKED_WORDS_FILE_REL), sb.toString())
         } catch (e: Exception) {
             AppLog.d(TAG, "保存屏蔽词失败: ${e.message}")
+            false
+        }
+        if (written) {
+            // 写成功：内存直接跟进，下一次过滤不必再读盘。
+            blockedWordsCache = snapshot
+            blockedWordsCacheRoot = StoragePaths.root()
+        } else {
+            // 写失败：内存与文件可能已经不一致，丢掉缓存，下次重新以文件为准。
+            invalidateBlockedWords()
         }
     }
 

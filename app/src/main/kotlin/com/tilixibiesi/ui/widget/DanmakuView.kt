@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.SparseArray
 import android.view.Choreographer
 import android.view.View
 
@@ -427,7 +428,21 @@ class DanmakuView @JvmOverloads constructor(
         trackCount = count
     }
 
-    private val drawBuckets = HashMap<Float, MutableList<ActiveDanmaku>>()
+    /**
+     * 按字号分桶的可复用容器（每帧 clear 后重填，桶列表跨帧复用）。
+     *
+     * key 用 [Float.toRawBits] 的位模式，**不是**量化整数：
+     * 位模式与 Float 一一对应，分组结果与原来 `HashMap<Float, …>` 完全一致，
+     * 因此桶内 paint 的 textSize 仍是每条弹幕各自的精确字号。
+     * 若改成 `toInt()` 之类，不同字号会被并进同一桶，而桶内统一按桶的 key 绘制，
+     * 字号会肉眼可见地跳变——那是视觉回归，不是优化。
+     *
+     * 容器选 [SparseArray] 而不是 `HashMap<Int, …>`：后者的 Int key 仍会被装箱成
+     * Integer（只有 -128..127 走缓存），等于把 Float 装箱换成了 Int 装箱。
+     * SparseArray 是原生 int key，不装箱；并且下面用 keyAt/valueAt 下标遍历，
+     * 连 Map.Entry 的迭代器分配也一并省掉。
+     */
+    private val drawBuckets = SparseArray<MutableList<ActiveDanmaku>>()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -438,12 +453,23 @@ class DanmakuView @JvmOverloads constructor(
             for (dm in actives) drawOne(canvas, dm)
             return
         }
-        drawBuckets.values.forEach { it.clear() }
+        // 按下标遍历，避免 HashMap 的 Map.Entry / 迭代器分配；桶复用，不新建对象。
+        for (i in 0 until drawBuckets.size()) {
+            drawBuckets.valueAt(i).clear()
+        }
         for (dm in actives) {
-            drawBuckets.getOrPut(dm.textSizePx) { mutableListOf() }.add(dm)
+            val key = dm.textSizePx.toRawBits()
+            val bucket = drawBuckets.get(key)
+            if (bucket != null) {
+                bucket.add(dm)
+            } else {
+                drawBuckets.put(key, arrayListOf(dm))
+            }
         }
         var lastSize = -1f
-        for ((size, list) in drawBuckets) {
+        for (i in 0 until drawBuckets.size()) {
+            val size = Float.fromBits(drawBuckets.keyAt(i))
+            val list = drawBuckets.valueAt(i)
             if (list.isEmpty()) continue
             if (size != lastSize) {
                 fillPaint.textSize = size

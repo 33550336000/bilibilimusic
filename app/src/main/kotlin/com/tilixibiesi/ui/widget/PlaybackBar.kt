@@ -568,13 +568,18 @@ class PlaybackBar(
      * 按展示名找曲目：先看宿主的列表，再回落到服务记住的那一首。
      *
      * 歌单详情页的列表里可能没有这首歌（用户从别的歌单点进来的），所以必须有回落。
+     *
+     * 匹配时两种形态都接受：展示名（重命名后）**和**原始名。
+     * 只比展示名的话，一旦上游某处传进来的是原始名（旧版持久化的
+     * `current_music_name` 就存过原始名），重命名的歌就会匹配不上、
+     * 拿回 null，封面随之空白——这正是"没重命名正常、重命名后不出图"的成因。
      */
     private fun beanByDisplayName(displayName: String): MusicBean? {
-        host.resolveCurrentBean()
-            ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == displayName }
-            ?.let { return it }
-        return MusicPlayerService.currentPlayingBeanForUi()
-            ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == displayName }
+        fun MusicBean.matches(): Boolean =
+            DataFileUtils.getDisplayName(musicName) == displayName || musicName == displayName
+
+        host.resolveCurrentBean()?.takeIf { it.matches() }?.let { return it }
+        return MusicPlayerService.currentPlayingBeanForUi()?.takeIf { it.matches() }
     }
 
     /**
