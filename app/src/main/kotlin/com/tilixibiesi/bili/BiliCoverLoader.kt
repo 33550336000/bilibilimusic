@@ -39,8 +39,19 @@ object BiliCoverLoader {
 
     private const val MAX_FAILED = 256
 
-    private val failed = object : LinkedHashMap<String, Boolean>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+    /**
+     * 失败记录的有效期。
+     *
+     * 以前这里是 `LinkedHashMap<String, Boolean>`，只记"失败过"、**永不过期**：
+     * 一次瞬时失败（风控期间的间歇 403、弱网、磁盘 IO 抖动）就把该 URL 永久钉死，
+     * 此后无论网络恢复与否都不再重试。已下载音乐的封面就是这样"再也出不来"的。
+     *
+     * 现在记时间戳，超过该时限自动失效、允许重试。
+     */
+    private const val FAILED_TTL_MS = 5 * 60 * 1000L
+
+    private val failed = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
             size > MAX_FAILED
     }
 
@@ -71,6 +82,7 @@ object BiliCoverLoader {
                 markFailed(url)
                 return@execute
             }
+            clearFailed(url)
             cache.put(url, bitmap)
             mainHandler.post {
                 if (imageView.tag == url) imageView.setImageBitmap(bitmap)
@@ -95,7 +107,12 @@ object BiliCoverLoader {
         }
         AppExecutors.io.execute {
             val bitmap = runCatching { download(url, decodeLimit(reqWidth)) }.getOrNull()
-            if (bitmap != null) cache.put(url, bitmap) else markFailed(url)
+            if (bitmap != null) {
+                clearFailed(url)
+                cache.put(url, bitmap)
+            } else {
+                markFailed(url)
+            }
             mainHandler.post { onDone(bitmap) }
         }
     }
@@ -155,15 +172,38 @@ object BiliCoverLoader {
         onBitmap: ((Bitmap?) -> Unit)?
     ) {
         if (imageView.tag !== bean) return
-        if (bitmap == null) imageView.setImageResource(R.drawable.ic_cover_placeholder)
-        else imageView.setImageBitmap(bitmap)
+        if (bitmap == null) {
+            imageView.setImageResource(R.drawable.ic_cover_placeholder)
+            // 加载失败时把 tag 还成 null，让调用方的"同一 bean 不重复请求"短路失效。
+            //
+            // 为什么必须这么做：tag 同时承担两个语义——本类用它做迟到回调的竞态校验，
+            // 而调用方（如 PlaybackBar.syncCover 的 `if (ivCover.tag == bean) return`）
+            // 把它当成"这首歌已经同步过了"的标志。一旦某次加载失败，tag 仍是 bean，
+            // 调用方就会认为"已经同步过"而永远不再请求，连网络都不问——封面就此永久空白。
+            // 置空后竞态校验仍然正确（`tag !== bean` 对迟到回调依然为真），
+            // 同时允许下一次 syncCover 重新发起加载。
+            imageView.tag = null
+        } else {
+            imageView.setImageBitmap(bitmap)
+        }
         onBitmap?.invoke(bitmap)
     }
 
-    private fun isFailed(url: String): Boolean = synchronized(failed) { failed.containsKey(url) }
+    private fun isFailed(url: String): Boolean = synchronized(failed) {
+        val at = failed[url] ?: return@synchronized false
+        if (System.currentTimeMillis() - at < FAILED_TTL_MS) return@synchronized true
+        // 过期：顺手清掉，让这次调用真正去重试
+        failed.remove(url)
+        false
+    }
 
     private fun markFailed(url: String) {
-        synchronized(failed) { failed[url] = true }
+        synchronized(failed) { failed[url] = System.currentTimeMillis() }
+    }
+
+    /** 下载成功后必须清掉失败记录，否则 TTL 内仍会被 [isFailed] 挡住。 */
+    private fun clearFailed(url: String) {
+        synchronized(failed) { failed.remove(url) }
     }
 
     /**

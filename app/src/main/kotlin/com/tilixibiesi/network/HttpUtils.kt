@@ -35,9 +35,27 @@ import java.util.Random
  * ## 错误模型
  * 非 2xx 一律抛 [HttpStatusException]（带状态码与响应体前若干字节），**绝不把
  * "服务端明确拒绝"和"网络断了"混成同一个异常**。调用方据此分支：
- * - 412 / -799 等 → 交给 [com.tilixibiesi.bili.BiliRateLimit] 记账，不要再打
+ * - 412 → 交给 [com.tilixibiesi.bili.BiliRateLimit] 记账，不要再打
  * - 5xx / 429     → 可重试
  * - 其它 4xx      → 不重试，通常是参数或资源本身的问题
+ *
+ * ## 为什么 403 不再算风控
+ * B 站风控的标准状态码是 412；403 在 `api.bilibili.com` 上更多是**单个接口**的
+ * 鉴权/参数问题（例如某接口要求登录、wbi 签名不对）。旧实现把 403 也算成风控，
+ * 一个接口的 403 就会触发全局 [com.tilixibiesi.bili.BiliRateLimit] 锁定，
+ * 把本来完全正常的其它请求一起挡掉——这是"风控被应用自己放大"的一条路径。
+ *
+ * ## 为什么还要看响应体（HTTP 200 + HTML）
+ * 真机实测：cookie 有效时同一搜索请求连打 10 次，5 次正常 JSON、5 次返回
+ * **HTML 风控页且状态码是 200**。只看状态码的话，这段 HTML 会被交给 `JSONObject`
+ * 解析，抛出的 `JSONException` 在调用方 `catch (Exception)` 里被当成"网络异常"，
+ * 既不记账也不退避。因此 [get]（只服务 JSON 接口）会检查响应体形态，
+ * 命中 HTML 页时抛 [RateLimitPageException]——它**是** [HttpStatusException] 的子类，
+ * 所以现有 `catch (e: HttpStatusException)` 与 `if (e.isRateLimited) markLimited()`
+ * 的调用点一行不改就能正确识别并记账。
+ *
+ * 注意：[getBytes] 服务的是二进制下载（封面、音频、弹幕 xml、歌词），
+ * **绝不能**在里面做 HTML 检测，否则会误伤正常二进制。
  */
 object HttpUtils {
 
@@ -52,11 +70,47 @@ object HttpUtils {
 
     private const val RETRY_BASE_DELAY_MS = 250L
 
+    /** B 站风控唯一认可的标准 HTTP 状态码（403 不算，见类注释）。 */
+    private const val CODE_RATE_LIMIT = 412
+
+    private const val HTTP_OK = 200
+
     /** 带状态码的 HTTP 失败。[code] 为真实响应码，[body] 是 errorStream 的前若干字节。 */
-    class HttpStatusException(val code: Int, val body: String) :
+    open class HttpStatusException(val code: Int, val body: String) :
         IOException("HTTP $code") {
-        val isRateLimited: Boolean
-            get() = code == 412 || code == 403
+        /**
+         * 是否为 B 站风控。
+         *
+         * 只认 412——403 在 B 站常是单个接口的鉴权/参数问题，误判会白白触发全局限流锁定。
+         * 业务层风控码（-412/-799/-352）由调用方用
+         * [com.tilixibiesi.bili.BiliRateLimit.isRateLimitCode] 单独判断。
+         */
+        open val isRateLimited: Boolean
+            get() = code == CODE_RATE_LIMIT
+    }
+
+    /**
+     * HTTP 200 但响应体是 HTML 页面——B 站风控页的典型形态（真机实测确认）。
+     *
+     * 继承 [HttpStatusException]（进而继承 [IOException]）而不是另起一个基类，
+     * 是为了让调用方现有的两种 catch 都能接住、且行为正确：
+     * - `catch (e: HttpStatusException)` 会命中，且 [isRateLimited] 为 true，
+     *   于是 `if (e.isRateLimited) BiliRateLimit.markLimited()` 不用改一行就能记账；
+     * - `catch (e: Exception)` 也能接住（不会被当成 Error 冲出线程）；
+     * - [isRetryable] 里 `HttpStatusException` 分支按 `code >= 500 || code == 429`
+     *   判定，200 恒为 false，所以风控页**不会**被 [getWithRetry] 反复重试——
+     *   风控下重试只会更糟。
+     *
+     * [code] 保留 200（这是真实响应码），[preview] 是响应体开头一小段，仅用于日志。
+     */
+    class RateLimitPageException(preview: String) :
+        HttpStatusException(HTTP_OK, preview) {
+        override val isRateLimited: Boolean
+            get() = true
+
+        /** 覆盖父类默认的 `"HTTP $code"`，否则日志里会看到误导性的"HTTP 200"。 */
+        override val message: String
+            get() = "HTTP 200 + HTML 风控页（B 站软风控）"
     }
 
     /** 处于风控期时由 [com.tilixibiesi.bili.BiliRateLimit.guard] 抛出，调用方直接降级走缓存。 */
@@ -128,6 +182,16 @@ object HttpUtils {
         fun onFailed(errorMsg: String)
     }
 
+    /**
+     * 同步 GET，返回**字符串**响应体。
+     *
+     * 只用于 JSON 接口——因此这里会额外做一次"响应体是不是 HTML"的检查：
+     * B 站风控页是 HTTP 200 + HTML，若不识别就会被当成"网络异常"（见类注释）。
+     * 二进制下载请用 [getBytes]。
+     *
+     * @throws HttpStatusException 非 2xx
+     * @throws RateLimitPageException 2xx 但响应体是 HTML 风控页
+     */
     fun get(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -146,10 +210,38 @@ object HttpUtils {
             while (reader.readLine().also { line = it } != null) {
                 sb.append(line)
             }
-            sb.toString()
+            val body = sb.toString()
+            // 必须在交给 JSONObject 之前识别：否则抛出的 JSONException 会被调用方
+            // 的 catch (Exception) 当成"网络异常"，既不记风控账也不退避。
+            if (isHtmlPage(body)) {
+                val preview = body.take(ERROR_BODY_LIMIT)
+                AppLog.d(TAG, "响应体是 HTML 风控页（HTTP 200，已按风控处理）: $url")
+                throw RateLimitPageException(preview)
+            }
+            body
         } finally {
             conn?.disconnect()
         }
+    }
+
+    /**
+     * 响应体（忽略前导空白与 BOM）是否以 `<!DOCTYPE` 或 `<html` 开头，大小写不敏感。
+     *
+     * 用 [CharSequence.startsWith] 的 `startIndex` 重载，避免为判断前几个字符
+     * 而复制整个响应体。
+     */
+    private fun isHtmlPage(body: String): Boolean {
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            if (c == '\uFEFF' || c.isWhitespace()) {
+                i++
+                continue
+            }
+            break
+        }
+        return body.startsWith("<!doctype", i, ignoreCase = true) ||
+            body.startsWith("<html", i, ignoreCase = true)
     }
 
     /**
@@ -207,8 +299,8 @@ object HttpUtils {
      * 带重试的 GET。
      *
      * 只重试"可能自己好起来"的失败：连接超时、主机解析失败、连接被拒、5xx、429。
-     * **412/403 这类风控绝不重试**——重试只会把限流放大，而且会占死 io 线程
-     * （[Thread.sleep] 期间线程是阻塞的，[AppExecutors.io] 的池子会被打满）。
+     * **风控类失败（412、HTTP 200 + HTML 风控页）绝不重试**——重试只会把限流放大，
+     * 而且会占死 io 线程（[Thread.sleep] 期间线程是阻塞的，[AppExecutors.io] 的池子会被打满）。
      *
      * 退避是 `250ms * 2^(n-1) + 0..250ms 抖动`，避免多路请求在同一时刻齐发。
      */
