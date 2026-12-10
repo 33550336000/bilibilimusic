@@ -30,10 +30,14 @@ android {
         // 打开默认关闭的检查项。之前这些规则一条都没跑过，开启了才发现真实告警量。
         checkAllWarnings = true
 
-        // 门禁语义：`abortOnError = true` 让 `:app:lintDebug` 在存在"未被 baseline 豁免"
-        // 的问题时返回非零退出码，CI 的 "Run lint gate" 步骤据此拦截。
-        // 因为有了 baseline，存量 118 条告警不会触发失败，只有新增问题会。
+        // 门禁语义：
+        // - abortOnError 只对 **Error** 级别生效，而本项目绝大多数问题是 Warning，
+        //   仅靠它无法拦住新增警告（曾用探针实测：新增 SetTextI18n 后 CI 仍通过）。
+        // - 因此必须开 warningsAsErrors，把"未被 baseline 豁免"的 Warning 也升级为失败。
+        // - baseline 已入库（app/lint-baseline.xml，128 条存量），所以存量不会触发失败，
+        //   只有新增问题会让 :app:lintDebug 返回非零退出码。
         abortOnError = true
+        warningsAsErrors = true
         checkReleaseBuilds = false
     }
 
