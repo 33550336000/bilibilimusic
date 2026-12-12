@@ -86,7 +86,7 @@ object BiliSearchHelper {
             val cid = obj.optJSONObject("data")?.optLong("cid", 0L) ?: 0L
             if (cid <= 0L) null else cid.also { cidCache.put(bvid, it) }
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("获取 cid", e)
+            noteHttpFailure("获取 cid", e, cookie.isNotEmpty())
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "获取 cid 失败: ${e.message}")
@@ -145,7 +145,10 @@ object BiliSearchHelper {
             AppLog.d(TAG, "解析 dash 播放地址失败: ${e.message}")
             emptyList()
         }
-        if (dashUrls.isNotEmpty()) return dashUrls.distinct()
+        // 扩展同族 CDN 节点 + 按 host+path 去重：候选池从"接口给的几条"变成"十几个节点"，
+        // 首次起播仍用第一条（顺序不变），扩展项只服务失败后的重试。
+        // 见 BiliCdnMirror 的实测依据与"可失败"约束。
+        if (dashUrls.isNotEmpty()) return BiliCdnMirror.expand(dashUrls)
 
         return try {
             BiliRateLimit.guard()
@@ -170,9 +173,13 @@ object BiliSearchHelper {
 
     private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
-    private fun noteHttpFailure(name: String, e: HttpUtils.HttpStatusException): Boolean {
+    private fun noteHttpFailure(
+        name: String,
+        e: HttpUtils.HttpStatusException,
+        cookieSent: Boolean
+    ): Boolean {
         if (e.isRateLimited) {
-            BiliRateLimit.markLimited()
+            BiliRateLimit.noteHttpRateLimit(wasCookieSent = cookieSent)
             AppLog.d(TAG, "$name 被风控（HTTP ${e.code}）")
             return true
         }
@@ -199,7 +206,7 @@ object BiliSearchHelper {
             val obj = JSONObject(json)
             val code = obj.optInt("code", -1)
             if (code != 0) {
-                if (BiliRateLimit.isRateLimitCode(code)) BiliRateLimit.markLimited()
+                BiliRateLimit.noteBusinessCode(code)
                 return SearchResult(emptyList(), false, code)
             }
             BiliRateLimit.markOk()
@@ -227,7 +234,7 @@ object BiliSearchHelper {
             }
             SearchResult(list, page < numPages, 0)
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("搜索", e)
+            noteHttpFailure("搜索", e, cookie.isNotEmpty())
             SearchResult(emptyList(), false, if (e.isRateLimited) BiliAuthApi.CODE_RATE_LIMITED else -1)
         } catch (e: Exception) {
             AppLog.d(TAG, "搜索请求失败: ${e.message}")
@@ -258,7 +265,7 @@ object BiliSearchHelper {
                     ?.takeIf { it.isNotEmpty() }
             )
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("视频详情", e)
+            noteHttpFailure("视频详情", e, cookie.isNotEmpty())
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "解析视频详情失败: ${e.message}")
@@ -318,7 +325,7 @@ object BiliSearchHelper {
             }
             PlayUrlResult(videoQualities, audioQualities)
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("播放地址", e)
+            noteHttpFailure("播放地址", e, cookie.isNotEmpty())
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "解析播放地址失败: ${e.message}")

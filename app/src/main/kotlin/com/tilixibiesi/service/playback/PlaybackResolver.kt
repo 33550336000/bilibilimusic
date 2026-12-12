@@ -1,5 +1,6 @@
 package com.tilixibiesi.service.playback
 
+import com.tilixibiesi.bili.BiliAudioProbe
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliSearchHelper
 import com.tilixibiesi.data.SpUtils
@@ -175,7 +176,18 @@ class PlaybackResolver(
         if (!source.prepare(path, headers(path))) onFailure("网络地址 prepare 失败")
     }
 
-    /** 首次解析：拿到地址就起播，解析为空就记一次失败。 */
+    /**
+     * 首次解析：拿到地址就起播，解析为空就记一次失败。
+     *
+     * ### 这里刻意**不**等探针（关键设计）
+     * 起播仍然直接使用 `list.first()`，和没有探针时完全一样——用户在这一刻就开始等出声，
+     * 不会因为探针多付任何延迟。
+     *
+     * 探针在**起播之后**并行跑（[probeInBackground]），结果只用于"失败后重试时优先试
+     * 已验证可用的地址"。所以：
+     * - 正常歌曲：探针结果根本用不上，行为与改动前字节级一致；
+     * - 问题歌曲：第一条撞失败时，重试取到的是探针确认过能用的，不再一条条撞。
+     */
     private fun resolveBiliAndPlay(bean: MusicBean, bvid: String, gen: Int) {
         val preferred = audioQuality().id
         urls.resolve(
@@ -187,9 +199,38 @@ class PlaybackResolver(
                 bean.musicUrl = first
                 urls.applyResolved(bvid, list, preferred, resetRetry = true)
                 playUrl(bvid, first, bean)
+                probeInBackground(bvid, list, gen)
             },
             onEmpty = { onFailure("音频地址解析为空") }
         )
+    }
+
+    /**
+     * 后台并行探针：确认真实可用的地址，交给 [BiliUrlResolver.prioritizeVerified] 提前。
+     *
+     * 只在 io 线程跑、只有网络 IO，不碰任何会话状态；落地前用代际号 + 存活校验，
+     * 与其它异步回调遵守同一套约定。
+     */
+    private fun probeInBackground(bvid: String, list: List<String>, gen: Int) {
+        if (list.size <= 1) return
+        // **必须另起一个线程**，不能交给 [AppExecutors.io]：
+        // probeAvailable 内部会向同一个共享池再提交探针任务并阻塞等待它们。
+        // 一旦父任务与子任务都被共享池的兜底单线程池接管（池饱和时的降级路径），
+        // 父任务就会等一批永远排不到的自己提交的任务，直到总时限才解开——
+        // 白白占住线程还拖慢其它任务。探针本身有总时限、线程是一次性的，独立线程最干净。
+        val worker = Thread {
+            val available = runCatching { BiliAudioProbe.probeAvailable(list) }.getOrDefault(emptyList())
+            if (available.isEmpty()) return@Thread
+            mainHandler.post {
+                if (!isCallbackValid(gen)) return@post
+                // 游标语义不变：只在"还没试过的部分"里把已验证的提前，
+                // 见该方法关于"为什么必须保留游标"的注释。
+                urls.prioritizeVerified(bvid, available)
+            }
+        }
+        worker.name = "bili-audio-probe"
+        worker.isDaemon = true
+        worker.start()
     }
 
     /** 已经在播的情况下补充备选地址（不改变首播地址）。 */

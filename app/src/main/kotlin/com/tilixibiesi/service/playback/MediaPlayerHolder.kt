@@ -73,10 +73,54 @@ class MediaPlayerHolder(
 
     companion object {
         private const val TAG = "MediaPlayerHolder"
+
+        /**
+         * prepare 的超时上限。
+         *
+         * ### 为什么必须有这道闸
+         * `MediaPlayer` 走网络数据源时用的是 AOSP 内部的 `MediaHTTPConnection`，
+         * 它的 `connectTimeout` 默认是 **0 = 无限等待**，且没有公开 API 可改。
+         * 一旦 CDN 节点不响应（不是立刻 403，而是连上之后长时间不给数据），
+         * `prepareAsync()` 既不回调 `onPrepared` 也不回调 `onError`——
+         * 用户看到的就是"点了歌，一直没声音也没反应"，而且**没有任何路径能恢复**。
+         *
+         * 这正是"某些 B 站音乐要等很久"里最坏的那一档：不是重试慢，而是永远等不到。
+         *
+         * 超时后主动当作一次播放器错误处理，让上层走它已有的
+         * "换备选地址 → 重解析 → 换下一首"链路。取 15 秒：正常 B 站音频
+         * `prepare` 在 1~2 秒内完成，15 秒足够容忍慢网，又不至于让用户干等。
+         */
+        private const val PREPARE_TIMEOUT_MS = 15_000L
+
+        /**
+         * AOSP `system/core` 的 `UNKNOWN_ERROR`（`INT32_MIN`）。
+         *
+         * `MediaPlayer.MEDIA_ERROR_SYSTEM` 就是它，但那个常量是 `@hide` 的，编译期不可见，
+         * 所以这里写字面值。见真机日志 `onError(what=1, extra=-2147483648)`。
+         */
+        private const val UNKNOWN_ERROR = Int.MIN_VALUE
     }
 
     /** 当前播放器实例；null 表示已被释放或尚未创建。 */
     private var player: MediaPlayer? = null
+
+    /** prepare 超时看门狗（见 [PREPARE_TIMEOUT_MS]）。 */
+    private val prepareTimeout = Runnable {
+        // 三道守卫，缺一都会造成误报：
+        // - 已就绪：slow-but-successful，onPrepared 已撤销（这里再挡一次，防竞态）；
+        // - 已销毁：服务 onDestroy 之后不该再往上层打错误，否则"幽灵播放"的
+        //   最后一道路径又会把停掉的歌重新拉起来；
+        // - 没有数据源：说明已经 reset/换实例，这一轮 prepare 已被放弃。
+        if (isPrepared || destroyed || !hasDataSource) return@Runnable
+        AppLog.d(TAG, "prepare 超时（${PREPARE_TIMEOUT_MS}ms 未就绪），按播放器错误处理")
+        // 复用 onError 的处理链路：上层已经有完整的"换备选/重解析/换下一首"逻辑，
+        // 不需要在这里再造一套。extra 用 AOSP 的 UNKNOWN_ERROR（Int.MIN_VALUE，
+        // 即 system/core 里定义的 `UNKNOWN_ERROR`），与网络上真实的
+        // `onError(1, -2147483648)` 完全一致 —— 上层日志里看到的就是同一种失败。
+        listener.onError(MediaPlayer.MEDIA_ERROR_UNKNOWN, UNKNOWN_ERROR)
+    }
+
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     /**
      * 宿主服务是否已经销毁（[release] 之后为 true，且**不可逆**）。
@@ -162,6 +206,9 @@ class MediaPlayerHolder(
                 // 身份比对是必须的：recreate() 之后旧实例上可能还有迟到的回调，
                 // 它们会把 isPrepared 置 true 并让上层对着一个已释放的播放器开播。
                 if (p === player) {
+                    // 先撤销超时看门狗再回调：否则 slow-but-successful 的 prepare
+                    // 会被自己上一轮排的看门狗误判成错误。
+                    mainHandler.removeCallbacks(prepareTimeout)
                     isPrepared = true
                     listener.onPrepared()
                 }
@@ -171,6 +218,7 @@ class MediaPlayerHolder(
             }
             mp.setOnErrorListener { p, what, extra ->
                 // 旧实例的错误直接消费掉，别让系统再对死实例做默认处理
+                mainHandler.removeCallbacks(prepareTimeout)
                 if (p === player) listener.onError(what, extra) else true
             }
             mp.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
@@ -222,6 +270,7 @@ class MediaPlayerHolder(
      * `hasDataSource` 必须一起清：新实例处于 Idle 态，只有它才允许 `setAudioAttributes`。
      */
     private fun disposePlayer() {
+        mainHandler.removeCallbacks(prepareTimeout)
         isPrepared = false
         hasDataSource = false
         val mp = player ?: return
@@ -240,6 +289,7 @@ class MediaPlayerHolder(
      * （见 [refreshAudioAttributes]）。
      */
     fun reset() {
+        mainHandler.removeCallbacks(prepareTimeout)
         isPrepared = false
         hasDataSource = false
         val mp = player ?: return
@@ -291,6 +341,10 @@ class MediaPlayerHolder(
             // setDataSource 成功即离开 Idle 态：此后 setAudioAttributes 不再合法。
             hasDataSource = true
             mp.prepareAsync()
+            // 网络数据源可能既不 onPrepared 也不 onError（MediaHTTPConnection
+            // 默认无限等待），必须自己看门。onPrepared 会撤销它。
+            mainHandler.removeCallbacks(prepareTimeout)
+            mainHandler.postDelayed(prepareTimeout, PREPARE_TIMEOUT_MS)
         }.onFailure {
             AppLog.d(TAG, "准备播放器失败($path): ${it.message}")
         }.isSuccess

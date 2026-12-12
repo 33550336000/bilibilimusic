@@ -110,6 +110,37 @@ class BiliUrlResolver(private val mainHandler: Handler) {
         applyResolved(bvid, merged, qualityId, resetRetry = true)
     }
 
+    /**
+     * 用"探针验证过的地址优先"重排候选列表，**不动 [retryIndexByBvid] 与 [failCount]**。
+     *
+     * ### 为什么必须保留游标
+     * 后台探针是**并行**跑在已起播之后的（见 [PlaybackResolver]），结果回来时用户可能
+     * 已经在听歌了，也可能已经失败过一次、游标推进到了第 2 条。此时如果把游标重置为 0，
+     * 下一次重试就会回到刚失败的那一条——现象是"同一条地址反复撞"，比不重排更糟。
+     *
+     * 所以这里只调整"列表顺序"，游标语义不变：它仍然表示"前 N 条已经试过了"。
+     * 实现上把已验证可用的地址搬到**游标之后**的位置，这样下一次 [nextUrl] 取到的
+     * 就是"还没试过、且验证过能用"的那条。
+     *
+     * @param verified 探针确认为音频的地址集合（按原顺序）
+     */
+    fun prioritizeVerified(bvid: String, verified: List<String>) {
+        val existing = urlsByBvid[bvid] ?: return
+        if (verified.isEmpty()) return
+        val cursor = (retryIndexByBvid[bvid] ?: 0).coerceIn(0, existing.size)
+        // 已经试过的前缀原样保留：它们代表"历史事实"，不能因为重排而被再次重试。
+        val triedPrefix = existing.take(cursor)
+        val pool = existing.drop(cursor)
+        val verifiedSet = verified.toHashSet()
+        val ok = pool.filter { it in verifiedSet }
+        if (ok.isEmpty()) return
+        val rest = pool.filterNot { it in verifiedSet }
+        val reordered = triedPrefix + ok + rest
+        if (reordered == existing) return
+        urlsByBvid[bvid] = reordered
+        AppLog.d(TAG, "按探针结果重排候选：${ok.size} 条已验证地址提前")
+    }
+
     fun hasUrls(bvid: String): Boolean = urlsByBvid.containsKey(bvid)
 
     fun containsUrl(bvid: String, url: String): Boolean =

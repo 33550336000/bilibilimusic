@@ -101,7 +101,7 @@ class MePage(base: Context) : BasePage(base) {
         btnMainSource?.setOnClickListener { showMainSourceDialog() }
 
         applyCardGlass()
-        if (SpUtils.getBiliCookie(this).isEmpty()) {
+        if (SpUtils.getRawBiliCookie(this).isEmpty()) {
             renderLoggedOut()
         } else {
 
@@ -133,7 +133,7 @@ class MePage(base: Context) : BasePage(base) {
     }
 
     private fun refreshAccount(force: Boolean) {
-        val cookie = SpUtils.getBiliCookie(this)
+        val cookie = SpUtils.getRawBiliCookie(this)
         if (cookie.isEmpty()) {
             statusChecked = true
             expired = false
@@ -314,7 +314,7 @@ class MePage(base: Context) : BasePage(base) {
 
     private fun bindSyncStatus() {
         val tv = tvSyncStatus ?: return
-        if (SpUtils.getBiliCookie(this).isEmpty()) {
+        if (SpUtils.getRawBiliCookie(this).isEmpty()) {
             tv.visibility = View.GONE
             return
         }

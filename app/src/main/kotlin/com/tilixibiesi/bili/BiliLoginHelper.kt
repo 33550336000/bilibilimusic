@@ -68,7 +68,7 @@ object BiliLoginHelper {
     fun ensureLoggedIn(activity: Activity?, onReady: () -> Unit) {
         val target = activity ?: ActivityTracker.current()
         if (target == null || target.isFinishing) return
-        if (SpUtils.getBiliCookie(target).isNotEmpty()) {
+        if (SpUtils.getRawBiliCookie(target).isNotEmpty()) {
             onReady()
             return
         }
