@@ -21,3 +21,6 @@ render.experimental.xml
 google-services.json
 *.hprof
 local.properties
+
+# 写给本地 AI 协作者的操作契约，属于个人开发环境配置，不入库
+AGENTS.md
