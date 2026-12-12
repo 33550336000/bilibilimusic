@@ -145,10 +145,10 @@ object BiliSearchHelper {
             AppLog.d(TAG, "解析 dash 播放地址失败: ${e.message}")
             emptyList()
         }
-        // 扩展同族 CDN 节点 + 按 host+path 去重：候选池从"接口给的几条"变成"十几个节点"，
-        // 首次起播仍用第一条（顺序不变），扩展项只服务失败后的重试。
-        // 见 BiliCdnMirror 的实测依据与"可失败"约束。
-        if (dashUrls.isNotEmpty()) return BiliCdnMirror.expand(dashUrls)
+        // 按后端类型分派：原始地址（去重、*ov 降级）→ UPOS 国内镜像 → PCDN 官方代理。
+        // 首次起播仍用列表第一条（顺序不变），扩展项只服务失败后的重试。
+        // 见 BiliCdnRouter 的类型判据与"可失败"约束。
+        if (dashUrls.isNotEmpty()) return BiliCdnRouter.buildCandidates(dashUrls)
 
         return try {
             BiliRateLimit.guard()

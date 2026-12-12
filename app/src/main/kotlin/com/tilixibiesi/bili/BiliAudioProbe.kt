@@ -86,7 +86,11 @@ internal object BiliAudioProbe {
      * @param maxProbes 最多探这么多条（从前往后），避免候选池大时打太多请求
      */
     fun probeAvailable(urls: List<String>, maxProbes: Int = MAX_PROBES): List<String> {
-        val targets = urls.take(maxProbes.coerceAtLeast(1))
+        val targets = urls
+            // 代理变体不参与探针：它是多一跳的最后手段，排在候选末尾就是为了"别的都不行
+            // 才用它"。让探针把它认证成"已验证"并提前，等于把兜底变成了首选。
+            .filterNot { BiliCdnRouter.isProxyUrl(it) }
+            .take(maxProbes.coerceAtLeast(1))
         if (targets.isEmpty()) return emptyList()
         // 只探前几条：真正需要的是"第一条不行时下一条能用"，不是给全池做体检。
         val results = arrayOfNulls<Verdict>(targets.size)
