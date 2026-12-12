@@ -126,6 +126,15 @@ dependencies {
      */
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.5.0")
+    /*
+     * org.json 的**真实实现**。
+     *
+     * `android.jar` 里的 `org.json` 是 `Stub!` 空壳（方法体统一抛 RuntimeException），
+     * 只在设备上由系统替换成真实现。单元测试跑在纯 JVM 上，没有设备来做这个替换，
+     * 于是任何 `JSONObject` 调用都会抛异常——`PlaybackDetails` 这类"解析/序列化"
+     * 逻辑因此完全测不了。加上这个依赖后，测试类路径上排在前面的真实现会盖掉 stub。
+     */
+    testImplementation("org.json:json:20260814")
 }
 
 val copyReleaseApk = tasks.register("copyReleaseApk") {
