@@ -105,6 +105,19 @@ class SearchPage(base: Context) : BasePage(base) {
     private var hasMorePage = false
     private var isLoadingMore = false
     private var lastSourceSize = -1
+
+    /**
+     * 搜索源加载的请求号。
+     *
+     * [refreshSearchSource] 的读盘任务跑在 [AppExecutors.io] 上，那个池用
+     * `SynchronousQueue` 立即扩容到 `MAX_THREADS`，**提交顺序不等于完成顺序**。
+     * 而 `onCreate` / `onPageShow` / `onResume` 三处都会提交读盘任务，落地时又无条件
+     * 覆盖 `allMusicList`：先提交的旧快照后落地，就会把新数据刷回旧内容
+     * （改造前是同步赋值、严格有序，所以这是异步化引入的回归）。
+     *
+     * 落地前比对请求号即可丢弃迟到的旧结果，与 [biliSearchRequestId] 同一套模式。
+     */
+    private val sourceRequestId = AtomicInteger(0)
     private lateinit var progressBar: ProgressBar
     private lateinit var tvSearchingHint: TextView
     private var historyOverlay: FrameLayout? = null
@@ -141,11 +154,14 @@ class SearchPage(base: Context) : BasePage(base) {
 
         // SongsPage.musicList 只在主线程被增删改，进后台前先在这里复制一份快照，
         // 否则后台线程会与主线程的 add/clear 并发，读到半更新的列表甚至 CME。
+        // 与 refreshSearchSource 共用 sourceRequestId：谁后发起谁生效。
         val snapshot = SongsPage.musicList.toList()
+        val requestId = sourceRequestId.incrementAndGet()
         AppExecutors.io.execute {
             val source = buildSourceList(snapshot)
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
+                if (requestId != sourceRequestId.get()) return@runOnUiThread
                 allMusicList = source.toMutableList()
                 if (allMusicList.isEmpty()) {
                     Toast.makeText(this, R.string.music_list_empty, Toast.LENGTH_SHORT).show()
@@ -192,6 +208,7 @@ class SearchPage(base: Context) : BasePage(base) {
         // 快照必须在主线程取：SongsPage.musicList 只由主线程增删改，
         // 直接把引用丢进后台会与其并发，读到半更新的列表。
         val snapshot = SongsPage.musicList.toList()
+        val requestId = sourceRequestId.incrementAndGet()
 
         // buildSourceList 会 readText 整份 music.txt 再 JSONArray 解析，
         // 绝不放在主线程；建好后回主线程替换列表并补做一次过滤。
@@ -199,6 +216,8 @@ class SearchPage(base: Context) : BasePage(base) {
             val source = buildSourceList(snapshot)
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
+                // 已经有更新的请求在路上：本次结果已过期，丢弃。
+                if (requestId != sourceRequestId.get()) return@runOnUiThread
                 allMusicList = source.toMutableList()
 
                 val kw = submittedKeyword
@@ -773,6 +792,9 @@ class SearchPage(base: Context) : BasePage(base) {
             val result = BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie)
             if (id != biliSearchRequestId.get()) {
                 handler.post {
+                    // 页面已销毁时不能再碰 View：onDestroy 的 removeCallbacksAndMessages
+                    // 只清当时已入队的消息，网络请求在销毁之后才返回的仍会走这里。
+                    if (pageView == null) return@post
                     isLoadingMore = false
                     progressBar.visibility = View.GONE
                     tvSearchingHint.visibility = View.GONE
@@ -780,6 +802,7 @@ class SearchPage(base: Context) : BasePage(base) {
                 return@execute
             }
             handler.post {
+                if (pageView == null) return@post
                 if (id != biliSearchRequestId.get()) return@post
                 hideSearchingHint()
 
