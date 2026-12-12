@@ -118,6 +118,11 @@ jobs:
           fi
           echo "lint 门禁通过"
 
+      # 单元测试：发布路径同样必须通过。纯 JVM，秒级。
+      # 放在 lint 之后、assemble 之前：一旦测试失败，就不该产出安装包。
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
       - name: Upload lint reports
         if: ${{ always() }}
         uses: actions/upload-artifact@v7

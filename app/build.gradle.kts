@@ -102,9 +102,30 @@ android {
         sourceCompatibility = JavaVersion.VERSION_26
         targetCompatibility = JavaVersion.VERSION_26
     }
+
+    /*
+     * 单元测试**只跑纯 JVM**，不启动 Android 运行时。
+     *
+     * `isReturnDefaultValues = true` 让没被 mock 的 `android.jar` 方法返回默认值而不是
+     * 抛 "Method ... not mocked"。本项目的被测对象（BiliCdnRouter / BiliAudioQuality /
+     * BiliUrls / AppPaths …）只通过 AppLog 间接用到 android.util.Log，有了它就能在
+     * 普通 JVM 上直接断言，不必引入 Robolectric——本地与 CI 都只需要 `testDebugUnitTest`，
+     * 跑一次是秒级，不会像 instrumented 测试那样依赖真机。
+     */
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
+    /*
+     * 测试依赖。刻意保持最小集：
+     * - JUnit4：Android 生态的事实标准，`testDebugUnitTest` 开箱即用；
+     * - kotlin-test：提供 assertEquals 等带类型的断言，失败信息比 JUnit 的更好读。
+     * 不引入 mockito/robolectric：被测逻辑都是纯函数，加了反而是负担。
+     */
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.5.0")
 }
 
 val copyReleaseApk = tasks.register("copyReleaseApk") {
