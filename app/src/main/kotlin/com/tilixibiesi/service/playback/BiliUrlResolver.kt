@@ -44,13 +44,57 @@ class BiliUrlResolver(private val mainHandler: Handler) {
         failCount = 0
     }
 
-    /** 解析结果落地。**只能从主线程调用。** */
+    /**
+     * 解析结果落地，**并清零失败计数**。只能从主线程调用。
+     *
+     * 只用于"这一首重新开始"的场合（首次解析、换音质重播、进入新一轮失败链）。
+     * 失败之后的重解析**必须**用 [applyResolvedAfterFailure]，否则见该方法注释。
+     */
     fun applyResolved(bvid: String, urls: List<String>, qualityId: Int, resetRetry: Boolean) {
         if (urls.isEmpty()) return
         urlsByBvid[bvid] = urls
         qualityByBvid[bvid] = qualityId
         if (resetRetry) retryIndexByBvid[bvid] = 0
         if (currentBvid == bvid) failCount = 0
+    }
+
+    /**
+     * **失败之后**重解析拿到的结果落地：换掉地址列表，但**保留失败计数与重试下标**。
+     *
+     * ### 为什么必须与 [applyResolved] 分开（这条是历史 bug 的根因）
+     * 旧实现让失败路径也走 [applyResolved]，而它在 `currentBvid == bvid` 时无条件
+     * `failCount = 0`，再用 `resetRetry = true` 把 `retryIndexByBvid` 重置回 0。于是：
+     *
+     * ```
+     * 备选第 1 个 → prepare 失败 → 熔断计数 +1（=1）
+     *   → 重解析成功 → 计数清零、下标归零
+     *   → 又拿回备选第 1 个（还是同一个 URL）→ prepare 失败 → …
+     * ```
+     *
+     * `failCount >= BILI_FAIL_LIMIT` 永远不成立，单首曲目可以**无限重试**，每轮还打
+     * 一次 B 站接口；多曲队列下每一首都能独立进入这个自循环，`STREAK_LIMIT` 也攒不满。
+     * 表现为 UI 一直显示"播放中"却不出声，同时把 B 站风控放大——与限流退避的初衷相反。
+     *
+     * 典型触发条件：`playurl` 正常返回地址（签名/鉴权都对），但地址本身在 CDN 侧
+     * 不可用，于是每次 `prepare` 都失败而每次重解析都能"成功"拿到地址。
+     *
+     * 现在这里只更新地址表与音质，**不动 failCount**，并把 `retryIndex` 置为 **1**
+     * 而不是 0：调用方拿到 callback 后立刻用 `list.first()` 去做 `prepare`，
+     * 所以下标 0 等同于"已被消费"，后续备选应当从第 2 项开始试。
+     *
+     * 置 0 会让重解析后立刻又拿回 `list.first()`（可能就是刚才失败的那个地址）；
+     * 完全不置则会让残留的大下标越界、导致新列表的备选地址一个都试不到。
+     * 两种情况都不影响终止性（`failCount` 会继续累加），但都会白白浪费一批备选地址。
+     */
+    fun applyResolvedAfterFailure(
+        bvid: String,
+        urls: List<String>,
+        qualityId: Int
+    ) {
+        if (urls.isEmpty()) return
+        urlsByBvid[bvid] = urls
+        qualityByBvid[bvid] = qualityId
+        retryIndexByBvid[bvid] = 1
     }
 
     /** 首次解析时把"当前正在播的地址"并入备选列表，并保持它在最前面。 */

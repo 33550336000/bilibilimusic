@@ -47,10 +47,7 @@ class PlaybackResolver(
         /** 用这条地址起播。返回 false 表示准备阶段就失败了（已内部处理）。 */
         fun prepare(path: String, headers: Map<String, String>): Boolean
 
-        /** 换下一首（可能是队列推进，也可能是熔断停播）。 */
-        fun advance()
-
-        /** 记录一次"放弃了这一首"。 */
+        /** 记录一次"放弃了这一首"。换下一首由宿主内部完成。 */
         fun giveUp(bvid: String?)
 
         /** 当前是否还有用户发起的播放意图；没有就不该自动挑歌。 */
@@ -292,7 +289,10 @@ class PlaybackResolver(
      * 重试逻辑，各自清零计数，于是"单曲无限重试"永远修不干净。
      *
      * 终止性由三个出口保证：
-     * 1. [BILI_FAIL_LIMIT]：同一 bvid 重解析到上限就放弃；
+     * 1. [BILI_FAIL_LIMIT]：同一 bvid 重解析到上限就放弃。这条能成立的前提是
+     *    失败后重解析**不清零** [BiliUrlResolver.failCount]，因此这里必须用
+     *    [BiliUrlResolver.applyResolvedAfterFailure] 而不是 `applyResolved`；
+     *    用后者会让门槛永远达不到，单首曲目可以无限重试并持续打 B 站接口。
      * 2. [LOCAL_RETRY_LIMIT]：非 B 站源重试到上限就放弃；
      * 3. [Source.giveUp] 内部的连续失败计数与"全部已试"判定，最终 `stopPlay()`。
      */
@@ -326,7 +326,11 @@ class PlaybackResolver(
                     onResult = { list ->
                         val fresh = list.first()
                         bean.musicUrl = fresh
-                        urls.applyResolved(bvid, list, preferred, resetRetry = true)
+                        // 必须用 applyResolvedAfterFailure：这条路是"失败后重解析"，
+                        // 用 applyResolved 会把刚累加的 failCount 清零、把重试下标归零，
+                        // 于是 noteFailure 的门槛永远达不到 —— 单首无限重试，
+                        // 每轮还打一次 B 站接口。见该方法的 KDoc。
+                        urls.applyResolvedAfterFailure(bvid, list, preferred)
                         if (!source.prepare(fresh, headers(fresh))) onFailure("重解析地址失败")
                     },
                     onEmpty = { source.giveUp(bvid) }
