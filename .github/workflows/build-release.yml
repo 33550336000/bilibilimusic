@@ -85,6 +85,51 @@ jobs:
           cache-provider: basic
           cache-read-only: false
 
+      # ------------------------------------------------------------------
+      # Lint 门禁（与 ci.yml 同一套语义）
+      #
+      # 为什么要在这里也跑一遍：ci.yml 用 `branches-ignore: main` 跳过 main，
+      # 而本工作流原本没有任何 lint 步骤（`checkReleaseBuilds = false`）。
+      # 两者叠加的结果是 —— **直接推到 main 的代码从来没有经过 lint 门禁**，
+      # 而 main 恰恰是唯一有发布权的分支。这里补上，且放在打包之前，
+      # 让问题在出包前就暴露，而不是等用户装上之后才发现。
+      #
+      # baseline 必须已入库；缺失时以全量问题为准（宁可失败，也不要把
+      # 本次新增的问题收进基线而让门禁永久通过）。
+      # ------------------------------------------------------------------
+      - name: Run lint gate
+        run: |
+          set +e
+          ./gradlew :app:lintDebug --stacktrace
+          LINT_STATUS=$?
+          set -e
+
+          REPORT="app/build/reports/lint-results-debug.txt"
+          if [ -f "$REPORT" ]; then
+            echo "=== lint 摘要 ==="
+            tail -5 "$REPORT"
+            COUNT="$(grep -cE '^\S+: (Warning|Error):' "$REPORT" || true)"
+            echo "lint 问题数：${COUNT}"
+          fi
+
+          if [ "$LINT_STATUS" -ne 0 ]; then
+            echo "::error::lint 门禁未通过（存在新增问题或 lint 本身执行失败）"
+            exit "$LINT_STATUS"
+          fi
+          echo "lint 门禁通过"
+
+      - name: Upload lint reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-lint-reports
+          path: |
+            app/build/reports/lint-results-*.txt
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Assemble release
         env:
           SIGNING_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
