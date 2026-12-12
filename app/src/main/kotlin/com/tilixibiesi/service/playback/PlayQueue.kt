@@ -145,9 +145,7 @@ class PlayQueue(
     fun indexOfCurrent(): Int {
         val name = session.displayName ?: return -1
         val list = queue ?: return -1
-        return list.indexOfFirst {
-            DataFileUtils.getDisplayName(it.musicName) == DataFileUtils.getDisplayName(name)
-        }
+        return list.indexOfFirst { DataFileUtils.matchesName(it.musicName, name) }
     }
 
     // ---- 模式切换 ----

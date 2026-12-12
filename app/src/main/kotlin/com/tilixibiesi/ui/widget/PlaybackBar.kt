@@ -325,12 +325,19 @@ class PlaybackBar(
     /**
      * 重命名/恢复原名后刷一次标题与封面。
      *
-     * 服务那边广播回来的仍是同一个展示名（改名映射是本地文件），
-     * 所以这里要主动重新解析一次宿主当前的曲目。
+     * 服务那边的广播要下一次才到，这里先本地把新名字填上，避免可见的闪烁。
+     * 标题直接用 [MusicPlayerService.currentPlayingName]——它现在是按重命名表现算的，
+     * 天然就是新名字；曲目则走 [beanByDisplayName] 的匹配 + 回落（不能直接用宿主
+     * "当前下标"那一条：宿主下标可能还停在上一次的位置，会拿错封面）。
+     *
+     * 服务还没记下曲目时退回原来的"问宿主"，保持与 [refreshState] 一致，不清空。
      */
     fun refreshTitle() {
-        val bean = host.resolveCurrentBean()
-        tvTitle.text = bean?.let { DataFileUtils.getDisplayName(it.musicName) }.orEmpty()
+        val playingName = MusicPlayerService.currentPlayingName
+        val bean = playingName?.let { beanByDisplayName(it) } ?: host.resolveCurrentBean()
+        tvTitle.text = playingName
+            ?: bean?.let { DataFileUtils.getDisplayName(it.musicName) }
+            ?: ""
         syncCover(bean)
     }
 
@@ -460,9 +467,8 @@ class PlaybackBar(
     private fun syncNowPlayingPage(intent: Intent, musicName: String?) {
         val page = nowPlayingPage ?: return
         if (!musicName.isNullOrEmpty()) {
-            val bean = host.resolveCurrentBean()?.takeIf {
-                DataFileUtils.getDisplayName(it.musicName) == musicName
-            }
+            val bean = host.resolveCurrentBean()
+                ?.takeIf { DataFileUtils.matchesName(it.musicName, musicName) }
             if (bean != null && bean !== syncedBean) {
                 syncedBean = bean
                 page.updateTrack(bean)
@@ -575,8 +581,7 @@ class PlaybackBar(
      * 拿回 null，封面随之空白——这正是"没重命名正常、重命名后不出图"的成因。
      */
     private fun beanByDisplayName(displayName: String): MusicBean? {
-        fun MusicBean.matches(): Boolean =
-            DataFileUtils.getDisplayName(musicName) == displayName || musicName == displayName
+        fun MusicBean.matches(): Boolean = DataFileUtils.matchesName(musicName, displayName)
 
         host.resolveCurrentBean()?.takeIf { it.matches() }?.let { return it }
         return MusicPlayerService.currentPlayingBeanForUi()?.takeIf { it.matches() }

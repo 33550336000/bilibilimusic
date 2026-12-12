@@ -1,5 +1,6 @@
 package com.tilixibiesi.service.playback
 
+import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 
@@ -56,21 +57,33 @@ class PlaybackSession {
      */
     fun isCurrent(gen: Int): Boolean = gen == generation
 
-    // ---- 展示状态：UI 直接读，故 @Volatile ----
+    // ---- 展示状态：UI 直接读（写入仍只在主线程）----
 
     /** 当前是否正在播放。UI 用它恢复播放按钮状态。 */
     @Volatile
     var isPlaying: Boolean = false
 
-    /** 当前曲目的展示名（可能是重命名后的名字）。**直接给 UI 用。** */
-    @Volatile
-    var displayName: String? = null
+    /**
+     * 当前曲目的展示名（可能是重命名后的名字）。**直接给 UI 用。**
+     *
+     * ### 为什么是从 [rawName] 现算，而不是换歌时存一份快照
+     * 早先这里是一个 `var`，在 [resetForNewTrack] 里存下 `getDisplayName()` 的结果。
+     * 用户在**播放中重命名**时，重命名表更新了而快照不会跟着变，于是所有读它的出口
+     * （系统通知栏、锁屏元数据、播放状态广播）继续发布旧曲名；界面按展示名反查
+     * 正在播放的那首也全部落空——表现为暂停后标题退回旧名、封面空白、列表不再高亮。
+     *
+     * 展示名本来就是原始名的纯函数（[com.tilixibiesi.data.DataFileUtils.getDisplayName]），
+     * 存快照就必须额外保证"它与映射表同步"，而这件事没有任何地方能强制。改成现算之后，
+     * 重命名不需要通知任何人，下一次读取天然就是新名字。
+     */
+    val displayName: String?
+        get() = rawName?.let { DataFileUtils.getDisplayName(it) }
 
     /**
-     * 当前曲目的原始文件名。
+     * 当前曲目的原始文件名，**曲目身份的唯一来源**。
      *
-     * 与 [displayName] 的区别：统计、缓存、去重必须用原始名（重命名不影响磁盘上的文件），
-     * 而界面显示用展示名。混用会导致"统计到改名后的歌名、缓存找不到文件"。
+     * 统计、缓存、去重、磁盘查找都必须用它（重命名不影响磁盘上的文件）；
+     * 界面显示用 [displayName]。混用会导致"统计到改名后的歌名、缓存找不到文件"。
      */
     @Volatile
     var rawName: String? = null
@@ -161,11 +174,15 @@ class PlaybackSession {
     /**
      * 换歌的唯一入口：把上一首的全部残留状态一次清干净，并写入新曲目。
      *
+     * 只接收 [rawName] 一个名字：展示名由 [displayName] 现算。早先这里还要传一份
+     * 展示名快照，那正是"播放中重命名后通知栏/高亮/封面全部停在旧名字"的根源——
+     * 快照与重命名表之间没有任何机制保证同步。
+     *
      * **注意**：[errorCount] 与 [failedInStreak] 刻意不在这里清零——
      * "重试当前曲目"也走这个方法（同一首重播），如果在这里清计数，
      * 就等于把无限重试装回去了。见 [resetForNextTrack] 与 [onTrackPrepared]。
      */
-    fun resetForNewTrack(bean: MusicBean?, displayName: String?, rawName: String?) {
+    fun resetForNewTrack(bean: MusicBean?, rawName: String?) {
         isPaused = false
         isUserPaused = false
         isPlaying = true
@@ -174,7 +191,6 @@ class PlaybackSession {
         pendingResumePlaying = false
         pendingSeekPosition = -1
         this.bean = bean
-        this.displayName = displayName
         this.rawName = rawName
     }
 
@@ -184,9 +200,9 @@ class PlaybackSession {
      * 与 [resetForNewTrack] 分开是因为后者也用于"同一首曲目重试"，
      * 那种情况下绝不能清计数（那样 `errorCount` 永远到不了上限）。
      */
-    fun resetForNextTrack(bean: MusicBean?, displayName: String?, rawName: String?) {
+    fun resetForNextTrack(bean: MusicBean?, rawName: String?) {
         errorCount = 0
-        resetForNewTrack(bean, displayName, rawName)
+        resetForNewTrack(bean, rawName)
     }
 
     /** prepare 成功：这一带的坏运气到此为止。 */
@@ -229,7 +245,6 @@ class PlaybackSession {
         isPaused = false
         isUserPaused = false
         userInitiatedPlayback = false
-        displayName = null
         rawName = null
         bean = null
         currentBean = null

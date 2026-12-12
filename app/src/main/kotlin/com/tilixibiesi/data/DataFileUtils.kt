@@ -145,6 +145,19 @@ object DataFileUtils {
         return if (ext in AUDIO_SUFFIXES) rawName.substring(0, dot) else rawName
     }
 
+    /**
+     * [rawName] 这首曲目是否在某个名字下被引用（[queriedName] 可能是展示名，也可能是原始名）。
+     *
+     * 两种形态都要接受，因为"名字"的来源不止一个：
+     * - 服务与界面之间传的是展示名（重命名后的名字）；
+     * - 但**持久化的历史数据**（旧版 `current_music_name`、用户手改过的 txt）里存过原始名。
+     *
+     * 只比展示名会让重命名过的歌在恢复播放时匹配不上，表现为"重启后提示歌曲已不存在"。
+     * 反过来只比原始名，则重命名后的 UI 永远认不出正在播放的是哪首。
+     */
+    fun matchesName(rawName: String, queriedName: String): Boolean =
+        rawName == queriedName || getDisplayName(rawName) == queriedName
+
     fun saveRenameEntry(originalName: String?, newDisplayName: String?) {
         if (originalName == null || newDisplayName == null) return
         // 先推进代际号再改内存：并发的 initRenameMap 看到代际变化就会放弃发布它那份
