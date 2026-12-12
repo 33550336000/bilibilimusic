@@ -45,25 +45,48 @@ object DataFileUtils {
         StoragePaths.resolveWrite(rel).apply { parentFile?.mkdirs() }
 
     /*
-     * 重命名表的两份索引，都是**不可变快照**，靠整表换引用来保证可见性。
+     * 重命名表的索引，是**不可变快照**，靠整表换引用来保证可见性。
      *
-     * 为什么不能直接用可变的 Map：这两个表被两个线程并发写——
-     * [com.tilixibiesi.ui.page.SongsPage] 的 onCreate 在 io 线程调 [initRenameMap]，
-     * 而 [com.tilixibiesi.service.MusicPlayerService] 的 onCreate 在主线程也调一次；
+     * ### 为什么是一份而不是两份
+     * 早先这里是两个独立的 `@Volatile Map`（按原始名、按文件名），各自赋值。两次赋值
+     * 之间不是原子的，读方可以观察到"新的按原始名表 + 旧的按文件名表"——两个字段
+     * 取自不同代次。而 [getDisplayName] 依次查这两份表，于是可能命中一条**已经被删掉**
+     * 的重命名记录。现在合成 [RenameSnapshot] 一个对象，一次赋值即整体生效。
+     *
+     * ### 为什么不能直接用可变的 Map
+     * 这两个表被两个线程并发写——[com.tilixibiesi.ui.page.SongsPage] 在 io 线程调
+     * [initRenameMap]，[com.tilixibiesi.service.MusicPlayerService] 在主线程也会调；
      * 与此同时有 50 多处 [getDisplayName] 在各线程上读。`mutableMapOf` 的
      * clear()+写入期间读到的是**半初始化**状态（表被清空、只填了一半），
      * 表现为"偶发的歌曲显示成原始名"。
-     *
-     * 现在写入方只碰这两份不可变表，最后一步 `@Volatile` 赋值原子生效；
-     * 读取方拿到的永远是某一次完整构建的结果，不可能读到中间态，且不加锁。
      */
-    @Volatile
-    private var renameSnapshot: Map<String, String> = emptyMap()
+    private class RenameSnapshot(
+        val byRawName: Map<String, String>,
+        val bySanitizedName: Map<String, String>
+    ) {
+        companion object {
+            val EMPTY = RenameSnapshot(emptyMap(), emptyMap())
+        }
+    }
 
     @Volatile
-    private var renameFileSnapshot: Map<String, String> = emptyMap()
+    private var renameSnapshot: RenameSnapshot = RenameSnapshot.EMPTY
+
+    /**
+     * 重命名表的代际号：每次运行期修改（[saveRenameEntry] / [removeRenameEntry]）自增。
+     *
+     * [initRenameMap] 要读整份 `change.txt`，而它在 io 线程跑、耗时可达数十毫秒（`/sdcard`
+     * 是 FUSE）。若这期间用户在界面上重命名了一首歌，读盘结果是**过期**的，
+     * 直接发布就会把那次重命名从内存里抹掉（磁盘上却已经写进去了），直到下次
+     * [initRenameMap] 才自愈。发布前比对代际号即可丢弃这类迟到的预热结果。
+     */
+    private val renameEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** 串行化"改内存快照 + 写盘"这一对操作；[renameEpoch] 只负责给预热结果判代次。 */
+    private val renameLock = Any()
 
     fun initRenameMap() {
+        val epoch = renameEpoch.get()
         val byRaw = HashMap<String, String>()
         val byFileName = HashMap<String, String>()
         val file = relRead(RENAME_FILE_REL)
@@ -89,9 +112,14 @@ object DataFileUtils {
                 AppLog.d(TAG, "初始化重命名映射失败: ${e.message}")
             }
         }
+        // 读盘期间发生过运行期修改：这份结果已经过期，不能覆盖内存里的新记录。
+        // 不发布即可——内存中已是"旧表 + 那次修改"的正确状态。
+        if (epoch != renameEpoch.get()) {
+            AppLog.d(TAG, "重命名表读盘期间发生修改，放弃本次预热结果")
+            return
+        }
         // 文件不存在/解析失败都落到空表，语义与原来的 clear() 一致。
-        renameSnapshot = byRaw
-        renameFileSnapshot = byFileName
+        renameSnapshot = RenameSnapshot(byRaw, byFileName)
     }
 
     private fun fileNameKey(name: String): String =
@@ -99,12 +127,13 @@ object DataFileUtils {
 
     fun getDisplayName(rawName: String?): String {
         if (rawName == null) return ""
-        // 一次方法调用内复用同一份快照，避免两个字段在并发重建时取自不同代次。
-        val byRaw = renameSnapshot
-        byRaw[rawName]?.let { return it }
+        // 只取一次快照：两份索引同属一个对象，天然同代次，不会出现
+        // "新的按原始名表 + 旧的按文件名表"导致命中已删除记录的情况。
+        val snapshot = renameSnapshot
+        snapshot.byRawName[rawName]?.let { return it }
         val stripped = stripAudioExtension(rawName)
-        byRaw[stripped]?.let { return it }
-        renameFileSnapshot[AppPaths.sanitizeName(stripped)]?.let { return it }
+        snapshot.byRawName[stripped]?.let { return it }
+        snapshot.bySanitizedName[AppPaths.sanitizeName(stripped)]?.let { return it }
         return stripped
     }
 
@@ -118,10 +147,18 @@ object DataFileUtils {
 
     fun saveRenameEntry(originalName: String?, newDisplayName: String?) {
         if (originalName == null || newDisplayName == null) return
-        // 复制-改-换引用：不原地改快照，读方永远看到完整的一代。
-        renameSnapshot = HashMap(renameSnapshot).apply { put(originalName, newDisplayName) }
-        renameFileSnapshot = HashMap(renameFileSnapshot).apply {
-            put(fileNameKey(originalName), newDisplayName)
+        // 先推进代际号再改内存：并发的 initRenameMap 看到代际变化就会放弃发布它那份
+        // 读盘结果，因此不会把这次重命名覆盖掉。
+        synchronized(renameLock) {
+            renameEpoch.incrementAndGet()
+            // 复制-改-换引用：不原地改快照，读方永远看到完整的一代。
+            val current = renameSnapshot
+            renameSnapshot = RenameSnapshot(
+                HashMap(current.byRawName).apply { put(originalName, newDisplayName) },
+                HashMap(current.bySanitizedName).apply {
+                    put(fileNameKey(originalName), newDisplayName)
+                }
+            )
         }
         try {
             val dir = relWrite(APPDATA_REL)
@@ -134,25 +171,42 @@ object DataFileUtils {
 
     fun removeRenameEntry(originalName: String): Boolean {
         val key = fileNameKey(originalName)
-        val removed = renameSnapshot.containsKey(originalName)
+        val removed: Boolean
+        synchronized(renameLock) {
+            val current = renameSnapshot
+            removed = current.byRawName.containsKey(originalName)
+            if (removed) {
+                renameEpoch.incrementAndGet()
+                renameSnapshot = RenameSnapshot(
+                    HashMap(current.byRawName).apply { remove(originalName) },
+                    HashMap(current.bySanitizedName).apply { remove(key) }
+                )
+            }
+        }
         if (removed) {
-            renameSnapshot = HashMap(renameSnapshot).apply { remove(originalName) }
-            renameFileSnapshot = HashMap(renameFileSnapshot).apply { remove(key) }
             try {
                 val dir = relWrite(APPDATA_REL)
                 if (!dir.exists()) dir.mkdirs()
                 writeRenameFile()
             } catch (e: Exception) {
-                AppLog.d(TAG, "读取重命名映射失败: ${e.message}")
+                AppLog.d(TAG, "删除重命名映射失败: ${e.message}")
             }
         }
         return removed
     }
 
+    /**
+     * 把当前快照整表写回 `change.txt`。
+     *
+     * 用 [renameLock] 串行化：两个线程同时重命名时，后写者必须基于
+     * 前者的结果写，否则内容与内存不一致。锁内只做一次内存遍历 + 一次原子写。
+     */
     private fun writeRenameFile() {
-        val sb = StringBuilder()
-        renameSnapshot.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
-        AtomicFileWriter.writeText(relWrite(RENAME_FILE_REL), sb.toString())
+        synchronized(renameLock) {
+            val sb = StringBuilder()
+            renameSnapshot.byRawName.forEach { (k, v) -> sb.append(k).append('=').append(v).append('\n') }
+            AtomicFileWriter.writeText(relWrite(RENAME_FILE_REL), sb.toString())
+        }
     }
 
     fun loadDeletedMusicNames(): HashSet<String> {
@@ -308,6 +362,16 @@ object DataFileUtils {
         return obj
     }
 
+    /**
+     * 读取歌单。
+     *
+     * 解析失败时把文件改名成 `Playlist.txt.bad` 留档，再返回空列表。
+     *
+     * ### 为什么必须备份
+     * 调用方（[PlaylistManager] 的读改写）拿到列表后会改完再整份写回。
+     * 如果这里静默返回空表，那次写回就会用"空"覆盖掉用户全部歌单，
+     * 而且原文件已经不可恢复。改名留档至少让用户还能手工抢救。
+     */
     fun loadPlaylists(): List<PlaylistBean> {
         val list = mutableListOf<PlaylistBean>()
         try {
@@ -321,6 +385,7 @@ object DataFileUtils {
             }
         } catch (e: Exception) {
             AppLog.d(TAG, "读取歌单失败: ${e.message}")
+            backupCorruptFile(relRead(PLAYLIST_FILE_REL))
         }
         return list
     }

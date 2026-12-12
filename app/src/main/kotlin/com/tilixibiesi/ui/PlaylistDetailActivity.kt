@@ -315,14 +315,18 @@ class PlaylistDetailActivity : BaseActivity() {
         // 一份内存快照，读-改-写整段丢给 io 线程；UI 立即用快照刷新，不等落盘。
         // 快照是不可变 List，后台线程不会与主线程同时遍历 musicList。
         // 后台任务只捕获 id、快照和 applicationContext，不把 Activity 带进去。
+        //
+        // 必须走 PlaylistManager.update：它内部加的锁与主线程的删除/添加/重命名
+        // 共用同一把，否则这个后台写会用旧快照覆盖用户在那之后做的改动。
         val reordered = musicList.toList()
         val appContext = applicationContext
         AppExecutors.io.execute {
-            val allPlaylists = PlaylistManager.getPlaylists(appContext)
-            val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId) ?: return@execute
-            targetPlaylist.musicList.clear()
-            targetPlaylist.musicList.addAll(reordered)
-            PlaylistManager.savePlaylists(appContext, allPlaylists)
+            PlaylistManager.update(appContext) { allPlaylists ->
+                val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId)
+                    ?: return@update PlaylistManager.SKIP_WRITE
+                targetPlaylist.musicList.clear()
+                targetPlaylist.musicList.addAll(reordered)
+            }
         }
         allMusicList = reordered
         musicAdapter.notifyDataSetChanged()
@@ -565,6 +569,10 @@ class PlaylistDetailActivity : BaseActivity() {
         // 这里的判定与刷新**共用同一次读盘**：改造前 playlistContentChanged() 读一次
         // Playlist.txt、确认变化后 refreshMusicList() 再读一次，每次 onResume 至少
         // 全量解析两遍。现在只读一次，读到的快照直接喂给刷新。
+        //
+        // 拖拽落盘还没完成时不能比对：PlaylistManager.getPlaylists 会拿锁排队，
+        // 所以这里读到的**必然**是落盘之后的内容，不会再出现"用旧快照把刚拖好的
+        // 顺序刷回原样"。这正是 getPlaylists 也要加锁的原因。
         val playlists = PlaylistManager.getPlaylists(this)
         if (playlistContentChanged(playlists)) refreshMusicList(playlists)
         playbackBar.refreshState()
@@ -763,11 +771,13 @@ class PlaylistDetailActivity : BaseActivity() {
                     .setMessage(LanguageUtils.getString(this@PlaylistDetailActivity, R.string.sub_playlist_delete_message, sub.name))
                     .setPositiveButton(R.string.delete) { _, _ ->
                         val parentId = playlistId ?: return@setPositiveButton
-                        val allPlaylists = PlaylistManager.getPlaylists(context)
-                        val parent = findPlaylistById(allPlaylists, parentId)
-                        parent?.subPlaylists?.removeAll { it.id == sub.id }
-
-                        PlaylistManager.savePlaylists(context, allPlaylists)
+                        // 走 update 的锁内读改写：与后台的拖拽落盘、其它页面的
+                        // 增删共用同一把锁，避免用旧快照覆盖掉别人的改动。
+                        PlaylistManager.update(context) { allPlaylists ->
+                            val parent = findPlaylistById(allPlaylists, parentId)
+                                ?: return@update PlaylistManager.SKIP_WRITE
+                            parent.subPlaylists.removeAll { it.id == sub.id }
+                        }
 
                         refreshSubPlaylists()
                         Toast.makeText(context, R.string.sub_playlist_deleted, Toast.LENGTH_SHORT).show()
@@ -796,11 +806,14 @@ class PlaylistDetailActivity : BaseActivity() {
                         }
 
                         val parentId = playlistId ?: return@setPositiveButton
-                        val allPlaylists = PlaylistManager.getPlaylists(context)
-                        val parent = findPlaylistById(allPlaylists, parentId)
-                        parent?.subPlaylists?.find { it.id == sub.id }?.name = newName
-
-                        PlaylistManager.savePlaylists(context, allPlaylists)
+                        // 同上：锁内读改写，避免与拖拽落盘/其它修改互相覆盖。
+                        PlaylistManager.update(context) { allPlaylists ->
+                            val parent = findPlaylistById(allPlaylists, parentId)
+                                ?: return@update PlaylistManager.SKIP_WRITE
+                            val target = parent.subPlaylists.find { it.id == sub.id }
+                                ?: return@update PlaylistManager.SKIP_WRITE
+                            target.name = newName
+                        }
 
                         refreshSubPlaylists()
                         Toast.makeText(context, R.string.rename_success, Toast.LENGTH_SHORT).show()

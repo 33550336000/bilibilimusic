@@ -1066,15 +1066,26 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun executeDeleteMusic(bean: MusicBean) {
         val displayName = DataFileUtils.getDisplayName(bean.musicName)
-        // getPlaylists() 每次都会重读并解析整份 Playlist.txt：一次删除里调两次、
-        // 再写回一次，等于三次全量解析。这里读一次、在内存里改完写一次。
-        val playlists = PlaylistManager.getPlaylists(this)
+        // 一次性把所有歌单里的这首删掉：走 update 的锁内读改写，避免与后台的
+        // 拖拽落盘、其它页面的增删互相覆盖（旧写法读一次写一次，中间无保护）。
+        // 所有歌单里都没有这首时返回 SKIP_WRITE：不产生无谓的整份重写，
+        // 也避免在 Playlist.txt 恰好损坏（读到空表）时把空表落回去。
+        val removeFromPlaylists = {
+            PlaylistManager.update(this) { playlists ->
+                var changed = false
+                playlists.forEach { pl ->
+                    if (pl.musicList.removeAll { m -> m.musicName == bean.musicName }) {
+                        changed = true
+                    }
+                }
+                if (changed) Unit else PlaylistManager.SKIP_WRITE
+            }
+        }
         if (bean.isBilibili) {
             bean.localPath?.let { File(it).delete() }
             bean.bvid?.let { removeBiliEntryFromHistory(it) }
             musicList.remove(bean)
-            playlists.forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
-            PlaylistManager.savePlaylists(this, playlists)
+            removeFromPlaylists()
             syncServiceMusicListAfterRemoval()
             if (MusicPlayerService.currentPlayingName == displayName) {
                 sendServiceAction(MusicPlayerService.ACTION_STOP)
@@ -1087,8 +1098,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
         if (!DataFileUtils.saveDeletedMusicNameSafe(bean.musicName, this)) return
         musicList.remove(bean)
-        playlists.forEach { it.musicList.removeAll { m -> m.musicName == bean.musicName } }
-        PlaylistManager.savePlaylists(this, playlists)
+        removeFromPlaylists()
 
         syncServiceMusicListAfterRemoval()
         if (MusicPlayerService.currentPlayingName == displayName) {
