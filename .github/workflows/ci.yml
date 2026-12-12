@@ -149,6 +149,28 @@ jobs:
           fi
           echo "lint 门禁通过"
 
+      # ------------------------------------------------------------------
+      # 单元测试：纯 JVM，不依赖真机/模拟器，秒级完成。
+      #
+      # 之所以单独成一步、而不是靠 assembleDebug 顺带跑：assemble 不会执行测试，
+      # 少了这一步，测试写在那里也永远不会被检查。
+      #
+      # 门禁语义与 lint 保持一致 —— 测试失败即构建失败。
+      # ------------------------------------------------------------------
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Upload test reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload lint reports
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
