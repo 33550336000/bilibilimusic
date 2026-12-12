@@ -110,6 +110,16 @@ class MusicPlayerService : Service(),
         const val ACTION_REFRESH_PROGRESS_SETTING = "com.tilixibiesi.ACTION_REFRESH_PROGRESS_SETTING"
         const val ACTION_UPDATE_AUDIO_QUALITY = "com.tilixibiesi.ACTION_UPDATE_AUDIO_QUALITY"
 
+        /**
+         * 当前曲目的展示信息变了（重命名 / 恢复原名），把所有对外出口重新发布一遍。
+         *
+         * 为什么要一条显式命令：通知栏标题、锁屏元数据、播放状态广播都是**推送**的，
+         * 只在换歌/播放状态变化时才写。重命名不改其中任何一项，于是它们会一直停在
+         * 旧曲名上，直到下一次碰巧有别的推送。UI 按展示名反查"正在播放"也会因此落空
+         * （封面空白、列表不高亮）。这条命令就是"名字变了，重发一遍"的唯一出口。
+         */
+        const val ACTION_REFRESH_TRACK_INFO = "com.tilixibiesi.ACTION_REFRESH_TRACK_INFO"
+
         const val EXTRA_POSITION = "EXTRA_POSITION"
         const val EXTRA_TOGGLE_IF_CURRENT = "EXTRA_TOGGLE_IF_CURRENT"
         const val EXTRA_MODE = "EXTRA_MODE"
@@ -132,14 +142,12 @@ class MusicPlayerService : Service(),
             private set
 
         /** 当前歌曲的展示名（UI 显示用，可能带重命名后的名字）。 */
-        @Volatile
-        var currentPlayingName: String? = null
-            private set
+        val currentPlayingName: String?
+            get() = serviceSession?.displayName
 
         /** 当前歌曲的原始文件名（统计、缓存、去重时用原始名，不能用展示名）。 */
-        @Volatile
-        var currentPlayingRawName: String? = null
-            private set
+        val currentPlayingRawName: String?
+            get() = serviceSession?.rawName
 
         /** 当前歌曲在主队列中的下标；-1 表示没有正在播放的歌曲。 */
         @Volatile
@@ -207,6 +215,21 @@ class MusicPlayerService : Service(),
             bestEffort {
                 context.startService(Intent(context, MusicPlayerService::class.java).apply {
                     action = ACTION_UPDATE_AUDIO_QUALITY
+                })
+            }
+        }
+
+        /**
+         * 重命名 / 恢复原名之后调用：让通知栏、锁屏与播放状态广播跟上新曲名。
+         *
+         * 服务没起来时**什么都不做**：此时没有任何出口存在（通知栏、媒体会话都没建），
+         * 曲名在下一次起播时会按新映射现算，不需要补推。
+         */
+        fun refreshCurrentTrackInfo(context: Context) {
+            if (!isServiceRunning) return
+            bestEffort {
+                context.startService(Intent(context, MusicPlayerService::class.java).apply {
+                    action = ACTION_REFRESH_TRACK_INFO
                 })
             }
         }
@@ -373,6 +396,7 @@ class MusicPlayerService : Service(),
                 refreshProgressDisplay()
             }
             ACTION_UPDATE_AUDIO_QUALITY -> reloadCurrentWithNewQuality()
+            ACTION_REFRESH_TRACK_INFO -> republishCurrentTrackInfo()
             ACTION_SWITCH_MODE -> {
                 val mode = intent.getIntExtra(EXTRA_MODE, SpUtils.PlayMode.SINGLE_LOOP.ordinal)
                 // 越界下标会让 onStartCommand 抛出 AIOOBE 直接崩服务进程，这里必须兜住
@@ -426,9 +450,8 @@ class MusicPlayerService : Service(),
         }
         val name = session.displayName
         if (name != null) {
-            val index = PlayQueue.currentQueue()?.indexOfFirst {
-                DataFileUtils.getDisplayName(it.musicName) == name
-            } ?: -1
+            val index = PlayQueue.currentQueue()
+                ?.indexOfFirst { DataFileUtils.matchesName(it.musicName, name) } ?: -1
             // 队列里找不到（例如刚从歌单播完、首页又把歌曲库推回来过）时，
             // 先用服务自己记下的那首歌重播；这一步能救回"只在歌单里存在"的歌曲，
             // 避免它被误判成已失效。
@@ -528,18 +551,10 @@ class MusicPlayerService : Service(),
             // PlayQueue 的"下一首/上一首"。如果这里把列表重置成单元素，
             // 后一种用途就永远只能原地循环。
             queue.markFileMode(filePath, bean.musicName)
-            session.resetForNewTrack(
-                null,
-                DataFileUtils.getDisplayName(bean.musicName),
-                File(filePath).name
-            )
+            session.resetForNewTrack(null, File(filePath).name)
             session.queueMode = PlaybackSession.QueueMode.FILE
         } else {
-            session.resetForNextTrack(
-                bean,
-                DataFileUtils.getDisplayName(bean.musicName),
-                bean.musicName
-            )
+            session.resetForNextTrack(bean, bean.musicName)
             session.isPlaying = true
         }
         syncStatics()
@@ -1095,16 +1110,18 @@ class MusicPlayerService : Service(),
             return
         }
         val index = list?.indexOfFirst {
-            DataFileUtils.getDisplayName(it.musicName) == savedDisplayName
+            DataFileUtils.matchesName(it.musicName, savedDisplayName)
         } ?: -1
 
         if (index != -1 && list != null) {
-            session.resetForNewTrack(list[index], savedDisplayName, list[index].musicName)
+            // 传入的是**原始名**：展示名由会话现算，因此"上次退出后用户改过名"这种情况
+            // 恢复出来的就是新名字，不必等下一次起播才自愈。
+            session.resetForNewTrack(list[index], list[index].musicName)
             session.isPlaying = false
             session.userInitiatedPlayback = false
             queue.enterMainMode()
             syncStatics()
-            publishRestoredState(savedDisplayName)
+            publishRestoredState()
             return
         }
 
@@ -1112,18 +1129,18 @@ class MusicPlayerService : Service(),
         AppExecutors.io.execute {
             val history = queue.loadHistoryBlocking()
             val biliBean = history.firstOrNull {
-                DataFileUtils.getDisplayName(it.musicName) == savedDisplayName
+                DataFileUtils.matchesName(it.musicName, savedDisplayName)
             }
             mainHandler.post {
                 // 同上：读整份收藏 JSON 可能跨过 onDestroy，落地前先确认服务还在。
                 if (!isServiceRunning) return@post
                 if (biliBean != null) {
                     queue.enterHistoryMode(history, biliBean)
-                    session.resetForNewTrack(biliBean, savedDisplayName, biliBean.musicName)
+                    session.resetForNewTrack(biliBean, biliBean.musicName)
                     session.isPlaying = false
                     session.userInitiatedPlayback = false
                     syncStatics()
-                    publishRestoredState(savedDisplayName)
+                    publishRestoredState()
                 } else {
                     SpUtils.savePlayState(this, null, false)
                     notifications.update(LanguageUtils.getString(this, R.string.song_not_exists), false)
@@ -1143,12 +1160,48 @@ class MusicPlayerService : Service(),
      * 如果恢复时不补齐，锁屏/快捷设置的媒体面板会一直显示"无曲目"，
      * 而应用内播放栏读的是服务静态字段、显示正常 —— 又是一个"系统与应用内不同步"。
      * 收成一个出口后，新增出口只改一处，不会再出现某条分支漏调的情况。
+     *
+     * 曲名不再作为参数传入：两条分支都已经把原始名写进会话，展示名现算即可，
+     * 少一个"两个调用点各自传对名字"的负担。
      */
-    private fun publishRestoredState(musicName: String) {
+    private fun publishRestoredState() {
+        val musicName = session.displayName ?: return
         notifications.update(musicName, false)
         mediaSessionManager.setTrackMetadata(musicName, resolveDurationMs(), force = true)
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
         sendPlayStateBroadcast(false, musicName)
+        savePlayState()
+    }
+
+    /**
+     * 当前曲目**展示名变了**（用户重命名 / 恢复原名）之后重发一遍对外状态。
+     *
+     * ### 为什么必须有这个出口
+     * 曲名在会话里是现算的（见 [PlaybackSession.displayName]），所以服务内部各处读到的
+     * 立刻就是新名字；但**通知栏标题、锁屏元数据、播放状态广播都是推送出去的**，
+     * 只在换歌与播放态变化时写。重命名不属于这两者，于是：
+     * - 系统通知栏与锁屏停在旧曲名，直到下一次碰巧有别的推送；
+     * - 界面按展示名反查"正在播放的那首"全部落空——封面空白、列表不再高亮；
+     * - 播放态一经暂停就没有 tick 循环，而恢复播放（[publishRestoredState] 走的也是
+     *   持久化的旧值）更不会自愈，表现为"暂停一下名字就退回去了"。
+     *
+     * 所以这里按当前真实的播放态把三个出口重发一次：这是唯一需要"主动推送"的时机，
+     * 也是把它做成一条命令、而不是让 UI 各处各自刷新一遍的原因——后者永远会漏掉
+     * 系统侧的两个出口。
+     */
+    private fun republishCurrentTrackInfo() {
+        val name = session.displayName ?: return
+        // 用会话里的播放态而不是 holder.playing()：后者在缓冲期间会短暂返回 false，
+        // 重发一次通知就会把播放按钮翻成"播放"，看着像自己按了暂停。
+        val playing = session.isPlaying
+        notifications.update(name, playing)
+        mediaSessionManager.setTrackMetadata(name, resolveDurationMs(), force = true)
+        mediaSessionManager.updatePlaybackState(
+            if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+            holder.positionMs(),
+            if (playing) 1.0f else 0f
+        )
+        sendPlayStateBroadcast(playing, name)
         savePlayState()
     }
 
@@ -1167,11 +1220,14 @@ class MusicPlayerService : Service(),
         return if (bean.duration > 0) bean.duration * 1000L else 0L
     }
 
-    /** 同步会话状态到 companion 的静态字段（UI 直接读的那几个）。 */
+    /**
+     * 同步会话状态到 companion 的静态字段。
+     *
+     * 现在只剩 [isPlaying] 与 [currentPlayingIndex] 需要同步：曲名两个字段改成从
+     * [serviceSession] 派生，重命名后立刻就是新值，不依赖任何一次"记得调它"的推送。
+     */
     private fun syncStatics() {
         isPlaying = session.isPlaying
-        currentPlayingName = session.displayName
-        currentPlayingRawName = session.rawName
         currentPlayingIndex = PlayQueue.currentQueueIndex()
     }
 

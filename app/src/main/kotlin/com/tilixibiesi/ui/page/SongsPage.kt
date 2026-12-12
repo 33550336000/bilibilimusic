@@ -692,9 +692,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun restorePlayingHighlight() {
         val playingName = MusicPlayerService.currentPlayingName ?: return
-        val pos = musicList.indexOfFirst {
-            DataFileUtils.getDisplayName(it.musicName) == playingName
-        }
+        val pos = musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, playingName) }
         if (pos != -1) {
             currentPlayPosition = pos
             musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == pos) }
@@ -705,8 +703,9 @@ class SongsPage(base: Context) : BasePage(base) {
         if (position !in list.indices) return
         val bean = list[position]
         val isCurrentTrack = toggleIfCurrent &&
-            MusicPlayerService.currentPlayingName != null &&
-            DataFileUtils.getDisplayName(bean.musicName) == MusicPlayerService.currentPlayingName
+            MusicPlayerService.currentPlayingName?.let {
+                DataFileUtils.matchesName(bean.musicName, it)
+            } == true
         for (b in musicList) b.isPlaying = false
         bean.isPlaying = true
         // 用户点歌：整表换队列，这是唯一允许无条件替换播放队列的入口
@@ -764,14 +763,12 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun resolveCurrentBean(): MusicBean? {
         musicList.getOrNull(currentPlayPosition)?.let { return it }
         val playingName = MusicPlayerService.currentPlayingName ?: return null
-        val index = musicList.indexOfFirst {
-            DataFileUtils.getDisplayName(it.musicName) == playingName
-        }
+        val index = musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, playingName) }
         // 本页列表里找不到时（例如这首歌只在某个歌单里）回落到服务记下的那一首，
         // 否则封面会一直停在占位图、正在播放页也拿不到曲目信息。
         return musicList.getOrNull(index)
             ?: MusicPlayerService.currentPlayingBeanForUi()
-                ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == playingName }
+                ?.takeIf { DataFileUtils.matchesName(it.musicName, playingName) }
     }
 
     fun handleNowPlayingBack(): Boolean = playbackBar.handleNowPlayingBack()
@@ -784,9 +781,8 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun syncPlayerControlState(notifyList: Boolean = true) {
         val playingName = MusicPlayerService.currentPlayingName
         if (playingName != null) {
-            currentPlayPosition = musicList.indexOfFirst {
-                DataFileUtils.getDisplayName(it.musicName) == playingName
-            }
+            currentPlayPosition =
+                musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, playingName) }
             playbackBar.refreshState()
             musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == currentPlayPosition) }
             if (notifyList) musicAdapter.notifyDataSetChanged()
@@ -972,16 +968,25 @@ class SongsPage(base: Context) : BasePage(base) {
         val original = bean.musicName
         val removed = DataFileUtils.removeRenameEntry(original)
         if (removed) {
-            musicAdapter.notifyDataSetChanged()
-            if (currentPlayPosition in musicList.indices &&
-                musicList[currentPlayPosition].musicName == original
-            ) {
-                playbackBar.refreshTitle()
-            }
+            onRenameMapChanged()
             ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.restore_original_success))
         } else {
             ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.restore_original_not_needed))
         }
+    }
+
+    /**
+     * 重命名表变了之后，把所有"按展示名显示当前曲目"的地方刷一遍。
+     *
+     * 不能只在"改的这首正好在 [currentPlayPosition]"时才刷新：正在播放的那首可能
+     * 根本不在本页列表里（从歌单点开的），而且**系统通知栏与锁屏**这一侧本地怎么刷
+     * 都刷不到——它只能由服务重新推送。所以这里统一交给服务，由它按真实播放态重发，
+     * 本页只负责列表文字与播放条标题。
+     */
+    private fun onRenameMapChanged() {
+        musicAdapter.notifyDataSetChanged()
+        playbackBar.refreshTitle()
+        MusicPlayerService.refreshCurrentTrackInfo(this)
     }
 
     private fun showRenameDialog(bean: MusicBean) {
@@ -1029,12 +1034,7 @@ class SongsPage(base: Context) : BasePage(base) {
                         return@setPositiveButton
                     }
                     DataFileUtils.saveRenameEntry(originalName, newName)
-                    musicAdapter.notifyDataSetChanged()
-                    if (currentPlayPosition in musicList.indices &&
-                        musicList[currentPlayPosition].musicName == originalName
-                    ) {
-                        playbackBar.refreshTitle()
-                    }
+                    onRenameMapChanged()
                     ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.rename_success))
                 }
                 .setNegativeButton(LanguageUtils.getString(this@SongsPage, R.string.btn_cancel), null)
@@ -1146,9 +1146,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
             val musicName = intent.getStringExtra(MusicPlayerService.EXTRA_MUSIC_NAME)
             if (!musicName.isNullOrEmpty()) {
-                val index = musicList.indexOfFirst {
-                    DataFileUtils.getDisplayName(it.musicName) == musicName
-                }
+                val index = musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, musicName) }
                 updateCurrentMusicInfo(musicName, index, notifyList = false)
                 musicAdapter.notifyDataSetChanged()
             }

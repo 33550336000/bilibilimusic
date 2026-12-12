@@ -486,7 +486,11 @@ class PlaylistDetailActivity : BaseActivity() {
                         }
                     }
                     DataFileUtils.saveRenameEntry(originalName, newName)
+                    // 本页列表 + 播放条标题，以及**服务侧**的通知栏/锁屏元数据。
+                    // 后者只能由服务重新推送：界面这边怎么刷都刷不到系统通知栏。
                     musicAdapter.notifyDataSetChanged()
+                    playbackBar.refreshTitle()
+                    MusicPlayerService.refreshCurrentTrackInfo(this)
                     Toast.makeText(this, R.string.rename_success, Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton(R.string.btn_cancel, null)
@@ -680,11 +684,9 @@ class PlaylistDetailActivity : BaseActivity() {
 
     private fun resolveCurrentBean(): MusicBean? {
         val playingName = MusicPlayerService.currentPlayingName ?: return null
-        val hit = musicList.firstOrNull {
-            DataFileUtils.getDisplayName(it.musicName) == playingName
-        }
+        val hit = musicList.firstOrNull { DataFileUtils.matchesName(it.musicName, playingName) }
         return hit ?: MusicPlayerService.currentPlayingBeanForUi()
-            ?.takeIf { DataFileUtils.getDisplayName(it.musicName) == playingName }
+            ?.takeIf { DataFileUtils.matchesName(it.musicName, playingName) }
     }
 
     private fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog {
