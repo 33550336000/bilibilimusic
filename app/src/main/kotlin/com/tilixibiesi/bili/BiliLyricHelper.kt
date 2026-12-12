@@ -93,7 +93,7 @@ object BiliLyricHelper {
             AppLog.d(TAG, "歌词查询已跳过（限流中）")
             return null
         } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.markLimited()
+            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
             AppLog.d(TAG, "请求歌词 music_id 失败: HTTP ${e.code}")
             null
         } catch (_: Exception) {
@@ -116,7 +116,7 @@ object BiliLyricHelper {
                 ?.optString("mv_lyric", "")
                 ?.takeIf { it.isNotEmpty() }
         } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.markLimited()
+            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
             AppLog.d(TAG, "请求 mv_lyric 失败: HTTP ${e.code}")
             null
         } catch (_: Exception) {

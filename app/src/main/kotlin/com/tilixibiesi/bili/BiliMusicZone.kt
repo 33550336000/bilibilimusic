@@ -163,7 +163,7 @@ object BiliMusicZone {
             return emptyList()
         } catch (e: HttpUtils.HttpStatusException) {
             AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${e.code}")
-            if (e.isRateLimited) BiliRateLimit.markLimited()
+            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
             return emptyList()
         } catch (e: Exception) {
             AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${e.message}")
@@ -174,7 +174,7 @@ object BiliMusicZone {
             val obj = JSONObject(json)
             val code = obj.optInt("code", -1)
             if (code != 0) {
-                if (BiliRateLimit.isRateLimitCode(code)) BiliRateLimit.markLimited()
+                BiliRateLimit.noteBusinessCode(code)
                 emptyList()
             } else {
 

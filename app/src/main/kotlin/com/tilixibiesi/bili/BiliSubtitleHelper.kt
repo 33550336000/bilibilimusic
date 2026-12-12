@@ -59,7 +59,7 @@ object BiliSubtitleHelper {
             AppLog.d(TAG, "字幕列表已跳过（限流中）")
             emptyList()
         } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.markLimited()
+            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
             AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${e.code}")
             emptyList()
         } catch (_: Exception) {

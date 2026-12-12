@@ -949,7 +949,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         } catch (_: HttpUtils.RateLimitedException) {
             AppLog.d(TAG, "解析播放信息已跳过（限流中）")
         } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.markLimited()
+            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
             AppLog.d(TAG, "解析播放信息失败: HTTP ${e.code}")
         } catch (e: Exception) {
             AppLog.d(TAG, "解析播放信息失败: ${e.message}")

@@ -240,7 +240,21 @@ object SpUtils {
         getSp(context).edit().putInt(KEY_BILI_AUDIO_QUALITY, qualityId).apply()
     }
 
+    /**
+     * **请求侧** Cookie：不可用期间返回空串，让调用方以匿名身份发请求。
+     *
+     * 绝大多数 B 站接口都该用这个——它自带"Cookie 失效就临时降级"的回退语义，
+     * 不需要调用点自己判断。见 [BiliCookieStore.get]。
+     */
     fun getBiliCookie(context: Context): String = BiliCookieStore.get(context)
+
+    /**
+     * 磁盘上真实的 Cookie，**不受降级影响**。
+     *
+     * 只给"用户到底有没有登录"这类界面用（我的页、登录流程、退出登录）。
+     * 用 [getBiliCookie] 会把降级期误判成"未登录"，把已登录用户显示成掉线。
+     */
+    fun getRawBiliCookie(context: Context): String = BiliCookieStore.getRaw(context)
 
     fun saveBiliCookie(context: Context, cookie: String) = BiliCookieStore.save(context, cookie)
 

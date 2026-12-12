@@ -1,6 +1,7 @@
 package com.tilixibiesi.bili
 
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.data.BiliCookieStore
 import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppExecutors
@@ -338,14 +339,38 @@ object BiliRateLimit {
     /**
      * 记一次"被风控"。
      *
+     * ## 先摘 Cookie，再谈全局停摆（B 站回退机制）
+     * 同一个 412/风控页有两种完全不同的处置，取决于**这次请求带没带登录 Cookie**：
+     *
+     * - **带了** ⇒ 先只降级 Cookie（[BiliCookieStore.suspend]），**不**锁全局闸门。
+     *   B 站允许匿名访问，摘掉 Cookie 往往立刻就能继续用（只是画质降到 360P）。
+     *   以前一视同仁地锁 1~10 分钟全局闸门，等于把"匿名还能用"这条路也堵死——
+     *   这正是"一被风控就整个 App 都不能用"的主因。
+     * - **没带**（匿名也被拒）⇒ 说明这次确实是频率性风控，摘 Cookie 没有意义，
+     *   才进全局退避。这才是 [limitedUntilMs] 真正该管的场景。
+     *
+     * 所以 `cookieUsed` 的默认值必须是 `true`：历史上所有调用点都发生在"带着 Cookie"
+     * 的路径上，默认 true 让它们保持"先降级"的语义而不必逐个改；真正需要区分的地方
+     * 显式传 [com.tilixibiesi.data.BiliCookieStore.get] 是否返回空串即可。
+     *
+     * ## 窗口推进
      * - 新窗口（首次触发 / 上一个窗口已自然到期后再次触发）：用 [nextStep] 开窗口并升档，
      *   连续触发即 1→2→4→8→10 分钟。
      * - 同一窗口内重复触发：最多升一档（[escalatedInWindow]），之后只延长窗口。
      * - 升档**立即落盘**（一个窗口最多发生一次，成本可忽略，而且这是重启后最该保住的信息）；
      *   纯延长按 [REWRITE_INTERVAL_MS] 节流。
+     *
+     * @param cookieUsed 这次失败是否发生在"带着登录 Cookie"的请求上。
      */
     @Synchronized
-    fun markLimited() {
+    fun markLimited(cookieUsed: Boolean = true) {
+        // 带了 Cookie 却被拒：先摘 Cookie 换匿名可用期，不锁全局闸门。
+        // 匿名恢复是"另一次尝试"，它的成败会再回来这里决定要不要全局退避。
+        if (cookieUsed) {
+            BiliCookieStore.suspend()
+            AppLog.d(TAG, "带 Cookie 请求被风控：降级为匿名，不锁全局闸门")
+            return
+        }
         ensureLoaded()
         okStreak.set(0L)
         val now = System.currentTimeMillis()
@@ -408,12 +433,17 @@ object BiliRateLimit {
      * 连续 [OK_STREAK_TO_CLEAR] 次成功才认为风控确实缓解：清窗口、退避档位归零。
      * 未处于限流窗口时也会累计计数——否则窗口到期后档位永远没人归零，
      * 连续触发就会一路顶到 10 分钟。
+     *
+     * 顺带把 Cookie 降级也考虑进来：请求成功说明**当前这个身份是可用的**。如果此刻
+     * 正降级在匿名态，且失败风向已经转为稳定成功，就没有理由继续低画质跑下去，
+     * 提前 [BiliCookieStore.resume] 让下一次请求重新带上 Cookie 去试。
      */
     @Synchronized
     fun markOk() {
-        ensureLoaded()
         if (okStreak.incrementAndGet() < OK_STREAK_TO_CLEAR) return
         okStreak.set(0L)
+        BiliCookieStore.resume()
+        ensureLoaded()
         val wasLimited = limitedUntilMs.getAndSet(0L) != 0L
         windowStep.set(NO_WINDOW)
         escalatedInWindow.set(false)
@@ -427,8 +457,11 @@ object BiliRateLimit {
     /** 用户手动重试或换了账号时清掉限流状态。 */
     @Synchronized
     fun reset() {
-        ensureLoaded()
         okStreak.set(0L)
+        // 换账号/手动重试同样是"给这个 Cookie 一次新机会"，降级窗口一并清掉，
+        // 否则用户点了重试还要白等一个退避窗口才能重新带上 Cookie。
+        BiliCookieStore.resume()
+        ensureLoaded()
         nextStep.set(0L)
         windowStep.set(NO_WINDOW)
         escalatedInWindow.set(false)
@@ -439,6 +472,55 @@ object BiliRateLimit {
     }
 
     fun isRateLimitCode(code: Int): Boolean = code == -412 || code == -799 || code == -352
+
+    /**
+     * 业务码是否表示"这个 Cookie 本身不可用"（而不只是这次请求被风控）。
+     *
+     * - `-101` 未登录：Cookie 过期 / 被踢下线 / 只剩残缺字段。带着它请求不会变好，
+     *   但**匿名往往能用**，所以正是降级该处理的场景。
+     * - `-412`/`-799`/`-352` 风控：可能是 Cookie 连坐，也可能是匿名同样被限频，
+     *   由 [noteBusinessCode] 按"当前是否已在降级"再分流。
+     */
+    fun isAuthInvalidCode(code: Int): Boolean = code == -101
+
+    /**
+     * 业务层返回码归一处：风控码 / 登录失效码都记账，并**自动区分**这次是
+     * "带 Cookie 被拒"还是"匿名也被拒"，从而决定该降级 Cookie 还是该锁全局闸门。
+     *
+     * 为什么收成一个方法：这个判断以前是在 6 个调用点各写一遍
+     * `if (isRateLimitCode(code)) markLimited()`，而那些调用点**都不知道**自己这次
+     * 请求带没带 Cookie（cookie 是当参数传进来的，空串与"有值"走的是同一条分支）。
+     * 在这里统一用 [BiliCookieStore.isSuspended] 反查即可，调用点一行不改就有了
+     * "先摘 Cookie、不行再停摆"的正确语义。
+     *
+     * @return 是否命中了风控码（调用方可据此返回 CODE_RATE_LIMITED）。
+     */
+    fun noteBusinessCode(code: Int): Boolean {
+        if (isAuthInvalidCode(code)) {
+            // Cookie 失效：不是风控，不该锁全局闸门，只需把它临时摘掉换成匿名可用期。
+            // 已经在降级中说明这次本来就是匿名请求，那 -101 是正常的"没登录"，忽略。
+            if (!BiliCookieStore.isSuspended()) {
+                BiliCookieStore.suspend()
+                AppLog.d(TAG, "登录 Cookie 已失效(-101)，降级为匿名继续可用")
+            }
+            return false
+        }
+        if (!isRateLimitCode(code)) return false
+        // 此刻正处于降级窗口 ⇒ 这次请求事实上是匿名的 ⇒ 匿名也被拒，该锁全局闸门。
+        markLimited(cookieUsed = !BiliCookieStore.isSuspended())
+        return true
+    }
+
+    /**
+     * HTTP 层遇到风控时的统一记账，语义同 [noteBusinessCode]。
+     *
+     * [wasCookieSent] 由调用方按"这次请求头里到底有没有 Cookie"传入；传 null 时
+     * 退回用降级状态推断（绝大多数调用点都是这样，因为 cookie 是可选参数）。
+     */
+    fun noteHttpRateLimit(wasCookieSent: Boolean? = null) {
+        val cookieUsed = wasCookieSent ?: !BiliCookieStore.isSuspended()
+        markLimited(cookieUsed = cookieUsed)
+    }
 
     /**
      * 兜底判定：只在拿不到状态码时使用（旧调用点保留）。

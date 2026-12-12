@@ -60,7 +60,7 @@ object BiliAuthApi {
             )
             val obj = org.json.JSONObject(json)
             val code = obj.optInt("code", CODE_NETWORK_ERROR)
-            if (BiliRateLimit.isRateLimitCode(code)) BiliRateLimit.markLimited()
+            BiliRateLimit.noteBusinessCode(code)
             val data = obj.optJSONObject("data")
             NavResult(
                 code = code,
@@ -70,7 +70,9 @@ object BiliAuthApi {
             )
         } catch (e: HttpUtils.HttpStatusException) {
             if (e.isRateLimited) {
-                BiliRateLimit.markLimited()
+                // nav 一定带着 Cookie（空 Cookie 在上面就提前返回了），所以这里是
+                // 明确的"带 Cookie 被拒"⇒ 先降级匿名，而不是锁全局闸门。
+                BiliRateLimit.noteHttpRateLimit(wasCookieSent = true)
                 return NavResult(CODE_RATE_LIMITED, null, null, 0L)
             }
             AppLog.d(TAG, "查询账号态失败: HTTP ${e.code}")
