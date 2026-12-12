@@ -3,11 +3,14 @@ package com.tilixibiesi
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.PrefsManager
 import com.tilixibiesi.data.RootPrefs
+import com.tilixibiesi.data.SearchHistoryStore
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.CacheManager
 
 import android.app.Activity
 import android.app.Application
@@ -21,7 +24,8 @@ import android.os.Bundle
  * 3. 可选：按用户设置自动加载一份"默认设置"文件（[SettingsStore.loadFromFile]）
  * 4. [LanguageUtils.refreshLanguageMap] —— 必须在任何界面 inflate 之前，
  *    否则首屏会闪一下中文
- * 5. 注册前后台判定回调（驱动播放器的 `appVisible` 与 WebView 垃圾清理）
+ * 5. 注册存储根变更回调（让按绝对路径记的缓存索引在换根后重建）
+ * 6. 注册前后台判定回调（驱动播放器的 `appVisible` 与 WebView 垃圾清理）
  *
  * 这里只做"启动编排"，不要往里塞业务逻辑。
  */
@@ -36,7 +40,26 @@ class MyApplication : Application() {
         loadLocalSettings()
         LanguageUtils.refreshLanguageMap(this)
         LanguageUtils.checkCurrentLanguageOnStartup(this)
+        registerStorageRootChangeCallbacks()
         registerActivityLifecycleCallbacks(BackgroundPurgeCallbacks())
+    }
+
+    /**
+     * 存储根变了 → 所有"按绝对路径记住文件"的内存索引都必须作废重建。
+     *
+     * 不注册的话，换根后 [CacheManager] 的音频索引仍指向已被删除的旧目录，
+     * 而它的重建判据是"索引 == null"，非空就永远不重建 —— 整个进程生命周期内
+     * 所有本地缓存都查不到，每首歌都改走网络解析。
+     *
+     * 用回调注册而不是让 [StoragePaths] 直接调 [CacheManager]：`StoragePaths` 在
+     * `data` 包，`CacheManager` 在 `util` 包，直接调用会造成 `data` → `util` 的反向依赖。
+     */
+    private fun registerStorageRootChangeCallbacks() {
+        StoragePaths.addRootChangeListener {
+            CacheManager.invalidateAudioIndex()
+            CacheManager.invalidateQualityIndex()
+            SearchHistoryStore.invalidate()
+        }
     }
 
     private fun loadLocalSettings() {

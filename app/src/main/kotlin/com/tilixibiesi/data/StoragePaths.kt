@@ -37,6 +37,36 @@ object StoragePaths {
         currentRoot = newRoot.trimEnd('/').takeIf { it.isNotEmpty() } ?: MAIN_ROOT
     }
 
+    /**
+     * 存储根变更后的通知钩子。
+     *
+     * ### 为什么需要它
+     * 有些缓存把「绝对路径」记在内存里（例如 [com.tilixibiesi.util.CacheManager] 的音频索引
+     * 与音质索引）。换根之后旧目录会被 [applyNewRoot] 末尾删掉，那些索引就全部指向
+     * 已不存在的文件；而它们的"未建立"判据是 `== null`，索引非空便**永远不会重建**，
+     * 表现为整个进程生命周期内所有本地缓存"消失"、每首歌都重新走网络。
+     *
+     * ### 为什么用回调而不是直接调用
+     * 本类在 `data` 包，`CacheManager` 在 `util` 包。直接调用会让 `data` 反向依赖 `util`，
+     * 破坏现有分层（`util` 依赖 `data`）。所以这里只暴露钩子，由 `MyApplication` 在启动时
+     * 注册"根变了要做什么"。
+     *
+     * 回调在 [applyNewRoot] **成功切根之后**执行（此时 [currentRoot] 已是新值、旧目录
+     * 也已删除），运行在主线程。回调里若重新扫描目录，看到的就是新根的内容。
+     */
+    private val rootChangeListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addRootChangeListener(listener: () -> Unit) {
+        rootChangeListeners.addIfAbsent(listener)
+    }
+
+    private fun notifyRootChanged() {
+        rootChangeListeners.forEach { listener ->
+            runCatching { listener() }
+                .onFailure { AppLog.d(TAG, "存储根变更回调失败: ${it.message}") }
+        }
+    }
+
     fun root(): String = currentRoot
 
     fun resolveRead(relativePath: String): File = File(currentRoot, relativePath)
@@ -84,6 +114,9 @@ object StoragePaths {
             runCatching { from.deleteRecursively() }
                 .onFailure { AppLog.d(TAG, "删除旧存储目录失败: ${it.message}") }
         }
+        // 旧根已删，内存里任何按绝对路径记下的索引都失效了，必须让持有者重建。
+        // 放在删旧目录之后：回调里若重新扫描目录，看到的就是新根的内容。
+        notifyRootChanged()
         return true
     }
 

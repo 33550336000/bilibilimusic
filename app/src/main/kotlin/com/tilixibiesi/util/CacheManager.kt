@@ -22,6 +22,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 
 class CacheManager {
 
@@ -100,24 +101,55 @@ class CacheManager {
 
         private val qualityIndexCacheLock = Any()
 
+        /**
+         * 音频索引的代际号：任何一次失效（新缓存落地、删除过期缓存、切换存储根）都会自增。
+         *
+         * ### 为什么必须有它
+         * [buildAudioIndex] 是一次真实的目录扫描（`/sdcard` 是 FUSE，冷缓存可达几十毫秒）。
+         * 如果扫描期间发生了失效，这份快照就已经过期——把过期快照发布到 [audioIndex]，
+         * 会把这个失效动作**吞掉**，新落地（或换根后）的文件在索引里根本不存在。
+         *
+         * 发布前比对代际号即可丢弃这类迟到的结果。同理，[findAudioFile] 的兜底重建
+         * 与 [refreshAudioIndex] 的预热都走这套校验，因此"预热"与"运行期更新"不会互相覆盖。
+         */
+        private val audioIndexEpoch = AtomicLong(0L)
+
+        /** 音质索引的代际号；语义与 [audioIndexEpoch] 相同。 */
+        private val qualityIndexEpoch = AtomicLong(0L)
+
         /** 预热索引。放在 io 线程调，把首次扫描的代价挪出切歌路径。 */
         fun refreshAudioIndex() {
-            buildAudioIndex()?.let { audioIndex = it }
+            // 扫描前记下代际：扫描期间若发生失效，这份结果就是过期的，不能发布。
+            val epoch = audioIndexEpoch.get()
+            val built = buildAudioIndex()
+            if (epoch == audioIndexEpoch.get()) audioIndex = built
+
             // 音质索引一并预载：切音质路径要读它，不能等主线程第一次访问时才去读盘。
-            // 只在"还没人写过"时填充：若后台下载已经写过新索引，不能被这份迟到的
-            // 旧快照覆盖回去。
+            // "未填则填"整体放在锁内判断，避免与后台下载刚发布的更新快照交错。
             synchronized(qualityIndexCacheLock) {
-                if (qualityIndexCache == null) qualityIndexCache = readQualityIndexFromDisk()
+                if (qualityIndexCache == null) {
+                    val epoch = qualityIndexEpoch.get()
+                    val fromDisk = readQualityIndexFromDisk()
+                    if (epoch == qualityIndexEpoch.get()) qualityIndexCache = fromDisk
+                }
             }
         }
 
-        /** 使索引失效；下次 [findAudioFile] 触发一次重建。 */
+        /**
+         * 使索引失效；下次 [findAudioFile] 触发一次重建。
+         *
+         * **切换存储根后必须调用**（见 `StoragePaths` 的根变更回调）：索引里存的是
+         * `File` 绝对路径，换根后旧目录会被删除，而 `audioIndex != null` 会让重建分支
+         * 永远进不去 —— 表现为整个进程生命周期内所有本地缓存"消失"。
+         */
         fun invalidateAudioIndex() {
+            audioIndexEpoch.incrementAndGet()
             audioIndex = null
         }
 
         /** 使音质索引的内存副本失效；下次读取重新解析 `quality_index.json`。 */
         fun invalidateQualityIndex() {
+            qualityIndexEpoch.incrementAndGet()
             synchronized(qualityIndexCacheLock) { qualityIndexCache = null }
         }
 
@@ -130,7 +162,12 @@ class CacheManager {
             qualityIndexCache?.let { return it }
             synchronized(qualityIndexCacheLock) {
                 qualityIndexCache?.let { return it }
-                return readQualityIndexFromDisk().also { qualityIndexCache = it }
+                // 读盘期间若发生失效（例如换存储根、后台下载重写索引），这份结果
+                // 指向的可能是已被删除的旧根，不能发布进缓存；只返回给本次查询。
+                val epoch = qualityIndexEpoch.get()
+                return readQualityIndexFromDisk().also {
+                    if (epoch == qualityIndexEpoch.get()) qualityIndexCache = it
+                }
             }
         }
 
@@ -152,13 +189,34 @@ class CacheManager {
             }
         }
 
+        /**
+         * 按原始文件名（去扩展名）查缓存音频。
+         *
+         * 命中判定多一次 `isFile`：兜住"用户用文件管理器把缓存删了"这类外部改动，
+         * 索引过期的代价只是回到扫描一次，不会误播一个已经不存在的文件。
+         */
         fun findAudioFile(name: String): File? {
             val target = AppPaths.sanitizeName(name)
             if (target.isEmpty()) return null
-            val index = audioIndex ?: synchronized(this) {
-                audioIndex ?: buildAudioIndex().also { audioIndex = it }
-            } ?: return null
+            val index = cachedAudioIndex()
             return index[target]?.takeIf { it.isFile }
+        }
+
+        /**
+         * 取音频索引，未建立时在主线程同步建一次。
+         *
+         * 扫描期间若发生失效（[audioIndexEpoch] 变化），这份快照就是过期的，
+         * **不发布**、直接返回它供本次查询使用，下次查询会重新扫描。
+         */
+        private fun cachedAudioIndex(): Map<String, File> {
+            audioIndex?.let { return it }
+            synchronized(this) {
+                audioIndex?.let { return it }
+                val epoch = audioIndexEpoch.get()
+                val built = buildAudioIndex()
+                if (epoch == audioIndexEpoch.get()) audioIndex = built
+                return built
+            }
         }
 
         private fun buildAudioIndex(): Map<String, File> {
