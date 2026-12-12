@@ -39,6 +39,24 @@ object BiliAuthApi {
     private const val TIMEOUT_MS = 8_000
 
     /**
+     * 这个返回码是否属于"**换匿名身份可能就好了**"的失败。
+     *
+     * 判定依据是"失败原因指向**这个登录身份**，而不是这次网络或这个关键词"：
+     * - [CODE_NOT_LOGIN]：Cookie 过期/被踢下线 → 匿名当然能用；
+     * - [CODE_RATE_LIMITED] / [CODE_FORBIDDEN]：风控/拒绝 → 风控常按身份连坐，
+     *   摘掉 Cookie 换成匿名往往能立刻恢复（真机实测：搜索接口带 cookie 连打 10 次
+     *   约一半返回风控页，而不带 cookie 的请求通过率明显更高）。
+     *
+     * 反过来，网络错误（[CODE_NETWORK_ERROR]）与业务层的"关键词没结果"（0）都不该
+     * 重试：前者重试还是不通，后者根本不是失败。
+     *
+     * 提取到这里而不是留在调用点，是因为搜索页、播放链路、歌词/字幕都会用到同一条判断；
+     * 各写一遍必然会漂移（历史上 `isRateLimitCode` 与 `isAuthInvalid` 就分散过）。
+     */
+    fun isIdentityRelatedFailure(code: Int): Boolean =
+        code == CODE_NOT_LOGIN || code == CODE_RATE_LIMITED || code == CODE_FORBIDDEN
+
+    /**
      * 查询当前 Cookie 对应的账号。
      *
      * 限流窗口内直接返回 [CODE_RATE_LIMITED]，不发请求（[BiliRateLimit.guard]）。
