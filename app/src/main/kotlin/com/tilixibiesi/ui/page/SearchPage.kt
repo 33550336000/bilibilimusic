@@ -1,9 +1,11 @@
 package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.R
+import com.tilixibiesi.bili.BiliAuthApi
 import com.tilixibiesi.bili.BiliDownloadManager
 import com.tilixibiesi.bili.BiliHistoryHelper
 import com.tilixibiesi.bili.BiliLoginHelper
+import com.tilixibiesi.bili.BiliRateLimit
 import com.tilixibiesi.bili.BiliSearchHelper
 import com.tilixibiesi.bili.BiliSubtitleHelper
 import com.tilixibiesi.bili.BiliSubtitleTrack
@@ -788,8 +790,7 @@ class SearchPage(base: Context) : BasePage(base) {
 
         val id = biliSearchRequestId.incrementAndGet()
         AppExecutors.io.execute {
-            val cookie = biliCookie()
-            val result = BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie)
+            val result = searchWithFallback(page)
             if (id != biliSearchRequestId.get()) {
                 handler.post {
                     // 页面已销毁时不能再碰 View：onDestroy 的 removeCallbacksAndMessages
@@ -807,7 +808,17 @@ class SearchPage(base: Context) : BasePage(base) {
                 hideSearchingHint()
 
                 if (BiliLoginHelper.isAuthInvalid(result.errorCode)) {
+                    // 旧实现到这里只复位标记就 return —— 界面既无结果也无提示，
+                    // 用户看到"转圈然后空白"，只能反复点。现在给出明确原因。
                     isLoadingMore = false
+                    showSearchFailedToast(result.errorCode)
+                    return@post
+                }
+                // 风控/网络失败：搜不到结果时必须告诉用户"是被限流了"，
+                // 否则他会以为是关键词没匹配上，然后更频繁地重试。
+                if (result.videos.isEmpty() && result.errorCode != 0) {
+                    isLoadingMore = false
+                    showSearchFailedToast(result.errorCode)
                     return@post
                 }
 
@@ -831,6 +842,67 @@ class SearchPage(base: Context) : BasePage(base) {
             }
         }
     }
+
+    /**
+     * 带**回退**的搜索：一次请求失败后自动降级重试，而不是直接把空结果甩给界面。
+     *
+     * ### 为什么搜索页需要单独一段回退
+     * 搜索接口是 B 站风控最敏感的一个（真机实测：cookie 有效时连打 10 次，
+     * 约一半会返回风控页）。而它的失败在旧实现里是**完全静默**的：
+     * 风控码只把 `isLoadingMore` 复位就 return，界面既没有结果也没有提示，
+     * 用户看到的是"转圈然后空白"——只能反复点、越点越糟。
+     *
+     * 现在的顺序与播放链路一致（先摘 Cookie，不行再等窗口）：
+     *
+     * 1. 正常带 Cookie 搜一次（[SpUtils.getBiliCookie] 在降级窗口内会自动返回空串，
+     *    所以"降级中"这一步天然就是匿名请求，不需要额外判断）；
+     * 2. 若结果是**风控**或**登录失效**，立刻用**匿名身份**重试一次：
+     *    B 站允许未登录搜索（只是画质更低），这一步通常能直接把结果拿回来；
+     * 3. 仍然失败 → 返回最后一次的结果，由界面负责提示（不再静默）。
+     *
+     * 注意第 2 步**不**去碰 Cookie 的降级窗口（`BiliCookieStore`）：是否降级由
+     * `BiliRateLimit.noteBusinessCode` / `noteHttpRateLimit` 根据"这次带没带 Cookie"
+     * 统一决定，这里只负责"多给一次机会"。两处都改会互相覆盖。
+     *
+     * @return 最后一次请求的结果；调用方只关心它的 errorCode 与内容。
+     */
+    private fun searchWithFallback(page: Int): BiliSearchHelper.SearchResult {
+        val cookie = biliCookie()
+        val first = BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie)
+        if (!needsAnonRetry(first.errorCode, cookie)) return first
+        AppLog.d(TAG, "搜索失败(code=${first.errorCode})，改用匿名身份重试")
+        return BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie = "")
+    }
+
+    /**
+     * 把搜索失败的原因告诉用户。
+     *
+     * 只区分"被限流"与"其它失败"两类：前者要用户**别再点**（越点窗口越长），
+     * 后者多半是网络问题，稍后重试即可。文案复用「我的」页已有的限流说明，
+     * 不新增字符串资源——同一件事在两处用两种说法会让用户以为是两个问题。
+     */
+    private fun showSearchFailedToast(errorCode: Int) {
+        val message = when {
+            errorCode == BiliAuthApi.CODE_RATE_LIMITED ||
+                errorCode == BiliAuthApi.CODE_FORBIDDEN ||
+                BiliRateLimit.isLimited() ->
+                LanguageUtils.getString(this, R.string.me_status_limited_search_detail)
+            BiliLoginHelper.isAuthInvalid(errorCode) ->
+                LanguageUtils.getString(this, R.string.me_status_expired_detail)
+            else -> LanguageUtils.getString(this, R.string.me_status_limited_detail)
+        }
+        ToastUtils.show(this, message)
+    }
+
+    /**
+     * 这次失败值不值得用匿名身份重试。
+     *
+     * 两个条件都要满足：
+     * - 失败原因必须指向**这个身份**（[BiliAuthApi.isIdentityRelatedFailure]）；
+     * - 这次请求**确实带了** Cookie —— 本来就是匿名还失败，重试只会白打一次。
+     */
+    private fun needsAnonRetry(errorCode: Int, cookie: String): Boolean =
+        cookie.isNotEmpty() && BiliAuthApi.isIdentityRelatedFailure(errorCode)
 
     /** 屏蔽词缓存：翻页时每页都会过滤一次，不能每次都读盘。 */
     private var blockedWordsCache: Set<String>? = null
