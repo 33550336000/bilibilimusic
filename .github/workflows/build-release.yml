@@ -127,18 +127,56 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach APK to latest release
+      # 目标 Release 的选取规则：
+      # - 标签推送（refs/tags/V*）：就是该标签自己的 Release。不存在则创建。
+      #   以前这里只取 "latest release"，于是推新标签时 APK 会被塞进上一个版本的
+      #   Release 里，新标签反而没有页面（V16 就踩过：标签有了、页面 404）。
+      # - main 分支推送：沿用 latest release（日常构建仍归到最新版本下）。
+      - name: Resolve target release
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::error::No release tag resolved for ${GITHUB_REF}"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG 已存在，直接追加 APK"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG 不存在，将创建"
+          fi
+
+      - name: Create release if missing
+        if: steps.target.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          # 正文取自标签说明，保持与 tag message 一致
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "版本发布" \
+            --notes "$(git tag -l --format='%(contents)' "$TAG" | head -n 200)" \
+            --verify-tag
+          echo "已创建 Release $TAG"
+
+      - name: Attach APK to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APK_PATH: ${{ steps.apk.outputs.path }}
+          TAG: ${{ steps.target.outputs.tag }}
           KEEP_ASSETS: "10"
         run: |
-          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
-          if [ -z "$TAG" ]; then
-            echo "::error::No existing release found in $GITHUB_REPOSITORY"
-            exit 1
-          fi
-          echo "Attaching to latest release: $TAG"
+          echo "Attaching to release: $TAG"
           gh release upload "$TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
 
           # 上传后只保留最新的 KEEP_ASSETS 个 APK（按真实上传时间 created_at，不按文件名）。
