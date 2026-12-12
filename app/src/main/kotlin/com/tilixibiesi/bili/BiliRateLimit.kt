@@ -3,6 +3,7 @@ package com.tilixibiesi.bili
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.network.HttpUtils
+import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AtomicFileWriter
@@ -126,6 +127,9 @@ object BiliRateLimit {
     /** 上次落盘时刻，用于把窗口内的重复标记节流到每 [REWRITE_INTERVAL_MS] 一次。 */
     private val lastPersistMs = AtomicLong(0L)
 
+    /** 节流期间是否已有一个"补写最新窗口"的任务在飞（见 [scheduleDeferredPersist]）。 */
+    private val persistScheduled = AtomicBoolean(false)
+
     /** 磁盘状态只读一次，之后以内存为准。 */
     private val diskStateLoaded = AtomicReference(false)
 
@@ -205,6 +209,33 @@ object BiliRateLimit {
             }
         }
         return DiskRecord(true, untilMs, step, level, escalated)
+    }
+
+    /**
+     * 被节流掉的窗口延长，延后到 io 线程补写一次。
+     *
+     * 用 [persistScheduled] 做"最多一个在飞"：窗口内的重复标记可能几秒内来十几次，
+     * 每次都排一个写盘任务没有意义——它们写的都是"当前最新截止时刻"，
+     * 后一个会覆盖前一个，只要保证**最终有一次**落到磁盘即可。
+     *
+     * 补写时重新读一次 [limitedUntilMs] 而不是用调用时的快照：排队期间窗口可能
+     * 又被延长了，写最新的那个才有意义。窗口已清（markOk/reset）时不再补写。
+     */
+    private fun scheduleDeferredPersist(fallbackUntil: Long) {
+        if (!persistScheduled.compareAndSet(false, true)) return
+        AppExecutors.io.execute {
+            try {
+                val latest = limitedUntilMs.get().takeIf { it > 0L } ?: fallbackUntil
+                if (latest > System.currentTimeMillis()) {
+                    persistLimited(latest)
+                    lastPersistMs.set(System.currentTimeMillis())
+                }
+            } catch (e: Exception) {
+                AppLog.d(TAG, "限流窗口补写失败: ${e.message}")
+            } finally {
+                persistScheduled.set(false)
+            }
+        }
     }
 
     /**
@@ -343,7 +374,17 @@ object BiliRateLimit {
                 )
             }
             if (!escalated && now - lastPersistMs.get() < REWRITE_INTERVAL_MS) {
-                // 档位与截止时刻已经更新过了，这里只是不重复写盘。
+                // 节流：这一轮不立刻写盘，但**不能就这么丢掉**。
+                //
+                // 以前这里直接 return，磁盘上的 until 会一直停在旧值。进程被杀后
+                // ensureLoaded 按陈旧的 until 算剩余窗口，于是"已延长到 10 分钟"的
+                // 窗口重启后退回几分钟 —— 方向是"更早放行"，会被风控判定为仍在请求，
+                // 恰好放大了这套退避想压制的自我放大。
+                //
+                // 现在改成延后补写：主线程上不碰磁盘（markLimited 会被 UI 线程的
+                // 重试动作调用），只把最新截止时刻交给 io 线程写一次；用
+                // persistScheduled 保证同一时刻最多只有一个补写任务在飞。
+                scheduleDeferredPersist(until)
                 return
             }
         } else {
@@ -377,6 +418,9 @@ object BiliRateLimit {
         windowStep.set(NO_WINDOW)
         escalatedInWindow.set(false)
         nextStep.set(0L)
+        // 窗口已清，之前排队的"补写最新窗口"任务回来时看到 until==0 会自动放弃；
+        // 这里把在飞标记复位，避免之后的窗口因为标记一直为 true 而永远不补写。
+        persistScheduled.set(false)
         if (wasLimited || diskLimited) persistOk()
     }
 
@@ -390,6 +434,7 @@ object BiliRateLimit {
         escalatedInWindow.set(false)
         limitedUntilMs.set(0L)
         lastPersistMs.set(0L)
+        persistScheduled.set(false)
         persistOk()
     }
 
