@@ -61,6 +61,16 @@ class NotificationPresenter(
     }
 
     /**
+     * 上一次写进通知的完整"身份"：标题 + 播放态。
+     *
+     * 与 [lastContentText]（副标题）合起来构成 [tick] 的重绘判据。早先只比对副标题，
+     * 于是"标题变了但副标题恰好没变"的情况会被判成没变化而不重绘 —— 例如从外部
+     * 恢复了一首歌、副标题仍是"已暂停"，标题却该从上一首换成新曲名。
+     */
+    private var lastTitle: String? = null
+    private var lastPlayingState: Boolean? = null
+
+    /**
      * 上一次写进通知的副标题。
      *
      * 用来做"歌词没变就不刷通知"的短路：进度回调每秒一次，如果不比对就每秒
@@ -69,25 +79,33 @@ class NotificationPresenter(
     private var lastContentText: String? = null
 
     /**
-     * 最近一次的播放状态。
-     *
-     * [enterForeground] 时服务可能还没走完恢复流程，拿不到"是否在播"，又不能让
-     * 进入前台依赖任何异步结果（系统只给 5 秒），所以这里缓存一份最近状态用于构建
-     * 占位通知。由 [update] 维护。
-     */
-    private var lastPlaying: Boolean = false
-
-    /**
-     * 立即进入前台。
+     * 进入前台，并**用调用方传入的真实状态**渲染通知。
      *
      * `startForegroundService()` 之后系统只给 5 秒（Android 12+），而恢复播放要查
      * 本地列表、甚至要跑一次 B 站接口——**不能把 `startForeground` 挂在异步结果上**。
-     * 所以这里只要被调用就一定真的进入前台，通知内容落后于真实曲名可以接受，
-     * 查到了再 [update] 补上。
+     * 所以这里必须同步进入前台，不能等异步恢复。
+     *
+     * ### 为什么标题必须由调用方传进来（这曾是一个真实 bug）
+     * 旧签名是无参的，内部固定用 `R.string.no_playing`（"无播放"）当标题，理由是
+     * "占位内容落后于真实曲名可以接受，查到了再 update 补上"。这个前提在**服务冷启动**
+     * 时成立，但在**服务还活着的重入路径**上不成立：
+     *
+     * 应用内暂停 → 退出应用（服务因 `stopWithTask="false"` 存活）→ 重新进入，
+     * `SongsPage` 会 `startForegroundService` 一个无 action 的 Intent，于是
+     * [MusicPlayerService.onStartCommand] 第一行又调到这里，把通知标题改写成"无播放"。
+     * 而随后的 `restorePlayState()` 因为 `restoreDone` 已经是 true 直接返回，
+     * 播放器处于暂停态也没有 tick 循环——**再也没有任何代码把标题改回来**。
+     * 结果就是系统通知栏显示"无播放"，应用内播放栏却正常显示曲名（它读的是服务静态字段）。
+     *
+     * 现在状态由调用方传入：重入时它就是服务里现成的会话状态，天然是对的；
+     * 冷启动时 `musicName == null`，仍然落到"无播放"占位，语义不变。
+     *
+     * @param musicName 当前曲目展示名；null 表示确实没有曲目，用占位文案
+     * @param isPlaying 当前是否在播放，决定播放/暂停按钮与副标题
      */
-    fun enterForeground() {
-        val name = fallbackTitle(R.string.no_playing)
-        val notification = runCatching { build(name, lastPlaying) }
+    fun enterForeground(musicName: String?, isPlaying: Boolean) {
+        val name = musicName ?: fallbackTitle(R.string.no_playing)
+        val notification = runCatching { build(name, isPlaying) }
             .onFailure { AppLog.d(TAG, "构建前台通知失败: ${it.message}") }
             .getOrNull()
             ?: buildFallback(name)
@@ -96,40 +114,48 @@ class NotificationPresenter(
 
     /**
      * 用完整信息刷新通知栏。
-     *
-     * 同时把 [isPlaying] 记进 [lastPlaying]：之后若因任何原因再走一次
-     * [enterForeground]，占位通知里的播放/暂停按钮状态不会突然跳回"未播放"。
      */
     fun update(musicName: String, isPlaying: Boolean) {
-        lastPlaying = isPlaying
         val notification = build(musicName, isPlaying)
         val manager = service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(notificationId, notification)
     }
 
     /**
-     * 按进度逐秒校对歌词。
+     * 按进度逐秒校对通知内容。
      *
-     * 只在"副标题真的要变"时才重发通知：进度回调每秒触发一次，而歌词一行通常
+     * 只在**真的会改变通知外观**时才重发：进度回调每秒触发一次，而歌词一行通常
      * 持续数秒，无脑刷新会让通知栏每秒重绘。
+     *
+     * 判据是三者任一变化：标题、播放态、副标题。
+     * 早先只比副标题，于是"标题/播放态变了但副标题恰好没变"会被误判成没变化：
+     * 通知栏停在上一首的曲名，或暂停后按钮仍是"暂停"——这正是"系统通知栏与应用内
+     * 不同步"的一类来源。三个字段的写入点统一在 [build] 里，不会漏更新。
      *
      * @param musicName 当前曲名；为 null 表示还没有曲目，直接返回。
      */
     fun tick(musicName: String?, isPlaying: Boolean, positionMs: Long) {
         if (musicName == null) return
         val next = contentText(isPlaying, positionMs)
-        if (next == lastContentText) return
+        if (next == lastContentText &&
+            musicName == lastTitle &&
+            isPlaying == lastPlayingState
+        ) {
+            return
+        }
         update(musicName, isPlaying)
     }
 
     /**
-     * 清掉副标题缓存。
+     * 清掉内容缓存。
      *
      * 换歌 / 重新加载歌词时必须调用：新歌词的第一行可能和上一首的最后一行文本
      * 恰好相同，不清缓存的话 [tick] 会误判"没变化"而一直不刷新。
      */
     fun reset() {
         lastContentText = null
+        lastTitle = null
+        lastPlayingState = null
     }
 
     /**
@@ -163,8 +189,13 @@ class NotificationPresenter(
         val builder: Notification.Builder = Notification.Builder(service, channelId)
         // 副标题只算一次并存档：setContentText 与 lastContentText 必须是同一个值，
         // 否则 tick() 的比对会永远不相等，退化成每秒重发通知。
+        //
+        // 三个"已渲染"快照都只在这里写入 —— build() 是唯一真正组装通知的地方，
+        // enterForeground() 与 update() 都经由它，因此不会出现"某条路径没更新快照"。
         val content = contentText(isPlaying, positionMs())
         lastContentText = content
+        lastTitle = musicName
+        lastPlayingState = isPlaying
         builder
             .setContentTitle(musicName)
             .setContentText(content)

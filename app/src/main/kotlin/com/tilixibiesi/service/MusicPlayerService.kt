@@ -321,7 +321,13 @@ class MusicPlayerService : Service(),
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 进来就先无条件进前台：系统对 startForegroundService() 只给 5 秒，把
         // startForeground 挂在后面的异步恢复流程上必然偶发超时崩溃。
-        notifications.enterForeground()
+        //
+        // 但标题/播放态必须取**服务里现成的会话状态**，不能让 present 层自己造一个
+        // "无播放"占位：服务因 stopWithTask=false 在退出应用后仍然存活，重进时这里
+        // 会被再调一次，用占位文案会把已经在通知栏里的真实曲名冲掉，而随后
+        // restorePlayState() 因 restoreDone 直接返回、暂停态又没有 tick 循环，
+        // 再没有任何路径能把它改回来。
+        notifications.enterForeground(session.displayName, session.isPlaying)
 
         when (intent?.action) {
             ACTION_UPDATE_FOCUS_MODE -> {
@@ -1098,9 +1104,7 @@ class MusicPlayerService : Service(),
             session.userInitiatedPlayback = false
             queue.enterMainMode()
             syncStatics()
-            notifications.update(savedDisplayName, false)
-            sendPlayStateBroadcast(false, savedDisplayName)
-            savePlayState()
+            publishRestoredState(savedDisplayName)
             return
         }
 
@@ -1119,15 +1123,33 @@ class MusicPlayerService : Service(),
                     session.isPlaying = false
                     session.userInitiatedPlayback = false
                     syncStatics()
-                    notifications.update(savedDisplayName, false)
-                    sendPlayStateBroadcast(false, savedDisplayName)
-                    savePlayState()
+                    publishRestoredState(savedDisplayName)
                 } else {
                     SpUtils.savePlayState(this, null, false)
                     notifications.update(LanguageUtils.getString(this, R.string.song_not_exists), false)
                 }
             }
         }
+    }
+
+    /**
+     * 把"恢复出来的暂停态"一次性发布到所有出口：通知栏、UI 广播、媒体会话、持久化。
+     *
+     * ### 为什么必须收成一个方法
+     * 恢复有两处成功分支（主队列命中 / 收藏历史命中），原先各自手写同一串调用，
+     * 而且**都漏了媒体会话**：
+     *
+     * `onCreate` 里 [mediaSessionManager] 刚 `init()` 完是 `STATE_NONE` 且无 metadata，
+     * 如果恢复时不补齐，锁屏/快捷设置的媒体面板会一直显示"无曲目"，
+     * 而应用内播放栏读的是服务静态字段、显示正常 —— 又是一个"系统与应用内不同步"。
+     * 收成一个出口后，新增出口只改一处，不会再出现某条分支漏调的情况。
+     */
+    private fun publishRestoredState(musicName: String) {
+        notifications.update(musicName, false)
+        mediaSessionManager.setTrackMetadata(musicName, resolveDurationMs(), force = true)
+        mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
+        sendPlayStateBroadcast(false, musicName)
+        savePlayState()
     }
 
     // ==================================================================
