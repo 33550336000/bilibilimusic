@@ -78,24 +78,18 @@ class MusicPlayerService : Service(),
     companion object {
         private const val TAG = "MusicPlayerService"
 
-        private const val TICK_INTERVAL_MS = 1000L
-
         /** WiFi 锁最长持有时间，到点自动释放（30 分钟）。 */
         private const val WIFI_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
-
-        private const val SEEK_BACK_TOLERANCE_MS = 2_000L
-
-        /** 同一首曲目最多试几次地址（含重解析）就放弃。 */
-        private const val BILI_FAIL_LIMIT = 2
-
-        /** 非 B 站源最多重试几次。 */
-        private const val LOCAL_RETRY_LIMIT = 2
 
         /**
          * 连续放弃多少首曲目就判定"整表不可播"并停播。
          *
          * 这是无限重试的最后一道闸。主队列通常只有十几到几十首；收藏历史可能上千条，
          * 所以不能靠"把失败的都标记完"来终止，必须有绝对的次数上限。
+         *
+         * 注意：进度 tick 间隔、seek 容差、单首重试上限这三个常量分别在
+         * [ProgressTicker] 与 [PlaybackResolver] 里，各自的唯一来源在那边，
+         * 不要在这里再抄一份。
          */
         private const val STREAK_LIMIT = 12
 
@@ -508,13 +502,10 @@ class MusicPlayerService : Service(),
     /**
      * 起播一首曲目的唯一入口。
      *
-     * @param isFileMode true 表示直接播磁盘上的路径（文件模式），不走缓存/B 站解析
-     */
-    /**
-     * 起播一首曲目的唯一入口。
-     *
-     * 只用于"切到一首（可能是新的）曲目"。**重试同一首必须走 [retryCurrentTrack]**——
-     * 那条路径不清失败计数，两者的区别是无限重试能不能被终止的关键。
+     * 只用于"切到一首（可能是新的）曲目"。重试同一首由
+     * [PlaybackResolver.retry][com.tilixibiesi.service.playback.PlaybackResolver] 负责，
+     * 那条路径走 `resetForNewTrack`（不清失败计数），与这里用 `resetForNextTrack`
+     * 的区别正是无限重试能不能被终止的关键。
      *
      * @param isFileMode true 表示直接播磁盘上的路径（文件模式），不走缓存/B 站解析
      */
@@ -572,28 +563,6 @@ class MusicPlayerService : Service(),
         resolver.resolveAndPlay(bean, gen, autoCache)
     }
 
-    /** 重试当前曲目：**不新增代际号之外的状态重置，也不清失败计数**。 */
-    private fun retryCurrentTrack(bean: MusicBean) {
-        val gen = session.nextGeneration()
-        session.resetForNewTrack(
-            bean,
-            DataFileUtils.getDisplayName(bean.musicName),
-            bean.musicName
-        )
-        session.isPlaying = true
-        syncStatics()
-        ticker.stop()
-        holder.reset()
-        clearLyricState()
-        // 同 startTrack：发起焦点申请，最终"能不能出声"由 onPrepared 的 isHeld 判决。
-        // 重试路径上即便 FAILED 也继续寻址——地址解析与音频路由无关，
-        // 拿到地址后 onPrepared 会停在暂停态等焦点，比让用户在无提示的情况下干等要好。
-        val focusResult = focus.requestForPlayback()
-        if (focusResult != AudioFocusController.Result.GRANTED) {
-            AppLog.d(TAG, "重试时焦点未立即授予($focusResult)，将停在暂停态等待")
-        }
-        resolver.resolveAndPlay(bean, gen, autoCache = false)
-    }
 
     // ==================================================================
     // MediaPlayerHolder.Listener
@@ -1398,10 +1367,6 @@ class MusicPlayerService : Service(),
          * isServiceRunning 精确。
          */
         override fun isAlive(): Boolean = isServiceRunning
-
-        override fun advance() {
-            queue.playNext()
-        }
 
         override fun giveUp(bvid: String?) {
             giveUpCurrentTrack(bvid)

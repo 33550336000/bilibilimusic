@@ -61,9 +61,15 @@ object SearchHistoryStore {
         }
     }
 
-    private fun writeArray(array: JSONArray) {
+    /**
+     * 落盘；返回是否**真的**写成功。
+     *
+     * 必须透传 [AtomicFileWriter.writeText] 的返回值：它在 rename 失败退化为覆盖写时
+     * 会做长度校验，写不进去（磁盘满、SD 卡拔出、权限丢失）返回 false 而不是抛异常。
+     * 吞掉它会让"这一条历史没落盘"完全不可见。
+     */
+    private fun writeArray(array: JSONArray): Boolean =
         AtomicFileWriter.writeText(StoragePaths.resolveWrite(HISTORY_FILE_REL), array.toString(2))
-    }
 
     /**
      * 把一份**不可变快照**异步写盘。
@@ -84,13 +90,18 @@ object SearchHistoryStore {
                     AppLog.d(TAG, "丢弃迟到的旧历史快照(seq=$seq)")
                 } else {
                     val ok = try {
+                        // 用真实返回值，不能因为"没抛异常"就当写成功：
+                        // 磁盘满 / SD 卡拔出时 AtomicFileWriter 返回 false 而不抛。
                         writeArray(array)
-                        true
                     } catch (e: Exception) {
                         AppLog.d(TAG, "写入搜索历史失败，本条最多丢失: ${e.message}")
                         false
                     }
-                    if (ok) lastWrittenSeq.updateAndGet { prev -> maxOf(prev, seq) }
+                    if (ok) {
+                        lastWrittenSeq.updateAndGet { prev -> maxOf(prev, seq) }
+                    } else {
+                        AppLog.d(TAG, "搜索历史未落盘（磁盘不可写），本条最多丢失: seq=$seq")
+                    }
                 }
             }
         }

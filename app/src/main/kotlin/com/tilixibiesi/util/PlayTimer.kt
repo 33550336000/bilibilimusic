@@ -29,6 +29,13 @@ class PlayTimer(
      * 会让 `currentTimeMillis` 跳变，定时器会提前或延后触发。
      *
      * 它包含深睡时间，所以「屏幕熄灭半小时后自动停止」的语义依然正确。
+     *
+     * ### 为什么调度要换算而不是直接用它
+     * 本字段是 **elapsedRealtime** 基准，而 `Handler.postAtTime` 吃的是 **uptimeMillis**
+     * （不含深睡）。两者不能混用，所以 [scheduleAt] 一律先算出"还剩多久"
+     * （`endElapsedMs - elapsedRealtime()`），再叠加到当前 uptime 上。这样两条基准
+     * 之间的差值关系始终成立，深睡期间被推迟的那部分会被"剩余时长变小"自然抵消；
+     * 若剩余已经为负，消息会立刻触发，由 [timeoutRunnable] 的二次判定收尾。
      */
     private var endElapsedMs = 0L
     private var running = false

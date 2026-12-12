@@ -99,7 +99,13 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
             if (entry.value.isEmpty() && !inFlight.contains(entry.key)) deadCleaner.remove()
         }
 
-        // 阶段 2：仍有大量在飞任务，按 LRU 继续淘汰，保证硬上限。
+        // 阶段 2：仍有大量在飞任务，继续淘汰以保证硬上限。
+        //
+        // 注意这里**不是严格 LRU**：迭代器遍历不会触发 accessOrder 的重新排序
+        // （只有 get/getOrDefault 会），所以淘汰顺序实际是"插入序 + 期间被 get 过的项
+        // 被挪到尾部"的混合顺序。对这个用途足够——目的是给 key 数量一个确定上界，
+        // 而不是精确命中率；被淘汰的 key 对应的位图仍可能已落在 coverCache，
+        // 下次绑定直接命中缓存。
         val lruTrimmer = pendingHolders.entries.iterator()
         while (pendingHolders.size > PENDING_HOLDERS_MAX && lruTrimmer.hasNext()) {
             lruTrimmer.next()
