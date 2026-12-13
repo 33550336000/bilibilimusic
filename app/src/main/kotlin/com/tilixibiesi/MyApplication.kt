@@ -1,5 +1,6 @@
 package com.tilixibiesi
 
+import com.tilixibiesi.bili.BiliGuestCookie
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.PrefsManager
 import com.tilixibiesi.data.RootPrefs
@@ -42,6 +43,10 @@ class MyApplication : Application() {
         LanguageUtils.checkCurrentLanguageOnStartup(this)
         registerStorageRootChangeCallbacks()
         registerActivityLifecycleCallbacks(BackgroundPurgeCallbacks())
+
+        // 游客身份兜底：登录 Cookie 不可用时请求会回退到它。放后台预热，
+        // 这样第一次搜索/播放时它已经就位，不必在请求路径上等一次网络往返。
+        BiliGuestCookie.prefetch()
     }
 
     /**

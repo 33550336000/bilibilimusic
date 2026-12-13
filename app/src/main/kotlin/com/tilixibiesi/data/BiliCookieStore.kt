@@ -11,34 +11,39 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * B 站登录 Cookie 的落盘存储，**外加一层"临时降级"**。
+ * B 站身份的落盘存储，**外加一层"临时降级"**（登录 Cookie → 游客 Cookie）。
  *
  * ## 为什么这里还管降级
- * 这是"本次请求要不要带 Cookie"的唯一取值点：十几个调用点（搜索、播放地址、歌词、
+ * 这是"本次请求带什么身份"的唯一取值点：十几个调用点（搜索、播放地址、歌词、
  * 字幕、弹幕、视频、账号态）全都经过 [get]。把降级放在这里，就没有任何一处能绕过它，
  * 也不需要给每个调用点各加一份判断 —— 少一处忘改就少一类"降级不生效"的怪事。
  *
  * ## 降级语义
- * Cookie 失效/被风控时，**继续带着它请求只会持续失败**；而 B 站允许匿名访问（画质更低，
- * 但能用）。所以命中后临时把 Cookie 摘掉：请求立刻能以匿名身份恢复可用，同时按
- * 1→2→4→8→10 分钟递增退避（与 [com.tilixibiesi.bili.BiliRateLimit] 同一套阶梯，
- * 两者共同构成本项目的"B 站回退机制"），窗口到期后自动重新带上 Cookie 再试。
+ * 登录 Cookie 失效/被风控时，**继续带着它请求只会持续失败**；而 B 站允许未登录访问
+ * （画质更低，但能用）。所以命中后临时把登录 Cookie 摘掉，同时按 1→2→4→8→10 分钟
+ * 递增退避（与 [com.tilixibiesi.bili.BiliRateLimit] 同一套阶梯，两者共同构成本项目的
+ * "B 站回退机制"），窗口到期后自动重新带上登录 Cookie 再试。
+ *
+ * 摘掉登录 Cookie 后**不是变成裸奔的匿名**，而是换成游客身份（`buvid3`/`buvid4`，
+ * 由 [com.tilixibiesi.bili.BiliGuestCookie] 取得）：B 站网页端未登录时也是这么做的。
+ * 见 [get] 的三级回退与 [getGuest]。
  *
  * 触发点在 [com.tilixibiesi.bili.BiliRateLimit.markLimited]：风控记账与 Cookie 降级
  * 本来就由同一批事件驱动，放在同一个入口保证不会漏记。
  *
  * ## 与 [com.tilixibiesi.bili.BiliRateLimit] 的分工
  * 两者**不是**一回事，不能互相替代：
- * - `BiliRateLimit`：全局停摆闸门。连续失败说明可能连匿名都放不出来，此时正确的
+ * - `BiliRateLimit`：全局停摆闸门。连续失败说明可能连游客身份都放不出来，此时正确的
  *   动作是**一个请求都别发**，等窗口过去。
- * - 本类的降级：**只摘 Cookie，不禁请求**。它换来的是一段"匿名也能用"的可用期。
+ * - 本类的降级：**只摘登录 Cookie，不禁请求**。它换来的是一段"游客也能用"的可用期。
  *
- * 所以调用方判定顺序是：带 Cookie 被风控 ⇒ 先降级（还有匿名这条路可走）；
- * 匿名也被风控 ⇒ 才交给全局闸门。见 `BiliRateLimit.markLimited` 的 `cookieUsed` 参数。
+ * 所以调用方判定顺序是：带登录 Cookie 被风控 ⇒ 先降级（还有游客这条路可走）；
+ * 连游客也被风控 ⇒ 才交给全局闸门。见 `BiliRateLimit.markLimited` 的 `cookieUsed` 参数，
+ * 以及 [isLoginIdentity] —— 后者是"这次带的是不是登录身份"的唯一判据。
  *
  * ## 线程约定
- * [get] 会被主线程与 io 线程同时调用，所以窗口走原子量、纯内存判定；
- * 落盘只在 [suspend] / [resume] 时发生，且经由 [AtomicFileWriter] 原子替换。
+ * [get] 会被主线程与 io 线程同时调用，所以窗口与游客身份都走内存判定；
+ * 落盘只在 [suspend] / [resume] / [saveGuest] 时发生，且经由 [AtomicFileWriter] 原子替换。
  */
 object BiliCookieStore {
 
@@ -50,6 +55,12 @@ object BiliCookieStore {
 
     /** 降级窗口的落盘文件名。与 Cookie 本身分开，互不影响对方解析。 */
     private const val SUSPEND_FILE_REL = "$COOKIE_DIR_REL/degrade.txt"
+
+    /** 游客身份（`buvid3`/`buvid4`）的落盘文件名。身份不是凭据，所以与登录 Cookie 分开存。 */
+    private const val GUEST_FILE_REL = "$COOKIE_DIR_REL/guest.txt"
+
+    /** 登录 Cookie 的凭据字段。游客身份（`buvid3`/`buvid4`）不含它，见 [isLoginIdentity]。 */
+    private const val LOGIN_CREDENTIAL = "SESSDATA="
 
     private const val KEY_UNTIL = "until"
     private const val KEY_STEP = "step"
@@ -82,17 +93,32 @@ object BiliCookieStore {
     private fun suspendFile(): File = StoragePaths.resolveWrite(SUSPEND_FILE_REL)
 
     /**
-     * **请求侧**取 Cookie：降级窗口内返回空串，调用方因此以匿名身份发出请求。
+     * **请求侧**取 Cookie：登录身份不可用时自动回退到**游客身份**。
+     *
+     * 三种情形，顺序就是优先级：
+     * 1. 登录 Cookie 可用 → 原样返回（付费/高画质都靠它）；
+     * 2. 登录 Cookie 不可用（降级窗口内 / 磁盘上压根没有）→ 返回游客 Cookie
+     *    （`buvid3`/`buvid4`）。这是本方法的核心：B 站网页端未登录时也不是裸奔，
+     *    缺这份标识的请求才是风控最爱拦的那一类，所以"降级"的终点必须是游客身份，
+     *    而不是空串；
+     * 3. 游客 Cookie 还没取到 → 返回空串，请求退化为匿名，与改造前行为一致。
+     *    取号由 [com.tilixibiesi.bili.BiliGuestCookie.prefetch] 在后台补上。
      *
      * 需要"用户到底有没有登录"的界面（我的页、登录流程）请用 [getRaw]，
      * 否则降级期间会被误判成"未登录"，把已登录的用户显示成掉线。
      */
     fun get(context: Context): String {
-        if (isSuspended()) {
-            AppLog.d(TAG, "Cookie 降级中，本次以匿名身份请求")
-            return ""
+        if (!isSuspended()) {
+            val raw = getRaw(context)
+            if (raw.isNotEmpty()) return raw
         }
-        return getRaw(context)
+        val guest = getGuest()
+        if (guest.isNotEmpty()) {
+            AppLog.d(TAG, "本次以游客身份请求（未登录或登录 Cookie 不可用）")
+            return guest
+        }
+        if (isSuspended()) AppLog.d(TAG, "Cookie 降级中，本次以匿名身份请求")
+        return ""
     }
 
     /** 磁盘上真实的 Cookie，不受降级影响。 */
@@ -141,6 +167,60 @@ object BiliCookieStore {
 
     fun has(context: Context): Boolean = getRaw(context).isNotEmpty()
 
+    /**
+     * 磁盘上有没有**登录** Cookie。只做文件元数据判定（`stat`），不读内容、不需要
+     * [Context]，因此可以在 [com.tilixibiesi.bili.BiliRateLimit.markLimited] 这种
+     * 可能在主线程被调用的路径上使用。
+     *
+     * 用它而不是 `get(context).isNotEmpty()` 判断"这次是不是登录身份"：后者在降级后
+     * 会返回游客 Cookie，非空但不是登录身份。
+     */
+    fun hasLogin(): Boolean = cookieFile().let { it.isFile && it.length() > 0L }
+
+    // ---- 游客身份 ----
+
+    /**
+     * 游客身份（`buvid3`/`buvid4`），没有时返回空串。
+     *
+     * 与 [getRaw] 一样每次读盘，不做内存缓存：文件只有几十字节，而请求路径本来就每发
+     * 一次请求读一次登录 Cookie；缓存反而要多维护一份"换存储根后作废"的逻辑。
+     */
+    fun getGuest(): String {
+        val file = guestFile()
+        if (!file.isFile || file.length() <= 0L) return ""
+        return runCatching { file.readText().trim() }.getOrDefault("")
+    }
+
+    /**
+     * 这串请求 Cookie 代表的是不是**登录身份**。
+     *
+     * 判据是"里面有没有登录凭据 `SESSDATA`"：登录 Cookie 必定含它（[com.tilixibiesi.bili.BiliLoginHelper]
+     * 抽 Cookie 时少了 `SESSDATA`/`bili_jct` 直接判失败），而游客身份只有 `buvid3`/`buvid4`。
+     * 用字段名而不是字段顺序/前缀，是因为 Cookie 的拼接顺序不属于接口契约。
+     *
+     * 为什么必须有这个方法：请求侧现在会带回退得到的游客 Cookie，而游客身份与"匿名"在
+     * 风控语义上是同一类（都能搜、画质都低，被拒时都该走全局闸门）。所以判断"这次失败
+     * 是不是这个登录身份的问题"必须用本方法，不能再拿 `cookie.isNotEmpty()` 当判据 ——
+     * 那会把游客身份误当成登录身份，让 [com.tilixibiesi.bili.BiliRateLimit.markLimited]
+     * 一直走"先摘 Cookie"的分支，全局闸门因此永远不会生效。
+     */
+    fun isLoginIdentity(cookie: String): Boolean = cookie.contains(LOGIN_CREDENTIAL)
+
+    /**
+     * 落盘游客身份。
+     *
+     * 与登录 Cookie **互不影响**：它是游客身份又不是凭据，所以写入不会清降级窗口，
+     * 也不该让 [getRaw] 认为"用户登录了"。空值直接忽略而不是清空 —— 取号失败
+     * （接口挂了/风控）时把上一次拿到的游客身份保留下来更有用。
+     */
+    fun saveGuest(cookie: String) {
+        val value = cookie.trim()
+        if (value.isEmpty()) return
+        AtomicFileWriter.writeText(guestFile(), value)
+    }
+
+    private fun guestFile(): File = StoragePaths.resolveWrite(GUEST_FILE_REL)
+
     // ---- 降级窗口 ----
 
     private fun ttlForStep(step: Long): Long = when {
@@ -151,7 +231,6 @@ object BiliCookieStore {
 
     /**
      * 当前是否处于降级窗口内（纯内存读，可在主线程调用）。
-     *
      * 窗口自然到期时**在这里放行**，但**不把档位归零**：到期只说明"该再试一次了"，
      * 是不是真的恢复了要看这次试的结果。归零会让"递增回退"退化成永远锁 1 分钟——
      * 每次到期都从头开始，档位永远升不上去。归零只发生在"确认恢复"

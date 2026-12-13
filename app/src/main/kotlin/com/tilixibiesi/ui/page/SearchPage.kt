@@ -3,6 +3,7 @@ package com.tilixibiesi.ui.page
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliAuthApi
 import com.tilixibiesi.bili.BiliDownloadManager
+import com.tilixibiesi.bili.BiliGuestCookie
 import com.tilixibiesi.bili.BiliHistoryHelper
 import com.tilixibiesi.bili.BiliLoginHelper
 import com.tilixibiesi.bili.BiliRateLimit
@@ -11,6 +12,7 @@ import com.tilixibiesi.bili.BiliSubtitleHelper
 import com.tilixibiesi.bili.BiliSubtitleTrack
 import com.tilixibiesi.bili.BiliVideoGridAdapter
 import com.tilixibiesi.bili.BiliVideoPlayer
+import com.tilixibiesi.data.BiliCookieStore
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SearchHistoryStore
@@ -844,7 +846,7 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     /**
-     * 带**回退**的搜索：一次请求失败后自动降级重试，而不是直接把空结果甩给界面。
+     * 带**回退**的搜索：一次请求失败后自动换成游客身份重试，而不是把空结果甩给界面。
      *
      * ### 为什么搜索页需要单独一段回退
      * 搜索接口是 B 站风控最敏感的一个（真机实测：cookie 有效时连打 10 次，
@@ -852,26 +854,35 @@ class SearchPage(base: Context) : BasePage(base) {
      * 风控码只把 `isLoadingMore` 复位就 return，界面既没有结果也没有提示，
      * 用户看到的是"转圈然后空白"——只能反复点、越点越糟。
      *
-     * 现在的顺序与播放链路一致（先摘 Cookie，不行再等窗口）：
-     *
-     * 1. 正常带 Cookie 搜一次（[SpUtils.getBiliCookie] 在降级窗口内会自动返回空串，
-     *    所以"降级中"这一步天然就是匿名请求，不需要额外判断）；
-     * 2. 若结果是**风控**或**登录失效**，立刻用**匿名身份**重试一次：
-     *    B 站允许未登录搜索（只是画质更低），这一步通常能直接把结果拿回来；
+     * ### 现在的顺序（登录身份 → 游客身份）
+     * 1. 先用手上最合适的身份搜一次：[SpUtils.getBiliCookie] 已经在登录 Cookie 不可用时
+     *    回退到游客身份，只有游客身份也还没取到时才返回空串（匿名）；
+     * 2. 若结果是**风控**或**登录失效**，就**明确用游客身份**再试一次 —— 第 1 步可能
+     *    带的还是登录 Cookie（登录态被风控连坐的典型情形），而 B 站允许游客搜索；
      * 3. 仍然失败 → 返回最后一次的结果，由界面负责提示（不再静默）。
      *
+     * 第 2 步是"登陆饼干不可用时回退到游客饼干"这条需求的落点：取号走
+     * [BiliGuestCookie.ensure]（会阻塞，本方法本来就在 io 线程），取不到就退化成匿名。
+     *
      * 注意第 2 步**不**去碰 Cookie 的降级窗口（`BiliCookieStore`）：是否降级由
-     * `BiliRateLimit.noteBusinessCode` / `noteHttpRateLimit` 根据"这次带没带 Cookie"
-     * 统一决定，这里只负责"多给一次机会"。两处都改会互相覆盖。
+     * `BiliRateLimit.noteBusinessCode` / `noteHttpRateLimit` 根据"这次是不是登录身份"
+     * 统一决定，这里只负责"换一种身份再给一次机会"。两处都改会互相覆盖。
      *
      * @return 最后一次请求的结果；调用方只关心它的 errorCode 与内容。
      */
     private fun searchWithFallback(page: Int): BiliSearchHelper.SearchResult {
         val cookie = biliCookie()
         val first = BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie)
-        if (!needsAnonRetry(first.errorCode, cookie)) return first
-        AppLog.d(TAG, "搜索失败(code=${first.errorCode})，改用匿名身份重试")
-        return BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie = "")
+        if (!needsGuestRetry(first.errorCode, cookie)) return first
+        // 走游客身份：已落盘就直接读，否则后台取一次号（本方法在 io 线程）。
+        val guest = BiliGuestCookie.ensure()
+        if (guest.isEmpty()) {
+            // 取号失败：退回匿名，至少不要因为"没身份"直接放弃。
+            AppLog.d(TAG, "搜索失败(code=${first.errorCode})，游客 Cookie 取号失败，改用匿名重试")
+            return BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie = "")
+        }
+        AppLog.d(TAG, "搜索失败(code=${first.errorCode})，改用游客身份重试")
+        return BiliSearchHelper.searchVideosPage(currentKeyword, page, guest)
     }
 
     /**
@@ -895,14 +906,15 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     /**
-     * 这次失败值不值得用匿名身份重试。
+     * 这次失败值不值得换成游客身份重试。
      *
      * 两个条件都要满足：
      * - 失败原因必须指向**这个身份**（[BiliAuthApi.isIdentityRelatedFailure]）；
-     * - 这次请求**确实带了** Cookie —— 本来就是匿名还失败，重试只会白打一次。
+     * - 这次请求**带的不是游客身份**（[BiliCookieStore.isLoginIdentity]）——
+     *   已经是游客身份（或退化成匿名）还失败，重试只会白打一次。
      */
-    private fun needsAnonRetry(errorCode: Int, cookie: String): Boolean =
-        cookie.isNotEmpty() && BiliAuthApi.isIdentityRelatedFailure(errorCode)
+    private fun needsGuestRetry(errorCode: Int, cookie: String): Boolean =
+        BiliCookieStore.isLoginIdentity(cookie) && BiliAuthApi.isIdentityRelatedFailure(errorCode)
 
     /** 屏蔽词缓存：翻页时每页都会过滤一次，不能每次都读盘。 */
     private var blockedWordsCache: Set<String>? = null

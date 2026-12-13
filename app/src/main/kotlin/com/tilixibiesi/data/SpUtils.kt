@@ -241,10 +241,14 @@ object SpUtils {
     }
 
     /**
-     * **请求侧** Cookie：不可用期间返回空串，让调用方以匿名身份发请求。
+     * **请求侧** Cookie：登录身份不可用时会自动回退到游客身份（`buvid3`/`buvid4`），
+     * 只有连游客身份都还没取到时才返回空串（匿名）。
      *
-     * 绝大多数 B 站接口都该用这个——它自带"Cookie 失效就临时降级"的回退语义，
+     * 绝大多数 B 站接口都该用这个——它自带"登录 Cookie 失效就临时降级"的回退语义，
      * 不需要调用点自己判断。见 [BiliCookieStore.get]。
+     *
+     * 注意返回非空**不等于**"用户已登录"：判断"这次是不是登录身份"请用
+     * [BiliCookieStore.isLoginIdentity]。
      */
     fun getBiliCookie(context: Context): String = BiliCookieStore.get(context)
 

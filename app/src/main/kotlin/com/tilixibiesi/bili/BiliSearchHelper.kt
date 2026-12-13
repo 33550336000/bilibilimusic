@@ -1,4 +1,5 @@
 package com.tilixibiesi.bili
+import com.tilixibiesi.data.BiliCookieStore
 import com.tilixibiesi.model.BiliVideo
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
@@ -86,7 +87,7 @@ object BiliSearchHelper {
             val cid = obj.optJSONObject("data")?.optLong("cid", 0L) ?: 0L
             if (cid <= 0L) null else cid.also { cidCache.put(bvid, it) }
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("获取 cid", e, cookie.isNotEmpty())
+            noteHttpFailure("获取 cid", e, cookie)
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "获取 cid 失败: ${e.message}")
@@ -173,13 +174,21 @@ object BiliSearchHelper {
 
     private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
+    /**
+     * @param cookie 这次请求实际带出去的 Cookie。判据必须是
+     *   [com.tilixibiesi.data.BiliCookieStore.isLoginIdentity]：降级之后带的是**游客**身份，
+     *   拿 `cookie.isNotEmpty()` 当"带了登录 Cookie"会让每次失败都继续走"先降级"分支，
+     *   全局闸门永远不生效。
+     */
     private fun noteHttpFailure(
         name: String,
         e: HttpUtils.HttpStatusException,
-        cookieSent: Boolean
+        cookie: String
     ): Boolean {
         if (e.isRateLimited) {
-            BiliRateLimit.noteHttpRateLimit(wasCookieSent = cookieSent)
+            BiliRateLimit.noteHttpRateLimit(
+                wasCookieSent = BiliCookieStore.isLoginIdentity(cookie)
+            )
             AppLog.d(TAG, "$name 被风控（HTTP ${e.code}）")
             return true
         }
@@ -234,7 +243,7 @@ object BiliSearchHelper {
             }
             SearchResult(list, page < numPages, 0)
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("搜索", e, cookie.isNotEmpty())
+            noteHttpFailure("搜索", e, cookie)
             SearchResult(emptyList(), false, if (e.isRateLimited) BiliAuthApi.CODE_RATE_LIMITED else -1)
         } catch (e: Exception) {
             AppLog.d(TAG, "搜索请求失败: ${e.message}")
@@ -265,7 +274,7 @@ object BiliSearchHelper {
                     ?.takeIf { it.isNotEmpty() }
             )
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("视频详情", e, cookie.isNotEmpty())
+            noteHttpFailure("视频详情", e, cookie)
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "解析视频详情失败: ${e.message}")
@@ -325,7 +334,7 @@ object BiliSearchHelper {
             }
             PlayUrlResult(videoQualities, audioQualities)
         } catch (e: HttpUtils.HttpStatusException) {
-            noteHttpFailure("播放地址", e, cookie.isNotEmpty())
+            noteHttpFailure("播放地址", e, cookie)
             null
         } catch (e: Exception) {
             AppLog.d(TAG, "解析播放地址失败: ${e.message}")
