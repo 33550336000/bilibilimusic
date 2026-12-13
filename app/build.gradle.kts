@@ -1,3 +1,7 @@
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
 plugins {
     id("com.android.application")
 }
@@ -16,13 +20,18 @@ plugins {
  * 注意：项目开了 configuration cache，同一份配置被复用会沿用首次生成的戳；
  * 本地构建本就被 AGENTS.md 禁止，真正的构建都在 CI，那里每次都用 `-P` 显式注入，
  * 不受这个回退路径影响。
+ *
+ * 为什么必须用 import 而不是写全限定名：Kotlin DSL 脚本里 `java` 会被解析成
+ * JavaPluginExtension（应用了 Java 生态插件后的隐式接收者），从而遮蔽 `java` 包，
+ * `java.time.*` 会报 "Unresolved reference 'time' on receiver of type
+ * 'JavaPluginExtension'"。这条曾在 CI 上真实踩过（lint 步骤因脚本编译失败而中断）。
  */
 val buildVersionName: String =
     providers.gradleProperty("versionName").orNull
-        ?: java.time.format.DateTimeFormatter
+        ?: DateTimeFormatter
             .ofPattern("yyyyMMdd-HHmmss")
-            .withZone(java.time.ZoneId.of("Asia/Shanghai"))
-            .format(java.time.Instant.now())
+            .withZone(ZoneId.of("Asia/Shanghai"))
+            .format(Instant.now())
 
 android {
     namespace = "com.tilixibiesi"
