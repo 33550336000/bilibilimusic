@@ -37,6 +37,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # 生成 versionName 并贯穿「写进 APK」与「取作文件名」两处。
+      # 与 build-release.yml 同一套语义：文件名后缀取自包内真实 versionName，
+      # 不再另行 `date` 现算，避免版本名与文件名漂移。
+      - name: Compute build version
+        id: version
+        run: |
+          STAMP="$(TZ="${BUILD_TZ}" date +%Y%m%d-%H%M%S)"
+          echo "versionName=${STAMP}" >> "$GITHUB_OUTPUT"
+          echo "BUILD_VERSION_NAME=${STAMP}" >> "$GITHUB_ENV"
+          echo "Build versionName: ${STAMP}"
+
       - name: Set up JDK 26
         uses: actions/setup-java@v6
         with:
@@ -197,8 +208,9 @@ jobs:
           fi
 
       - name: Assemble debug
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace -PversionName="$BUILD_VERSION_NAME"
 
+      # 文件名后缀取自包里真实的 versionName（aapt2 回读），与 build-release.yml 一致。
       - name: Locate and rename APK
         id: apk
         run: |
@@ -209,13 +221,28 @@ jobs:
             ls -R "$SRC_DIR" || true
             exit 1
           fi
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          AAPT2="${SDK_ROOT}/build-tools/37.0.0/aapt2"
+          PKG_LINE="$("$AAPT2" dump badging "$SRC" | grep -m1 '^package:')"
+          # 按字段精确匹配 versionName=，不用 `s/.*versionName=.../`：
+          # 同一行里还有 platformBuildVersionName=，虽然首字母大写侥幸不冲突，
+          # 但依赖这种大小写巧合太脆，改成逐字段比对。
+          VERSION_NAME="$(printf '%s\n' "$PKG_LINE" | tr ' ' '\n' \
+            | sed -n "s/^versionName='\([^']*\)'$/\1/p" | head -n1)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::无法从 APK 读取 versionName，实际 package 行：$PKG_LINE"
+            exit 1
+          fi
+          echo "APK 内 versionName: ${VERSION_NAME}"
+
           BRANCH="${GITHUB_REF_NAME//\//-}"
-          STAMP="$(TZ="${BUILD_TZ}" date +%Y%m%d-%H%M%S)"
-          NAME="debug-${BRANCH}-${STAMP}.apk"
+          NAME="debug-${BRANCH}-${VERSION_NAME}.apk"
           cp "$SRC" "$NAME"
           {
             echo "name=$NAME"
             echo "path=$PWD/$NAME"
+            echo "versionName=$VERSION_NAME"
           } >> "$GITHUB_OUTPUT"
           echo "Built: $NAME ($(stat -c%s "$NAME") bytes)"
 

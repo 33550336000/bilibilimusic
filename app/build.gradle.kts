@@ -2,6 +2,28 @@ plugins {
     id("com.android.application")
 }
 
+/*
+ * versionName 的单一真值源：构建时间戳。
+ *
+ * CI（build-release.yml / ci.yml）在打包前算出时间戳，用 `-PversionName=<stamp>` 注入，
+ * 随后 APK 落盘的文件名后缀**从产物的 versionName 读回**，而不是再算一次时间。
+ * 这样版本名与文件名不可能漂移——同一份 APK 里显示的版本，就是它文件名里的那串数字。
+ *
+ * 时间戳格式 `yyyyMMdd-HHmmss`（Asia/Shanghai）与既有的 `app_Releases-<stamp>.apk`
+ * 命名完全一致，所以换成"取 versionName"后文件名形态不变。
+ *
+ * 未注入时（本地手动 `./gradlew`）在配置阶段现场生成一个，保证本地包也带上时间。
+ * 注意：项目开了 configuration cache，同一份配置被复用会沿用首次生成的戳；
+ * 本地构建本就被 AGENTS.md 禁止，真正的构建都在 CI，那里每次都用 `-P` 显式注入，
+ * 不受这个回退路径影响。
+ */
+val buildVersionName: String =
+    providers.gradleProperty("versionName").orNull
+        ?: java.time.format.DateTimeFormatter
+            .ofPattern("yyyyMMdd-HHmmss")
+            .withZone(java.time.ZoneId.of("Asia/Shanghai"))
+            .format(java.time.Instant.now())
+
 android {
     namespace = "com.tilixibiesi"
     compileSdk = 37
@@ -12,7 +34,7 @@ android {
         minSdk = 30
         targetSdk = 37
         versionCode = 13
-        versionName = "33550336"
+        versionName = buildVersionName
     }
 
     kotlin {
