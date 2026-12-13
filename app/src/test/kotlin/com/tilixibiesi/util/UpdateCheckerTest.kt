@@ -1,0 +1,111 @@
+package com.tilixibiesi.util
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * [UpdateChecker] 的版本比对与资产挑选测试。
+ *
+ * ### 为什么值得测
+ * 这类逻辑的失败方式是**完全静默**的：挑错了资产，用户就是永远收不到更新提示，
+ * 界面上没有任何异常、日志里也不会报错。等发现问题时，用户已经在用几个月前的包了。
+ *
+ * 最容易写错的三处：
+ * 1. 时间戳定长格式下"字典序 == 时序"，一旦按数字或长度比较就会错；
+ * 2. 一个 Release 下堆着多个 APK 且顺序不保证，取第一个必然拿到旧的；
+ * 3. 老版本 versionName（`33550336`）与时间戳不可比，若判成"没有更新"，
+ *    老用户会被永久困住。
+ */
+class UpdateCheckerTest {
+
+    private fun release(vararg assets: Pair<String, String>): String {
+        val arr = assets.joinToString(",") { (name, url) ->
+            """{"name":"$name","browser_download_url":"$url","size":100}"""
+        }
+        return """{"tag_name":"V16","assets":[$arr]}"""
+    }
+
+    @Test
+    fun `更新版本判定：时间戳更大即更新`() {
+        assertTrue(UpdateChecker.isNewer("20261213-232325", "20261213-225916"))
+        assertFalse(UpdateChecker.isNewer("20261213-225916", "20261213-232325"))
+        assertFalse(UpdateChecker.isNewer("20261213-225916", "20261213-225916"))
+    }
+
+    @Test
+    fun `更新版本判定：跨日、跨时也要正确`() {
+        // 定长格式下字典序与时序一致，这两组是"按字符串比"最容易暴露问题的边界
+        assertTrue(UpdateChecker.isNewer("20261214-000001", "20261213-235959"))
+        assertTrue(UpdateChecker.isNewer("20261213-090000", "20261212-235959"))
+        assertFalse(UpdateChecker.isNewer("20261212-235959", "20261213-090000"))
+    }
+
+    @Test
+    fun `旧版本名与时间戳不可比时，保守认为有更新`() {
+        // 老版本 versionName 是 33550336，不能因为"解析不出时间戳"就永远不更新
+        assertTrue(UpdateChecker.isNewer("20261213-232325", "33550336"))
+        // 但候选本身没有时间戳时不该当成新版本
+        assertFalse(UpdateChecker.isNewer("33550336", "20261213-232325"))
+    }
+
+    @Test
+    fun `空版本名不产生更新`() {
+        assertFalse(UpdateChecker.isNewer("", "20261213-225916"))
+        // 本机读不到版本名时宁可提示更新，也不要静默
+        assertTrue(UpdateChecker.isNewer("20261213-232325", ""))
+    }
+
+    @Test
+    fun `从多个资产里挑时间戳最大的，而不是第一个`() {
+        val json = release(
+            "app_Releases-20261213-093603.apk" to "https://example.com/a.apk",
+            "app_Releases-20261213-232325.apk" to "https://example.com/c.apk",
+            "app_Releases-20261213-225916.apk" to "https://example.com/b.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000")
+        assertEquals("20261213-232325", picked?.stamp)
+        assertEquals("https://example.com/c.apk", picked?.url)
+    }
+
+    @Test
+    fun `已是最新时返回 null`() {
+        val json = release(
+            "app_Releases-20261213-225916.apk" to "https://example.com/a.apk"
+        )
+        assertNull(UpdateChecker.pickLatest(json, "20261213-232325"))
+    }
+
+    @Test
+    fun `忽略非 apk 资产与缺少下载地址的条目`() {
+        val json = """{"assets":[
+            {"name":"notes.txt","browser_download_url":"https://example.com/n.txt"},
+            {"name":"app_Releases-20261213-232325.apk","browser_download_url":""},
+            {"name":"app_Releases-20261213-232325.apk","browser_download_url":"https://example.com/ok.apk"}
+        ]}"""
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000")
+        assertEquals("https://example.com/ok.apk", picked?.url)
+    }
+
+    @Test
+    fun `没有 assets 字段或为空时返回 null`() {
+        assertNull(UpdateChecker.pickLatest("""{"tag_name":"V16"}""", "20261213-000000"))
+        assertNull(UpdateChecker.pickLatest("""{"assets":[]}""", "20261213-000000"))
+    }
+
+    @Test
+    fun `镜像地址拼接幂等`() {
+        val raw = "https://github.com/x/y/releases/download/V16/a.apk"
+        val mirrored = UpdateChecker.mirrorUrl(raw)
+        assertEquals(UpdateChecker.MIRROR_PREFIX + raw, mirrored)
+        // 已经是镜像地址时不应再拼一层
+        assertEquals(mirrored, UpdateChecker.mirrorUrl(mirrored))
+    }
+
+    @Test
+    fun `检查间隔是三小时`() {
+        assertEquals(3L * 60 * 60 * 1000, UpdateChecker.CHECK_INTERVAL_MS)
+    }
+}

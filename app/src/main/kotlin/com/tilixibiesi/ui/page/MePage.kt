@@ -10,11 +10,13 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
+import com.tilixibiesi.util.ApkInstaller
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
+import com.tilixibiesi.util.UpdateChecker
 
 import android.app.AlertDialog
 import android.content.Context
@@ -54,7 +56,8 @@ class MePage(base: Context) : BasePage(base) {
         val CARD_IDS = intArrayOf(
             R.id.card_me_profile,
             R.id.card_me_status,
-            R.id.card_me_actions
+            R.id.card_me_actions,
+            R.id.card_me_update
         )
     }
 
@@ -67,6 +70,19 @@ class MePage(base: Context) : BasePage(base) {
     private var btnLogin: Button? = null
     private var btnLogout: Button? = null
     private var btnMainSource: Button? = null
+    private var btnAutoCheckUpdate: Button? = null
+
+    /** 已在后台查过一次更新，避免同一次页面存活期内重复请求。 */
+    private var updateCheckStarted = false
+
+    /** 正在检查/下载中，防止用户连点导致并发下载。 */
+    private var updateBusy = false
+
+    /** 已下载好、等待用户装上的 APK。 */
+    private var pendingApk: java.io.File? = null
+
+    /** 授权引导弹窗是否已经弹过，避免用户拒绝后每次 resume 反复弹。 */
+    private var installPromptShown = false
 
     private var statusChecked = false
     private var statusLoading = false
@@ -100,6 +116,11 @@ class MePage(base: Context) : BasePage(base) {
         updateMainSourceLabel()
         btnMainSource?.setOnClickListener { showMainSourceDialog() }
 
+        findViewById<Button>(R.id.btn_me_check_update)?.setOnClickListener { onManualCheckUpdate() }
+        btnAutoCheckUpdate = findViewById(R.id.btn_me_auto_check_update)
+        btnAutoCheckUpdate?.setOnClickListener { onAutoCheckUpdateClicked() }
+        bindAutoCheckUpdateLabel()
+
         applyCardGlass()
         if (SpUtils.getRawBiliCookie(this).isEmpty()) {
             renderLoggedOut()
@@ -130,6 +151,14 @@ class MePage(base: Context) : BasePage(base) {
 
     override fun onResume() {
         refreshAccount(force = false)
+        // 从「安装未知应用」设置页返回时没有 result 回调（那是 Settings 的入口），
+        // 只能在 resumed 时重新判定权限。加 installPromptShown 守卫：用户若在设置页
+        // 拒绝授权，这里每次 resume 都会再弹一次同一个对话框，变成甩不掉的弹窗。
+        if (pendingApk != null && !installPromptShown) {
+            post { if (pageView != null) continueInstall() }
+        } else if (pendingApk == null) {
+            autoCheckUpdateIfDue()
+        }
     }
 
     private fun refreshAccount(force: Boolean) {
@@ -440,6 +469,239 @@ class MePage(base: Context) : BasePage(base) {
                     )
                 }
                 .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 检查更新
+    // ------------------------------------------------------------------
+
+    /**
+     * 手动「检查更新」：只询问是否现在查，不做任何设置变更。
+     *
+     * 与 [onAutoCheckUpdateClicked] 刻意分开：一个按钮一件事。
+     * 之前把"切开关"和"检查"挤在同一个按钮上，用户点「检查更新」却弹出开关对话框，
+     * 想要立刻检查反而找不到入口。
+     */
+    private fun onManualCheckUpdate() {
+        if (updateBusy) {
+            ToastUtils.show(this, LanguageUtils.getString(this, R.string.update_checking))
+            return
+        }
+        DialogHelper.createStyledDialog(
+            activity,
+            AlertDialog.Builder(this)
+                .setTitle(LanguageUtils.getString(this, R.string.dialog_title_manual_check_update))
+                .setMessage(LanguageUtils.getString(this, R.string.dialog_msg_manual_check_update))
+                .setPositiveButton(LanguageUtils.getString(this, R.string.btn_ok)) { _, _ ->
+                    // 手动检查也算一次检查，刷新时间戳，避免紧接着的自动检查重复打接口
+                    SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
+                    updateCheckStarted = true
+                    checkUpdate(showNoUpdateToast = true)
+                }
+                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
+        )
+    }
+
+    /**
+     * 「自动检查更新」：切换开关，并同步按钮文本让状态一眼可见。
+     *
+     * 需求原文是"点击后询问是否关闭，再次点击询问是否开启"，因此这里只切开关；
+     * 真正去查是 [onManualCheckUpdate] 的事。
+     */
+    private fun onAutoCheckUpdateClicked() {
+        val enabled = SpUtils.isAutoCheckUpdateEnabled(this)
+        DialogHelper.createStyledDialog(
+            activity,
+            AlertDialog.Builder(this)
+                .setTitle(
+                    LanguageUtils.getString(
+                        this,
+                        R.string.dialog_title_auto_check_update,
+                        LanguageUtils.getString(
+                            this,
+                            if (enabled) R.string.update_switch_on else R.string.update_switch_off
+                        )
+                    )
+                )
+                .setMessage(
+                    LanguageUtils.getString(
+                        this,
+                        if (enabled) R.string.dialog_msg_check_update_disable
+                        else R.string.dialog_msg_check_update_enable
+                    )
+                )
+                .setPositiveButton(LanguageUtils.getString(this, R.string.btn_ok)) { _, _ ->
+                    val target = !enabled
+                    SpUtils.setAutoCheckUpdateEnabled(this, target)
+                    bindAutoCheckUpdateLabel()
+                    ToastUtils.show(
+                        this,
+                        LanguageUtils.getString(
+                            this,
+                            if (target) R.string.toast_check_update_enabled
+                            else R.string.toast_check_update_disabled
+                        )
+                    )
+                    // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
+                    if (target) autoCheckUpdateIfDue(force = true)
+                }
+                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
+        )
+    }
+
+    /** 把开关状态体现在按钮文本上，不必点开对话框才知道当前是开还是关。 */
+    private fun bindAutoCheckUpdateLabel() {
+        val btn = btnAutoCheckUpdate ?: return
+        btn.text = LanguageUtils.getString(
+            this,
+            R.string.btn_auto_check_update_format,
+            LanguageUtils.getString(
+                this,
+                if (SpUtils.isAutoCheckUpdateEnabled(this)) R.string.update_switch_on
+                else R.string.update_switch_off
+            )
+        )
+    }
+
+    /**
+     * 启动时按 3 小时间隔检查更新。
+     *
+     * @param force 忽略时间间隔（刚打开开关时用）
+     *
+     * 记账时间点在**发起请求之前**：否则网络失败时时间戳不前进，
+     * 每次进页面都会重新打 GitHub API，反而更容易被限流。
+     */
+    private fun autoCheckUpdateIfDue(force: Boolean = false) {
+        if (!SpUtils.isAutoCheckUpdateEnabled(this)) return
+        if (updateCheckStarted && !force) return
+        if (updateBusy) return
+        val last = SpUtils.getLastUpdateCheckAt(this)
+        if (!force && System.currentTimeMillis() - last < UpdateChecker.CHECK_INTERVAL_MS) return
+
+        updateCheckStarted = true
+        SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
+        checkUpdate(showNoUpdateToast = false)
+    }
+
+    /**
+     * 查询并提示更新。
+     *
+     * @param showNoUpdateToast 手动检查时给"已是最新"的正反馈；自动检查时静默，
+     *   否则每次启动都可能弹一条没有信息量的 toast。
+     */
+    private fun checkUpdate(showNoUpdateToast: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        val current = UpdateChecker.currentVersionName(this)
+
+        AppExecutors.io.execute {
+            val result = runCatching { UpdateChecker.fetchLatest(current) }
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                updateBusy = false
+                result.onSuccess { update ->
+                    if (update == null) {
+                        if (showNoUpdateToast) {
+                            ToastUtils.show(
+                                this,
+                                LanguageUtils.getString(this, R.string.update_none)
+                            )
+                        }
+                    } else {
+                        showUpdateFoundDialog(update, current)
+                    }
+                }.onFailure { e ->
+                    AppLog.d(TAG, "检查更新失败: ${e.message}")
+                    if (showNoUpdateToast) {
+                        ToastUtils.show(
+                            this,
+                            LanguageUtils.getString(this, R.string.update_failed)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showUpdateFoundDialog(update: UpdateChecker.Update, current: String) {
+        DialogHelper.createStyledDialog(
+            activity,
+            AlertDialog.Builder(this)
+                .setTitle(LanguageUtils.getString(this, R.string.dialog_title_update_found))
+                .setMessage(
+                    LanguageUtils.getString(
+                        this,
+                        R.string.dialog_msg_update_found,
+                        update.stamp,
+                        current.ifEmpty { "-" }
+                    )
+                )
+                .setPositiveButton(LanguageUtils.getString(this, R.string.btn_update_download_install)) { _, _ ->
+                    downloadAndInstall(update)
+                }
+                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
+        )
+    }
+
+    /** 下载（走国内镜像）→ 有安装权限就装，没有就引导授权，回来再装。 */
+    private fun downloadAndInstall(update: UpdateChecker.Update) {
+        if (updateBusy) return
+        updateBusy = true
+        ToastUtils.show(this, LanguageUtils.getString(this, R.string.update_downloading))
+
+        AppExecutors.io.execute {
+            val result = runCatching { UpdateChecker.download(update) }
+            runOnUiThread {
+                if (pageView == null) return@runOnUiThread
+                updateBusy = false
+                result.onSuccess { apk ->
+                    pendingApk = apk
+                    // 新下载的包要重新走一次授权引导（上一轮用户点过取消不影响这一轮）
+                    installPromptShown = false
+                    continueInstall()
+                }.onFailure { e ->
+                    AppLog.d(TAG, "下载更新失败: ${e.message}")
+                    ToastUtils.show(
+                        this,
+                        LanguageUtils.getString(this, R.string.update_download_failed)
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 有安装权限就直接拉起安装器；没有就弹窗引导去设置。
+     *
+     * 从设置页返回本页时 [onResume] 会再次调用它，所以用户授权完不必再点一次。
+     */
+    private fun continueInstall() {
+        val apk = pendingApk ?: return
+        if (ApkInstaller.canInstall(this)) {
+            val ok = ApkInstaller.install(this, apk)
+            if (ok) {
+                pendingApk = null
+            } else {
+                ToastUtils.show(
+                    this,
+                    LanguageUtils.getString(this, R.string.update_install_failed)
+                )
+            }
+            return
+        }
+        DialogHelper.createStyledDialog(
+            activity,
+            AlertDialog.Builder(this)
+                .setTitle(LanguageUtils.getString(this, R.string.dialog_title_install_permission))
+                .setMessage(LanguageUtils.getString(this, R.string.dialog_msg_install_permission))
+                .setPositiveButton(LanguageUtils.getString(this, R.string.perm_go_settings)) { _, _ ->
+                    ApkInstaller.openInstallSettings(this)
+                }
+                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel)) { _, _ ->
+                    // 用户明确拒绝：记下来，别在每次 resume 时重弹同一个对话框
+                    installPromptShown = true
+                }
         )
     }
 

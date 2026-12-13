@@ -51,6 +51,8 @@ object SpUtils {
     private const val KEY_MAIN_ADD_BUTTON_VISIBLE = "main_add_button_visible"
     private const val KEY_MAIN_DELETE_BUTTON_VISIBLE = "main_delete_button_visible"
     private const val KEY_MAIN_SOURCE_BILI_ZONE = "main_source_bili_zone"
+    private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+    private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
 
     private const val KEY_APP_ORIENTATION = "app_orientation"
     private const val KEY_COLLAPSED_SECTIONS = "collapsed_sections"
@@ -151,6 +153,27 @@ object SpUtils {
 
     fun setMainSourceBiliZone(context: Context, biliZone: Boolean) {
         getSp(context).edit().putBoolean(KEY_MAIN_SOURCE_BILI_ZONE, biliZone).apply()
+    }
+
+    /** 「我的」页最下方的检查更新开关，默认开启。 */
+    fun isAutoCheckUpdateEnabled(context: Context): Boolean =
+        getSp(context).getBoolean(KEY_AUTO_CHECK_UPDATE, true)
+
+    fun setAutoCheckUpdateEnabled(context: Context, enabled: Boolean) {
+        getSp(context).edit().putBoolean(KEY_AUTO_CHECK_UPDATE, enabled).apply()
+    }
+
+    /**
+     * 上次检查更新的时间戳（毫秒）。
+     *
+     * 用"上次检查时间"而不是"上次弹窗时间"：检查失败也得记账，
+     * 否则网络不通时每次打开应用都会重新请求一遍 GitHub。
+     */
+    fun getLastUpdateCheckAt(context: Context): Long =
+        getSp(context).getLong(KEY_LAST_UPDATE_CHECK_AT, 0L)
+
+    fun setLastUpdateCheckAt(context: Context, at: Long) {
+        getSp(context).edit().putLong(KEY_LAST_UPDATE_CHECK_AT, at).apply()
     }
 
     const val APP_ORIENTATION_FOLLOW_SYSTEM = 0

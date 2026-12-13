@@ -101,5 +101,14 @@
             android:authorities="${applicationId}.logfiles"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- 自更新 APK 交给系统安装器：必须用 content:// + 临时读授权，
+             file:// 在 targetSdk>=24 会抛 FileUriExposedException。
+             项目无 androidx，故自实现而非 FileProvider。 -->
+        <provider
+            android:name="com.tilixibiesi.util.ApkFileProvider"
+            android:authorities="${applicationId}.apkfiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -1,0 +1,168 @@
+package com.tilixibiesi.util
+
+import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.network.HttpUtils
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+import android.content.Context
+import android.content.pm.PackageManager
+
+import java.io.File
+
+/**
+ * 应用自更新：查询 GitHub Release 的 APK 列表，与本机 versionName 比对。
+ *
+ * ## 为什么版本比较是"字符串时间戳比较"而不是语义化版本
+ * 本项目的 versionName 自 20261213 起就是构建时间戳 `yyyyMMdd-HHmmss`（见
+ * `app/build.gradle.kts`），文件名后缀也取自它。所以"谁更新"等价于"谁的时间戳更大"，
+ * 定长且字典序与时序一致的格式让比较退化成字符串比较，不需要解析。
+ *
+ * 更早的版本 versionName 是 `33550336` 这类固定数字，与时间戳无法比较——那种情况下
+ * 一律认为"有更新"，让用户升到新格式，避免因为比较不了而永远收不到更新。
+ *
+ * ## 为什么取 assets 里时间戳最大的，而不是 latest release 的某一个
+ * 一个 Release 下会累积多个 APK（CI 每推一次 main 就传一个，保留最近 KEEP_ASSETS 个）。
+ * 资产顺序由 API 决定、不保证有序，所以必须自己挑最大时间戳，不能取第一个。
+ *
+ * ## 网络
+ * 只用 [HttpUtils.get]（无第三方依赖）。GitHub API 对匿名请求限流较严，
+ * 因此调用方必须遵守 [CHECK_INTERVAL_MS] 的节流，不要每次启动都问。
+ */
+object UpdateChecker {
+
+    private const val TAG = "UpdateChecker"
+
+    /** 发布页 API。匿名可读，无需 token。 */
+    private const val RELEASE_API =
+        "https://api.github.com/repos/33550336000/bilibilimusic/releases/latest"
+
+    /**
+     * 国内镜像前缀。GitHub 直连在部分网络下不可用，
+     * 下载走 `https://cdn.gh-proxy.org/<原始URL>` 这种前缀拼接形式。
+     */
+    const val MIRROR_PREFIX = "https://cdn.gh-proxy.org/"
+
+    /** 检查间隔：3 小时。 */
+    const val CHECK_INTERVAL_MS = 3L * 60 * 60 * 1000
+
+    internal val STAMP_PATTERN = Regex("(\\d{8}-\\d{6})")
+
+    /** 一个可下载的新版本。[stamp] 即 versionName，[url] 是**原始** GitHub 地址。 */
+    data class Update(
+        val stamp: String,
+        val url: String,
+        val sizeBytes: Long
+    )
+
+    /** 下载到本地后的 APK 目录。 */
+    fun downloadDir(): File = AppPaths.updateDir()
+
+    /**
+     * 本机 versionName。
+     *
+     * 必须走 PackageManager 而不是 BuildConfig：本项目 `buildConfig = false`，
+     * 没有生成 BuildConfig 类。
+     */
+    fun currentVersionName(context: Context): String = try {
+        context.packageManager
+            .getPackageInfo(context.packageName, 0)
+            .versionName
+            .orEmpty()
+    } catch (e: PackageManager.NameNotFoundException) {
+        AppLog.d(TAG, "读取 versionName 失败: ${e.message}")
+        ""
+    }
+
+    /**
+     * 判定 [candidate] 是否比 [current] 新。
+     *
+     * 两边都是时间戳时按字符串比较（定长格式下等价于时间先后）。
+     * 候选没有时间戳时一律不算更新——发布资产名里必然带时间戳（CI 生成），
+     * 解析不出来说明那是个异常/历史资产，不该推给用户。
+     *
+     * 反过来，**本机**版本名没有时间戳（老版本 `33550336`）时，只要候选有时间戳
+     * 就认为可升级：否则老用户会被永久困在旧版本上，永远收不到更新。
+     */
+    fun isNewer(candidate: String, current: String): Boolean {
+        val a = STAMP_PATTERN.find(candidate)?.value ?: return false
+        val b = STAMP_PATTERN.find(current)?.value ?: return true
+        return a > b
+    }
+
+    /**
+     * 从 Release JSON 里挑出比 [currentVersionName] 更新的最大版本。
+     *
+     * 抽成独立函数（不直接发网络请求）是为了能纯 JVM 单测：
+     * 资产挑选取错是典型的"静默失效"——用户永远收不到更新，却没有任何报错。
+     */
+    fun pickLatest(json: String, currentVersionName: String): Update? {
+        val assets = JSONObject(json).optJSONArray("assets") ?: JSONArray()
+        var best: Update? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name")
+            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            val url = asset.optString("browser_download_url")
+            if (url.isEmpty()) continue
+            // 文件名形如 app_Releases-20261213-232325.apk，取其中的时间戳做版本
+            val stamp = STAMP_PATTERN.find(name)?.value ?: continue
+            if (!isNewer(stamp, currentVersionName)) continue
+            if (best == null || stamp > best.stamp) {
+                best = Update(stamp, url, asset.optLong("size", 0L))
+            }
+        }
+        return best
+    }
+
+    /**
+     * 同步查询最新版本。**调用方负责放到 [AppExecutors.io]**。
+     *
+     * @return 有更新时返回它；已是最新返回 null；网络/解析失败抛异常由调用方降级。
+     */
+    fun fetchLatest(currentVersionName: String): Update? {
+        val body = HttpUtils.get(
+            RELEASE_API,
+            mapOf(
+                "Accept" to "application/vnd.github+json",
+                "X-GitHub-Api-Version" to "2022-11-28"
+            ),
+            connectTimeout = 15000,
+            readTimeout = 15000
+        )
+        return pickLatest(body, currentVersionName)
+    }
+
+    /** 把原始 GitHub 下载地址转成国内镜像地址。 */
+    fun mirrorUrl(url: String): String =
+        if (url.startsWith(MIRROR_PREFIX)) url else MIRROR_PREFIX + url
+
+    /**
+     * 下载 APK 到 [downloadDir]，返回本地文件。**调用方负责放到 [AppExecutors.io]**。
+     *
+     * 先写 `.tmp` 再改名：下载中断时不会留下一个"看起来完整"的半截 APK，
+     * 否则系统安装器会报"解析软件包出错"，用户完全无法理解发生了什么。
+     *
+     * 已存在同版本的完整文件就直接复用，避免用户重试时白下载一遍。
+     */
+    fun download(update: Update): File {
+        val dir = downloadDir()
+        dir.mkdirs()
+        val target = File(dir, "update-${update.stamp}.apk")
+        if (target.exists() && target.length() > 0) return target
+
+        val tmp = File(dir, target.name + ".tmp")
+        val bytes = HttpUtils.getBytes(
+            mirrorUrl(update.url),
+            connectTimeout = 20000,
+            readTimeout = 60000
+        )
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            throw java.io.IOException("无法写入 APK 文件")
+        }
+        return target
+    }
+}

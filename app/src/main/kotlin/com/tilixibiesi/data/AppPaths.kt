@@ -47,9 +47,14 @@ object AppPaths {
     /** B 站视频播放进度目录。 */
     const val PROGRESS_REL = APPDATA_REL + "/progress"
 
+    /** 应用自更新的 APK 暂存目录。 */
+    const val UPDATE_REL = APPDATA_REL + "/update"
+
     fun mp4DownloadDir(): File = StoragePaths.resolveWrite(ANDROID_REL + "mp4/")
 
     fun progressDir(): File = StoragePaths.resolveWrite(PROGRESS_REL)
+
+    fun updateDir(): File = StoragePaths.resolveWrite(UPDATE_REL)
 
     fun subtitleDir(): File = StoragePaths.resolveWrite(ANDROID_REL + "subtitle/")
 

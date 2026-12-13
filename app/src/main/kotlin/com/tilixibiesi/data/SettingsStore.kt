@@ -96,6 +96,7 @@ object SettingsStore {
             json.put("main_add_button", SpUtils.isMainAddButtonVisible(context))
             json.put("main_delete_button", SpUtils.isMainDeleteButtonVisible(context))
             json.put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
+            json.put("auto_check_update", SpUtils.isAutoCheckUpdateEnabled(context))
             json.put("danmaku", SpUtils.isDanmakuEnabled(context))
             json.put("play_mode", SpUtils.getPlayMode(context))
             json.put("search_btn_x", SpUtils.getSearchButtonX(context).toDouble())
@@ -163,6 +164,7 @@ object SettingsStore {
             if (json.has("main_add_button")) SpUtils.setMainAddButtonVisible(context, json.getBoolean("main_add_button"))
             if (json.has("main_delete_button")) SpUtils.setMainDeleteButtonVisible(context, json.getBoolean("main_delete_button"))
             if (json.has("main_source_bili_zone")) SpUtils.setMainSourceBiliZone(context, json.getBoolean("main_source_bili_zone"))
+            if (json.has("auto_check_update")) SpUtils.setAutoCheckUpdateEnabled(context, json.getBoolean("auto_check_update"))
             if (json.has("danmaku")) SpUtils.setDanmakuEnabled(context, json.getBoolean("danmaku"))
             if (json.has("play_mode")) SpUtils.savePlayMode(context, json.getInt("play_mode"))
             if (json.has("search_btn_x") && json.has("search_btn_y")) {
