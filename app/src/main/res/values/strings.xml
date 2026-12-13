@@ -395,16 +395,6 @@
     <string name="btn_prev_video_short">上一集</string>
     <string name="btn_next_video_short">下一集</string>
 
-    <string name="btn_video_notify_progress_on">通知进度条:开</string>
-    <string name="btn_video_notify_progress_off">通知进度条:关</string>
-    <string name="dialog_title_video_notify_progress">通知进度条</string>
-    <string name="dialog_msg_video_notify_progress_on">当前已开启:音乐与视频通知都会显示进度条，并可在通知上直接拖动跳转。
-是否关闭？</string>
-    <string name="dialog_msg_video_notify_progress_off">当前已关闭:音乐与视频通知只有标题与播放/暂停，不再定时刷新。
-是否开启？</string>
-    <string name="toast_video_notify_progress_on">已开启通知进度条</string>
-    <string name="toast_video_notify_progress_off">已关闭通知进度条</string>
-
     <string name="song_expired">歌曲已失效</string>
     <string name="video_url_unavailable">无法获取视频播放地址</string>
     <string name="text_playing">正在播放</string>

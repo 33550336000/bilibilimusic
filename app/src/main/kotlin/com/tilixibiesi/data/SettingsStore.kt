@@ -88,7 +88,6 @@ object SettingsStore {
             json.put("audio_focus_mode", SpUtils.getAudioFocusMode(context))
             json.put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
             json.put("show_today_duration", SpUtils.isShowTodayDurationEnabled(context))
-            json.put("video_notify_progress", SpUtils.isVideoNotifyProgressEnabled(context))
             json.put("language", LanguageUtils.getLanguage(context))
 
             json.put("bottom_nav", SpUtils.getBottomNavEnabled(context))
@@ -157,7 +156,6 @@ object SettingsStore {
             if (json.has("audio_focus_mode")) SpUtils.saveAudioFocusMode(context, json.getInt("audio_focus_mode"))
             if (json.has("bili_audio_quality")) SpUtils.saveBiliAudioQuality(context, json.getInt("bili_audio_quality"))
             if (json.has("show_today_duration")) SpUtils.setShowTodayDurationEnabled(context, json.getBoolean("show_today_duration"))
-            if (json.has("video_notify_progress")) SpUtils.setVideoNotifyProgressEnabled(context, json.getBoolean("video_notify_progress"))
 
             if (json.has("bottom_nav")) SpUtils.setBottomNavEnabled(context, json.getBoolean("bottom_nav"))
             if (json.has("liquid_glass")) SpUtils.setLiquidGlassEnabled(context, json.getBoolean("liquid_glass"))

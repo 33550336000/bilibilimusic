@@ -234,8 +234,6 @@ private fun SettingsPage.resetToggleButtonLabels() {
             LanguageUtils.getString(this, R.string.play_mode_exclusive_strong)
         )
     updateSearchBtnStyleButtonText()
-    findViewById<Button>(R.id.btn_video_notify_progress)?.text =
-        LanguageUtils.getString(this, R.string.btn_video_notify_progress_on)
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }

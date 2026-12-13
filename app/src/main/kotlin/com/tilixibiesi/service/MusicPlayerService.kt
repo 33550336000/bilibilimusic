@@ -107,7 +107,6 @@ class MusicPlayerService : Service(),
         const val ACTION_REQUEST_PROGRESS = "com.tilixibiesi.ACTION_REQUEST_PROGRESS"
         const val ACTION_UPDATE_FOCUS_MODE = "com.tilixibiesi.ACTION_UPDATE_FOCUS_MODE"
         const val ACTION_PAUSE_FOR_VIDEO = "com.tilixibiesi.ACTION_PAUSE_FOR_VIDEO"
-        const val ACTION_REFRESH_PROGRESS_SETTING = "com.tilixibiesi.ACTION_REFRESH_PROGRESS_SETTING"
         const val ACTION_UPDATE_AUDIO_QUALITY = "com.tilixibiesi.ACTION_UPDATE_AUDIO_QUALITY"
 
         /**
@@ -201,15 +200,6 @@ class MusicPlayerService : Service(),
             }
         }
 
-        fun refreshProgressSetting(context: Context) {
-            if (!isServiceRunning) return
-            bestEffort {
-                context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                    action = ACTION_REFRESH_PROGRESS_SETTING
-                })
-            }
-        }
-
         fun refreshAudioQuality(context: Context) {
             if (!isServiceRunning) return
             bestEffort {
@@ -257,8 +247,6 @@ class MusicPlayerService : Service(),
     /** restorePlayState 是否已经跑过（两处调用点只允许生效一次）。 */
     private var restoreDone = false
 
-    private var notifyProgressToSession = true
-
 
     private lateinit var lyrics: Lyrics
 
@@ -298,7 +286,6 @@ class MusicPlayerService : Service(),
 
         session.playMode = SpUtils.PlayMode.entries.getOrNull(SpUtils.getPlayMode(this))
             ?: SpUtils.PlayMode.SINGLE_LOOP
-        notifyProgressToSession = SpUtils.isVideoNotifyProgressEnabled(this)
 
         // 重建全量列表并恢复上次播放位置。
         //
@@ -391,10 +378,6 @@ class MusicPlayerService : Service(),
             }
             ACTION_STOP -> stopPlay()
             ACTION_PAUSE_FOR_VIDEO -> pausePlay()
-            ACTION_REFRESH_PROGRESS_SETTING -> {
-                notifyProgressToSession = SpUtils.isVideoNotifyProgressEnabled(this)
-                refreshProgressDisplay()
-            }
             ACTION_UPDATE_AUDIO_QUALITY -> reloadCurrentWithNewQuality()
             ACTION_REFRESH_TRACK_INFO -> republishCurrentTrackInfo()
             ACTION_SWITCH_MODE -> {
@@ -1256,17 +1239,6 @@ class MusicPlayerService : Service(),
         notifications.tick(session.displayName, playing, position.toLong())
     }
 
-    private fun refreshProgressDisplay() {
-        val name = session.displayName ?: return
-        mediaSessionManager.setTrackMetadata(name, resolveDurationMs(), force = true)
-        val playing = holder.playing()
-        mediaSessionManager.updatePlaybackState(
-            if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-            holder.positionMs(),
-            if (playing) 1.0f else 0f
-        )
-    }
-
     private fun sendPlayStateBroadcast(isPlaying: Boolean, musicName: String) {
         Intent(BROADCAST_PLAY_STATE).apply {
             putExtra(EXTRA_IS_PLAYING, isPlaying)
@@ -1473,8 +1445,6 @@ class MusicPlayerService : Service(),
         }
 
         override fun shouldBroadcast(): Boolean = appVisible
-
-        override fun shouldSyncSession(): Boolean = notifyProgressToSession
 
         override fun broadcast(positionMs: Long, durationMs: Long) {
             Intent(BROADCAST_PLAY_STATE).apply {

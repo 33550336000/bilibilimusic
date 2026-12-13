@@ -60,9 +60,6 @@ class ProgressTicker(
         /** 是否应该向 UI 广播（App 不在前台时不广播，避免无谓唤醒）。 */
         fun shouldBroadcast(): Boolean
 
-        /** 是否该把进度同步到媒体会话。 */
-        fun shouldSyncSession(): Boolean
-
         /** 发一帧 UI 广播。 */
         fun broadcast(positionMs: Long, durationMs: Long)
 
@@ -126,7 +123,7 @@ class ProgressTicker(
         val duration = state.durationMs()
 
         if (state.shouldBroadcast()) state.broadcast(current, duration)
-        if (state.shouldSyncSession()) state.syncSession(current)
+        state.syncSession(current)
 
         if (collectStats) accumulate(current)
         state.onTick(current, duration)

@@ -4,8 +4,6 @@ import com.tilixibiesi.data.FootprintUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.service.MusicPlayerService
-import com.tilixibiesi.service.VideoPlaybackService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.SettingsToggleDialogs
 import com.tilixibiesi.ui.StorageDialogs
@@ -162,7 +160,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         initDialogStyleSection()
         initSwitchSection()
         initSliderSection()
-        initVideoNotifyProgressButton()
     }
 
     private fun initFontSection() {
@@ -543,32 +540,6 @@ class SettingsPage(base: Context) : BasePage(base) {
             toastWhenTurnedOn = R.string.toast_today_duration_on,
             isEnabled = { SpUtils.isShowTodayDurationEnabled(this) },
             setEnabled = { SpUtils.setShowTodayDurationEnabled(this, it) }
-        )
-    }
-
-    /**
-     * 「通知栏显示进度」开关。
-     *
-     * 切换后需要通知两个播放服务重建通知，所以副作用放在 onConfirm 里，
-     * 且无论开启还是关闭都要刷新（两处都要调）。
-     */
-    private fun initVideoNotifyProgressButton() {
-        setupToggleButton(
-            buttonId = R.id.btn_video_notify_progress,
-            titleRes = R.string.dialog_title_video_notify_progress,
-            enabledLabelRes = R.string.btn_video_notify_progress_on,
-            disabledLabelRes = R.string.btn_video_notify_progress_off,
-            // 两个 message 都是「当前已开启/已关闭:…」的陈述句，按当前状态取。
-            messageWhenTurningOff = R.string.dialog_msg_video_notify_progress_on,
-            messageWhenTurningOn = R.string.dialog_msg_video_notify_progress_off,
-            toastWhenTurnedOff = R.string.toast_video_notify_progress_off,
-            toastWhenTurnedOn = R.string.toast_video_notify_progress_on,
-            isEnabled = { SpUtils.isVideoNotifyProgressEnabled(this) },
-            setEnabled = { SpUtils.setVideoNotifyProgressEnabled(this, it) },
-            onConfirm = {
-                VideoPlaybackService.refreshProgressSetting(this)
-                MusicPlayerService.refreshProgressSetting(this)
-            }
         )
     }
 

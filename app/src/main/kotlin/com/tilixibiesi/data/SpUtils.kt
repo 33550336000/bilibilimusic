@@ -55,7 +55,6 @@ object SpUtils {
     private const val KEY_APP_ORIENTATION = "app_orientation"
     private const val KEY_COLLAPSED_SECTIONS = "collapsed_sections"
     private const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
-    private const val KEY_VIDEO_NOTIFY_PROGRESS = "video_notify_progress"
     const val AUDIO_FOCUS_CALL_LEVEL = 0
     const val AUDIO_FOCUS_FULL_EXCLUSIVE = 1
     const val AUDIO_FOCUS_TRANSIENT = 2
@@ -292,13 +291,6 @@ object SpUtils {
 
     fun setDanmakuEnabled(context: Context, enabled: Boolean) {
         getSp(context).edit().putBoolean(KEY_DANMAKU_ENABLED, enabled).apply()
-    }
-
-    fun isVideoNotifyProgressEnabled(context: Context): Boolean =
-        getSp(context).getBoolean(KEY_VIDEO_NOTIFY_PROGRESS, true)
-
-    fun setVideoNotifyProgressEnabled(context: Context, enabled: Boolean) {
-        getSp(context).edit().putBoolean(KEY_VIDEO_NOTIFY_PROGRESS, enabled).apply()
     }
 
     fun isAutoLoadDefaultEnabled(context: Context): Boolean =

@@ -3,7 +3,6 @@ package com.tilixibiesi.service
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliLyric
 import com.tilixibiesi.data.LanguageUtils
-import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
@@ -70,11 +69,6 @@ class VideoPlaybackService : Service() {
         fun updateState(context: Context, playing: Boolean) {
             if (!active) return
             deliver(context, ACTION_SHOW, null, playing)
-        }
-
-        fun refreshProgressSetting(context: Context) {
-            if (!active) return
-            deliver(context, ACTION_SHOW, null, VideoPlaybackController.isPlaying())
         }
 
         fun stop(context: Context) {
@@ -173,7 +167,7 @@ class VideoPlaybackService : Service() {
         positionMs: Long = 0,
         durationMs: Long = 0
     ): PlaybackState {
-        val known = durationMs > 0 && isProgressEnabled()
+        val known = durationMs > 0
         val builder = PlaybackState.Builder()
             .setState(
                 if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
@@ -186,7 +180,7 @@ class VideoPlaybackService : Service() {
                     PlaybackState.ACTION_SKIP_TO_PREVIOUS or
                     PlaybackState.ACTION_SKIP_TO_NEXT or
                     PlaybackState.ACTION_STOP or
-                    if (isProgressEnabled()) PlaybackState.ACTION_SEEK_TO else 0
+                    PlaybackState.ACTION_SEEK_TO
             )
         return builder.build()
     }
@@ -200,7 +194,7 @@ class VideoPlaybackService : Service() {
     ) {
         val session = mediaSession ?: return
         bestEffort {
-            val effectiveDuration = if (isProgressEnabled()) durationMs else 0L
+            val effectiveDuration = durationMs
 
             if (effectiveDuration > 0 && sessionLastDuration != effectiveDuration) {
                 sessionLastDuration = effectiveDuration
@@ -230,8 +224,6 @@ class VideoPlaybackService : Service() {
             session.setPlaybackState(buildPlaybackState(playing, positionMs, durationMs))
         }
     }
-
-    private fun isProgressEnabled(): Boolean = SpUtils.isVideoNotifyProgressEnabled(this)
 
     private fun notificationContentText(positionMs: Long, subtitle: String, playing: Boolean): String {
         val lyric = currentLyric
@@ -371,7 +363,6 @@ class VideoPlaybackService : Service() {
 
     private fun restartProgressTicker() {
         stopProgressTicker()
-        if (!isProgressEnabled() && currentLyric == null) return
         progressTicker = object : Runnable {
             override fun run() {
                 if (!active || !VideoPlaybackController.isAttached()) {
@@ -382,9 +373,7 @@ class VideoPlaybackService : Service() {
                 currentPlaying = playing
                 val pos = videoPositionMs()
                 val dur = VideoPlaybackController.getDuration().toLong()
-                if (isProgressEnabled()) {
-                    updateSession(currentTitle, currentSubtitle, playing, pos, dur)
-                }
+                updateSession(currentTitle, currentSubtitle, playing, pos, dur)
                 if (playing) {
                     if (contentTextChanged(pos, currentSubtitle, playing)) {
                         pushNotification(currentTitle, currentSubtitle, playing)
