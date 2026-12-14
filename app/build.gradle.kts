@@ -164,8 +164,13 @@ dependencies {
      * 只在设备上由系统替换成真实现。单元测试跑在纯 JVM 上，没有设备来做这个替换，
      * 于是任何 `JSONObject` 调用都会抛异常——`PlaybackDetails` 这类"解析/序列化"
      * 逻辑因此完全测不了。加上这个依赖后，测试类路径上排在前面的真实现会盖掉 stub。
+     *
+     * 版本需要跟住上游：lint 的 `NewerVersionAvailable` 开着（全局 `checkAllWarnings`
+     * + `warningsAsErrors`），一旦 org.json 发了新版就会变成**新增 Error** 而阻断发布。
+     * 这条规则与代码质量无关，纯粹随上游发版波动——20260814→20261213 就因此在
+     * test 分支构建上失败过一次。遇到时把版本升到 lint 报的那个即可。
      */
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }
 
 val copyReleaseApk = tasks.register("copyReleaseApk") {
