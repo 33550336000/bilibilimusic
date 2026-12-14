@@ -84,6 +84,26 @@ jobs:
           cache-read-only: false
 
       # ------------------------------------------------------------------
+      # Gradle 脚本编译检查（快速失败）
+      #
+      # 为什么单独加这一步：`build.gradle.kts` / `settings.gradle.kts` 的 Kotlin DSL
+      # 脚本编译失败与源码无关，却会让后面**所有** Gradle 任务一起失败。
+      # 真实踩过：`app/build.gradle.kts` 里写 `java.time.format.DateTimeFormatter`
+      # 全限定名，`java` 被 Kotlin DSL 的 `JavaPluginExtension` 接收者遮蔽，报
+      # "Unresolved reference 'time'"；错误直到 lint 步骤才炸出来，前面配置阶段
+      # 白等，报错信息还埋在 lint 的调用栈里，很难一眼看出根因。
+      #
+      # `help` 会走完 settings 与各子项目的 configuring 阶段，也就是把
+      # *.gradle.kts 真正编译一遍，成本几秒。放在 lint / 单测 / 打包之前，
+      # 脚本问题就能在最早处、以最短耗时暴露。
+      #
+      # 定位：这是**快速失败**的补充，不是门禁。真正的权威仍是后面的
+      # lint + 单测 + assemble；即使这里漏了，那几步也会失败。
+      # ------------------------------------------------------------------
+      - name: Check Gradle scripts compile
+        run: ./gradlew help --stacktrace
+
+      # ------------------------------------------------------------------
       # Lint 门禁（baseline 模式）
       #
       # 关键：**绝不在 CI 里自动生成 baseline**。
