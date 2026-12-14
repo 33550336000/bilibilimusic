@@ -52,6 +52,7 @@ object SpUtils {
     private const val KEY_MAIN_DELETE_BUTTON_VISIBLE = "main_delete_button_visible"
     private const val KEY_MAIN_SOURCE_BILI_ZONE = "main_source_bili_zone"
     private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+    private const val KEY_ACCEPT_PRE_RELEASE_UPDATE = "accept_pre_release_update"
     private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
 
     private const val KEY_APP_ORIENTATION = "app_orientation"
@@ -155,12 +156,26 @@ object SpUtils {
         getSp(context).edit().putBoolean(KEY_MAIN_SOURCE_BILI_ZONE, biliZone).apply()
     }
 
-    /** 「我的」页最下方的检查更新开关，默认开启。 */
+    /** 自动检查更新开关，默认开启。 */
     fun isAutoCheckUpdateEnabled(context: Context): Boolean =
         getSp(context).getBoolean(KEY_AUTO_CHECK_UPDATE, true)
 
     fun setAutoCheckUpdateEnabled(context: Context, enabled: Boolean) {
         getSp(context).edit().putBoolean(KEY_AUTO_CHECK_UPDATE, enabled).apply()
+    }
+
+    /**
+     * 是否接受预发布版更新，**默认关闭**。
+     *
+     * 预发布包来自 test 分支的自动构建，没有经过正式发布前的真机验证。
+     * 默认不接受，用户显式开启后才会把 `app_Pre-release-` 也纳入更新判定
+     * （见 [com.tilixibiesi.util.UpdateChecker.pickLatest]）。
+     */
+    fun isAcceptPreReleaseUpdate(context: Context): Boolean =
+        getSp(context).getBoolean(KEY_ACCEPT_PRE_RELEASE_UPDATE, false)
+
+    fun setAcceptPreReleaseUpdate(context: Context, enabled: Boolean) {
+        getSp(context).edit().putBoolean(KEY_ACCEPT_PRE_RELEASE_UPDATE, enabled).apply()
     }
 
     /**

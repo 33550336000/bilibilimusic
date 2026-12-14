@@ -92,6 +92,53 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `开启接受预发布版后，预发布包参与更新判定`() {
+        // 用户显式开启「接受预发布版更新」后，两者一起比时间戳，更大的胜出。
+        val json = release(
+            "app_Releases-20261213-232325.apk" to "https://example.com/release.apk",
+            "app_Pre-release-20261214-010000.apk" to "https://example.com/pre.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000", includePreRelease = true)
+        assertEquals("20261214-010000", picked?.stamp)
+        assertEquals("https://example.com/pre.apk", picked?.url)
+    }
+
+    @Test
+    fun `开启接受预发布版后，正式包更新时仍选正式包`() {
+        // 不是"一律优先预发布"，只比时间戳：正式包更大就选正式包。
+        val json = release(
+            "app_Releases-20261215-000000.apk" to "https://example.com/release.apk",
+            "app_Pre-release-20261214-010000.apk" to "https://example.com/pre.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000", includePreRelease = true)
+        assertEquals("20261215-000000", picked?.stamp)
+        assertEquals("https://example.com/release.apk", picked?.url)
+    }
+
+    @Test
+    fun `开启接受预发布版后，只有预发布包时也能更新`() {
+        val json = release(
+            "app_Pre-release-20261215-010000.apk" to "https://example.com/pre.apk"
+        )
+        assertNull(UpdateChecker.pickLatest(json, "20261213-000000"))
+        assertEquals(
+            "20261215-010000",
+            UpdateChecker.pickLatest(json, "20261213-000000", includePreRelease = true)?.stamp
+        )
+    }
+
+    @Test
+    fun `开启接受预发布版后，未知前缀仍被忽略`() {
+        // 开关只放宽预发布前缀，不是"什么 apk 都收"
+        val json = release(
+            "something-20261215-010000.apk" to "https://example.com/x.apk",
+            "app_Releases-20261213-232325.apk" to "https://example.com/ok.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000", includePreRelease = true)
+        assertEquals("https://example.com/ok.apk", picked?.url)
+    }
+
+    @Test
     fun `未知前缀的 apk 同样忽略`() {
         val json = release(
             "something-20261214-010000.apk" to "https://example.com/x.apk",

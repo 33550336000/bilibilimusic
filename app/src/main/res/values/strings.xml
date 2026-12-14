@@ -429,17 +429,19 @@
 
     <!-- 应用自更新 -->
     <string name="btn_check_update">检查更新</string>
-    <string name="btn_auto_check_update">自动检查更新</string>
-    <string name="btn_auto_check_update_format">自动检查更新：%1$s</string>
-    <string name="dialog_title_auto_check_update">自动检查更新（当前：%1$s）</string>
-    <string name="dialog_title_manual_check_update">检查新版本</string>
-    <string name="dialog_msg_manual_check_update">是否现在检查更新？</string>
-    <string name="update_switch_on">自动检查已开启</string>
-    <string name="update_switch_off">自动检查已关闭</string>
-    <string name="dialog_msg_check_update_disable">当前自动检查更新已开启，是否关闭？\n\n关闭后启动时不再自动检查，仍可用上方「检查更新」手动检查。</string>
-    <string name="dialog_msg_check_update_enable">当前自动检查更新已关闭，是否开启？\n\n开启后每次启动若距上次检查超过 3 小时，会自动检查新版本。</string>
+    <string name="update_option_check_now">立即检查更新</string>
+    <string name="update_option_accept_pre_release">接受预发布版更新</string>
+    <string name="update_option_auto_check">自动检查更新</string>
+    <string name="update_state_enabled">已启用</string>
+    <string name="update_state_disabled">未启用</string>
+    <string name="dialog_msg_check_update_disable">当前已启用，是否关闭？\n\n关闭后启动时不再自动检查，仍可随时手动检查。</string>
+    <string name="dialog_msg_check_update_enable">当前未启用，是否启用？\n\n开启后每次启动若距上次检查超过 3 小时，会自动检查新版本。</string>
+    <string name="dialog_msg_pre_release_enable">当前未启用，是否启用？\n\n启用后将把测试分支构建的预发布版本也纳入更新检查。</string>
+    <string name="dialog_msg_pre_release_disable">当前已启用，是否关闭？\n\n关闭后只检查正式发布的版本。</string>
     <string name="toast_check_update_enabled">已开启自动检查更新</string>
     <string name="toast_check_update_disabled">已关闭自动检查更新</string>
+    <string name="toast_pre_release_enabled">已启用预发布版更新</string>
+    <string name="toast_pre_release_disabled">已关闭预发布版更新</string>
     <string name="update_checking">正在检查更新…</string>
     <string name="update_none">当前已是最新版本</string>
     <string name="update_failed">检查更新失败，请稍后重试</string>

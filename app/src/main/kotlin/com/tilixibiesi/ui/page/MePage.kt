@@ -25,6 +25,7 @@ import android.text.format.DateUtils
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 
 
@@ -56,8 +57,7 @@ class MePage(base: Context) : BasePage(base) {
         val CARD_IDS = intArrayOf(
             R.id.card_me_profile,
             R.id.card_me_status,
-            R.id.card_me_actions,
-            R.id.card_me_update
+            R.id.card_me_actions
         )
     }
 
@@ -70,7 +70,6 @@ class MePage(base: Context) : BasePage(base) {
     private var btnLogin: Button? = null
     private var btnLogout: Button? = null
     private var btnMainSource: Button? = null
-    private var btnAutoCheckUpdate: Button? = null
 
     /** 已在后台查过一次更新，避免同一次页面存活期内重复请求。 */
     private var updateCheckStarted = false
@@ -116,10 +115,7 @@ class MePage(base: Context) : BasePage(base) {
         updateMainSourceLabel()
         btnMainSource?.setOnClickListener { showMainSourceDialog() }
 
-        findViewById<Button>(R.id.btn_me_check_update)?.setOnClickListener { onManualCheckUpdate() }
-        btnAutoCheckUpdate = findViewById(R.id.btn_me_auto_check_update)
-        btnAutoCheckUpdate?.setOnClickListener { onAutoCheckUpdateClicked() }
-        bindAutoCheckUpdateLabel()
+        findViewById<Button>(R.id.btn_me_check_update)?.setOnClickListener { onCheckUpdateClicked() }
 
         applyCardGlass()
         if (SpUtils.getRawBiliCookie(this).isEmpty()) {
@@ -477,90 +473,192 @@ class MePage(base: Context) : BasePage(base) {
     // ------------------------------------------------------------------
 
     /**
-     * 手动「检查更新」：只询问是否现在查，不做任何设置变更。
+     * 点击「检查更新」：弹出选项弹窗（不是确认弹窗）。
      *
-     * 与 [onAutoCheckUpdateClicked] 刻意分开：一个按钮一件事。
-     * 之前把"切开关"和"检查"挤在同一个按钮上，用户点「检查更新」却弹出开关对话框，
-     * 想要立刻检查反而找不到入口。
+     * 三项各自负责一件事，每项右侧直接显示其**当前状态**，
+     * 不必点进去才知道是开还是关：
+     * 1. 立即检查更新
+     * 2. 接受预发布版更新（显示 已启用 / 未启用）
+     * 3. 自动检查更新（显示 已启用 / 未启用）
+     *
+     * 第 2、3 项点开后再问一次"是否启用/关闭"，确认后回到本弹窗并刷新状态，
+     * 方便连续调整两项。
      */
-    private fun onManualCheckUpdate() {
+    private fun onCheckUpdateClicked() {
         if (updateBusy) {
             ToastUtils.show(this, LanguageUtils.getString(this, R.string.update_checking))
             return
         }
-        DialogHelper.createStyledDialog(
-            activity,
-            AlertDialog.Builder(this)
-                .setTitle(LanguageUtils.getString(this, R.string.dialog_title_manual_check_update))
-                .setMessage(LanguageUtils.getString(this, R.string.dialog_msg_manual_check_update))
-                .setPositiveButton(LanguageUtils.getString(this, R.string.btn_ok)) { _, _ ->
-                    // 手动检查也算一次检查，刷新时间戳，避免紧接着的自动检查重复打接口
-                    SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
-                    updateCheckStarted = true
-                    checkUpdate(showNoUpdateToast = true)
-                }
-                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
-        )
+        showUpdateOptionsDialog()
     }
 
     /**
-     * 「自动检查更新」：切换开关，并同步按钮文本让状态一眼可见。
-     *
-     * 需求原文是"点击后询问是否关闭，再次点击询问是否开启"，因此这里只切开关；
-     * 真正去查是 [onManualCheckUpdate] 的事。
+     * 展示选项弹窗。可重复调用——二次确认里改完状态后会再弹一次，
+     * 让用户看到更新后的「已启用 / 未启用」。
      */
-    private fun onAutoCheckUpdateClicked() {
-        val enabled = SpUtils.isAutoCheckUpdateEnabled(this)
+    private fun showUpdateOptionsDialog() {
+        if (pageView == null) return
+        val fontColor = FontUtils.color(this)
+        lateinit var dialogRef: AlertDialog
+        val dialog = DialogHelper.createStyledDialog(
+            activity,
+            AlertDialog.Builder(this)
+                .setTitle(LanguageUtils.getString(this, R.string.btn_check_update))
+                .setView(buildUpdateOptionsView(fontColor) { dialogRef.dismiss() })
+                .setPositiveButton(LanguageUtils.getString(this, R.string.btn_close), null)
+        )
+        dialogRef = dialog
+    }
+
+    /**
+     * 拼装选项弹窗的视图：三行「左标题 + 右状态 + ›」。
+     *
+     * 用 setView 自定义而不是 setItems/setSingleChoiceItems，是因为需要
+     * **右侧的状态文字**（`已启用` / `未启用`）——系统列表项只能显示一行文本。
+     * 写法与 SearchPage 的质量选择弹窗一致。
+     *
+     * @param dismiss 关闭本弹窗，点开某一项时先调用它，避免两层弹窗叠着
+     */
+    private fun buildUpdateOptionsView(
+        fontColor: Int,
+        dismiss: () -> Unit
+    ): android.view.View {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+
+        fun addRow(
+            titleRes: Int,
+            stateRes: Int?,
+            onClick: () -> Unit
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+            val title = TextView(this).apply {
+                text = LanguageUtils.getString(this@MePage, titleRes)
+                textSize = 16f
+                setTextColor(fontColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            row.addView(title)
+            if (stateRes != null) {
+                val state = TextView(this).apply {
+                    text = LanguageUtils.getString(this@MePage, stateRes)
+                    textSize = 14f
+                    setTextColor(COLOR_NEUTRAL)
+                    setPadding(dp(8), 0, dp(4), 0)
+                }
+                row.addView(state)
+            }
+            val chevron = TextView(this).apply {
+                text = "\u203A"
+                textSize = 18f
+                setTextColor(COLOR_NEUTRAL)
+            }
+            row.addView(chevron)
+            container.addView(row)
+        }
+
+        // 第 1 项：立即检查更新
+        addRow(R.string.update_option_check_now, null) {
+            dismiss()
+            SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
+            updateCheckStarted = true
+            checkUpdate(showNoUpdateToast = true)
+        }
+        // 第 2 项：接受预发布版更新（右侧直接显示当前状态）
+        addRow(
+            R.string.update_option_accept_pre_release,
+            if (SpUtils.isAcceptPreReleaseUpdate(this)) R.string.update_state_enabled
+            else R.string.update_state_disabled
+        ) {
+            dismiss()
+            confirmToggle(
+                titleRes = R.string.update_option_accept_pre_release,
+                enabled = SpUtils.isAcceptPreReleaseUpdate(this),
+                enableMsg = R.string.dialog_msg_pre_release_enable,
+                disableMsg = R.string.dialog_msg_pre_release_disable
+            ) { target ->
+                SpUtils.setAcceptPreReleaseUpdate(this, target)
+                ToastUtils.show(
+                    this,
+                    LanguageUtils.getString(
+                        this,
+                        if (target) R.string.toast_pre_release_enabled
+                        else R.string.toast_pre_release_disabled
+                    )
+                )
+            }
+        }
+        // 第 3 项：自动检查更新（右侧直接显示当前状态）
+        addRow(
+            R.string.update_option_auto_check,
+            if (SpUtils.isAutoCheckUpdateEnabled(this)) R.string.update_state_enabled
+            else R.string.update_state_disabled
+        ) {
+            dismiss()
+            confirmToggle(
+                titleRes = R.string.update_option_auto_check,
+                enabled = SpUtils.isAutoCheckUpdateEnabled(this),
+                enableMsg = R.string.dialog_msg_check_update_enable,
+                disableMsg = R.string.dialog_msg_check_update_disable
+            ) { target ->
+                SpUtils.setAutoCheckUpdateEnabled(this, target)
+                ToastUtils.show(
+                    this,
+                    LanguageUtils.getString(
+                        this,
+                        if (target) R.string.toast_check_update_enabled
+                        else R.string.toast_check_update_disabled
+                    )
+                )
+                // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
+                if (target) autoCheckUpdateIfDue(force = true)
+            }
+        }
+        return container
+    }
+
+    /**
+     * 二次确认：询问是否启用/关闭某项。
+     *
+     * 确认后重新弹一次选项弹窗（见 [showUpdateOptionsDialog]），
+     * 这样用户能立刻看到状态文字变成「已启用 / 未启用」，也方便接着调另一项。
+     *
+     * @param enabled 当前状态；决定文案是"是否关闭"还是"是否启用"
+     */
+    private fun confirmToggle(
+        titleRes: Int,
+        enabled: Boolean,
+        enableMsg: Int,
+        disableMsg: Int,
+        onToggle: (Boolean) -> Unit
+    ) {
         DialogHelper.createStyledDialog(
             activity,
             AlertDialog.Builder(this)
-                .setTitle(
-                    LanguageUtils.getString(
-                        this,
-                        R.string.dialog_title_auto_check_update,
-                        LanguageUtils.getString(
-                            this,
-                            if (enabled) R.string.update_switch_on else R.string.update_switch_off
-                        )
-                    )
-                )
-                .setMessage(
-                    LanguageUtils.getString(
-                        this,
-                        if (enabled) R.string.dialog_msg_check_update_disable
-                        else R.string.dialog_msg_check_update_enable
-                    )
-                )
+                .setTitle(LanguageUtils.getString(this, titleRes))
+                .setMessage(LanguageUtils.getString(this, if (enabled) disableMsg else enableMsg))
                 .setPositiveButton(LanguageUtils.getString(this, R.string.btn_ok)) { _, _ ->
-                    val target = !enabled
-                    SpUtils.setAutoCheckUpdateEnabled(this, target)
-                    bindAutoCheckUpdateLabel()
-                    ToastUtils.show(
-                        this,
-                        LanguageUtils.getString(
-                            this,
-                            if (target) R.string.toast_check_update_enabled
-                            else R.string.toast_check_update_disabled
-                        )
-                    )
-                    // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
-                    if (target) autoCheckUpdateIfDue(force = true)
+                    onToggle(!enabled)
+                    showUpdateOptionsDialog()
                 }
-                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel), null)
-        )
-    }
-
-    /** 把开关状态体现在按钮文本上，不必点开对话框才知道当前是开还是关。 */
-    private fun bindAutoCheckUpdateLabel() {
-        val btn = btnAutoCheckUpdate ?: return
-        btn.text = LanguageUtils.getString(
-            this,
-            R.string.btn_auto_check_update_format,
-            LanguageUtils.getString(
-                this,
-                if (SpUtils.isAutoCheckUpdateEnabled(this)) R.string.update_switch_on
-                else R.string.update_switch_off
-            )
+                .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel)) { _, _ ->
+                    // 取消也回到选项弹窗，别让用户从头再点一次
+                    showUpdateOptionsDialog()
+                }
         )
     }
 
@@ -594,9 +692,13 @@ class MePage(base: Context) : BasePage(base) {
         if (updateBusy) return
         updateBusy = true
         val current = UpdateChecker.currentVersionName(this)
+        // 用户显式开启「接受预发布版更新」后，app_Pre-release-* 才会参与比对
+        val includePreRelease = SpUtils.isAcceptPreReleaseUpdate(this)
 
         AppExecutors.io.execute {
-            val result = runCatching { UpdateChecker.fetchLatest(current) }
+            val result = runCatching {
+                UpdateChecker.fetchLatest(current, includePreRelease)
+            }
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
                 updateBusy = false

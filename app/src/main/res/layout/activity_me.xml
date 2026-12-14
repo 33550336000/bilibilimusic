@@ -164,34 +164,14 @@
                 android:text="@string/btn_me_main_source_zone"
                 android:background="@drawable/button_background"
                 android:textColor="#000000"
-                android:padding="12dp" />
-        </com.tilixibiesi.ui.widget.LiquidGlassLayout>
-
-        <com.tilixibiesi.ui.widget.LiquidGlassLayout
-            android:id="@+id/card_me_update"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/card_background_semi"
-            android:elevation="4dp"
-            android:padding="16dp"
-            android:layout_marginBottom="16dp">
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
 
             <Button
                 android:id="@+id/btn_me_check_update"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/btn_check_update"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-
-            <Button
-                android:id="@+id/btn_me_auto_check_update"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_auto_check_update"
                 android:background="@drawable/button_background"
                 android:textColor="#000000"
                 android:padding="12dp" />

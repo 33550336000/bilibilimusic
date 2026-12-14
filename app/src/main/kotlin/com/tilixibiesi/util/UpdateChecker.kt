@@ -51,9 +51,16 @@ object UpdateChecker {
      * 正式包文件名前缀。与 `build-release.yml` 里 `app_Releases-` 必须保持一致。
      *
      * 同一个 Release 下还挂着 test 分支的 `app_Pre-release-*` 预发布包，
-     * 它们**不能**参与更新判定（见 [pickLatest]）。
+     * 默认**不**参与更新判定（见 [pickLatest] 的 `includePreRelease`）。
      */
     const val RELEASE_PREFIX = "app_Releases-"
+
+    /**
+     * 预发布包文件名前缀，与 `build-release.yml` 里 `app_Pre-release-` 保持一致。
+     *
+     * 只有用户显式开启「接受预发布版更新」后才纳入更新判定。
+     */
+    const val PRE_RELEASE_PREFIX = "app_Pre-release-"
 
     internal val STAMP_PATTERN = Regex("(\\d{8}-\\d{6})")
 
@@ -104,22 +111,34 @@ object UpdateChecker {
      *
      * 抽成独立函数（不直接发网络请求）是为了能纯 JVM 单测：
      * 资产挑选取错是典型的"静默失效"——用户永远收不到更新，却没有任何报错。
+     *
+     * @param includePreRelease 是否把 `app_Pre-release-` 预发布包也纳入候选。
+     *   默认 false（只认正式包）。test 分支的预发布包文件名里同样是时间戳、
+     *   同样是 .apk，若默认放进来，测试分支一推送就会把未验证的 Pre-release
+     *   当成正式更新推给所有用户——这是"发错包"，比不更新更糟。
+     *   只有用户显式开启「接受预发布版更新」才传 true；开启后两类包一起比，
+     *   时间戳更大的那个胜出（预发布包通常比正式包新，自然会优先）。
+     *
+     * 未知前缀一律忽略：Release 页里允许有其它资产（如日志）。
      */
-    fun pickLatest(json: String, currentVersionName: String): Update? {
+    fun pickLatest(
+        json: String,
+        currentVersionName: String,
+        includePreRelease: Boolean = false
+    ): Update? {
         val assets = JSONObject(json).optJSONArray("assets") ?: JSONArray()
         var best: Update? = null
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
-            // 只认**正式包**前缀。test 分支的预发布包（app_Pre-release-）文件名里
-            // 同样是时间戳、同样是 .apk，若不过滤，测试分支一推送就会把未验证的
-            // Pre-release 当成正式更新推给所有用户——这是"发错包"，比不更新更糟。
-            // 未知前缀同样忽略：Release 页里允许有其它资产（如日志）。
-            if (!name.startsWith(RELEASE_PREFIX)) continue
+            val accepted = name.startsWith(RELEASE_PREFIX) ||
+                (includePreRelease && name.startsWith(PRE_RELEASE_PREFIX))
+            if (!accepted) continue
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             val url = asset.optString("browser_download_url")
             if (url.isEmpty()) continue
-            // 文件名形如 app_Releases-20261213-232325.apk，取其中的时间戳做版本
+            // 文件名形如 app_Releases-20261213-232325.apk（或 app_Pre-release-…），
+            // 取其中的时间戳做版本
             val stamp = STAMP_PATTERN.find(name)?.value ?: continue
             if (!isNewer(stamp, currentVersionName)) continue
             if (best == null || stamp > best.stamp) {
@@ -134,7 +153,10 @@ object UpdateChecker {
      *
      * @return 有更新时返回它；已是最新返回 null；网络/解析失败抛异常由调用方降级。
      */
-    fun fetchLatest(currentVersionName: String): Update? {
+    fun fetchLatest(
+        currentVersionName: String,
+        includePreRelease: Boolean = false
+    ): Update? {
         val body = HttpUtils.get(
             RELEASE_API,
             mapOf(
@@ -144,7 +166,7 @@ object UpdateChecker {
             connectTimeout = 15000,
             readTimeout = 15000
         )
-        return pickLatest(body, currentVersionName)
+        return pickLatest(body, currentVersionName, includePreRelease)
     }
 
     /** 把原始 GitHub 下载地址转成国内镜像地址。 */
