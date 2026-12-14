@@ -139,6 +139,26 @@ jobs:
           cache-read-only: false
 
       # ------------------------------------------------------------------
+      # Gradle 脚本编译检查（快速失败）
+      #
+      # 与 ci.yml 同一步、同一理由：`*.gradle.kts` 的 Kotlin DSL 编译失败与业务
+      # 源码无关，却会让后面**所有** Gradle 任务一起失败。真实踩过：
+      # `app/build.gradle.kts` 里写 `java.time.format.DateTimeFormatter` 全限定名，
+      # `java` 被 Kotlin DSL 的 `JavaPluginExtension` 接收者遮蔽，报
+      # "Unresolved reference 'time'"；错误直到 lint 才炸出来，前面配置阶段白等，
+      # 报错还埋在 lint 的调用栈里（inspect 上实测，这步 11 秒暴露，原路径约 3 分钟）。
+      #
+      # main / test 走的是本工作流，不是 ci.yml；只给 ci.yml 加的话，发布路径上
+      # 出现脚本错误仍要等到 lint 才发现。所以两条工作流都要有这一步。
+      #
+      # `help` 会走完 settings 与各子项目的 configuring 阶段，把脚本真正编译一遍，
+      # 成本几秒。定位是**快速失败**的补充，不是门禁——真正的权威仍是后面的
+      # lint + 单测 + assemble。
+      # ------------------------------------------------------------------
+      - name: Check Gradle scripts compile
+        run: ./gradlew help --stacktrace
+
+      # ------------------------------------------------------------------
       # Lint 门禁（与 ci.yml 同一套语义）
       #
       # 为什么要在这里也跑一遍：ci.yml 用 `branches-ignore: main` 跳过 main，
