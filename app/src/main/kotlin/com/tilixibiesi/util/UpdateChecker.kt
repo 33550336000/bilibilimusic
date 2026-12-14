@@ -47,6 +47,14 @@ object UpdateChecker {
     /** 检查间隔：3 小时。 */
     const val CHECK_INTERVAL_MS = 3L * 60 * 60 * 1000
 
+    /**
+     * 正式包文件名前缀。与 `build-release.yml` 里 `app_Releases-` 必须保持一致。
+     *
+     * 同一个 Release 下还挂着 test 分支的 `app_Pre-release-*` 预发布包，
+     * 它们**不能**参与更新判定（见 [pickLatest]）。
+     */
+    const val RELEASE_PREFIX = "app_Releases-"
+
     internal val STAMP_PATTERN = Regex("(\\d{8}-\\d{6})")
 
     /** 一个可下载的新版本。[stamp] 即 versionName，[url] 是**原始** GitHub 地址。 */
@@ -103,6 +111,11 @@ object UpdateChecker {
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
+            // 只认**正式包**前缀。test 分支的预发布包（app_Pre-release-）文件名里
+            // 同样是时间戳、同样是 .apk，若不过滤，测试分支一推送就会把未验证的
+            // Pre-release 当成正式更新推给所有用户——这是"发错包"，比不更新更糟。
+            // 未知前缀同样忽略：Release 页里允许有其它资产（如日志）。
+            if (!name.startsWith(RELEASE_PREFIX)) continue
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             val url = asset.optString("browser_download_url")
             if (url.isEmpty()) continue

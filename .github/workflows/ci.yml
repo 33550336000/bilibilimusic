@@ -1,17 +1,18 @@
 name: CI
 
 # 校验工作流：只负责"能不能编译 + lint 是否新增问题 + 产出可安装的 debug APK"。
-# 绝不触碰 Release —— 发布权只属于 build-release.yml（main / V* 标签）。
+# 绝不触碰 Release —— 发布（含预发布）只由 build-release.yml 负责。
 #
-# 触发范围覆盖所有分支与 PR，这样 test 之类的临时分支也能拿到云端验证，
-# 本地老设备就不必跑 Gradle 了。
+# main / test 由 build-release.yml 构建，本工作流跳过以避免重复；其余分支与 PR
+# 仍走这里拿云端验证，本地老设备因此不必跑 Gradle。
 
 on:
   push:
-    # main 交给 build-release.yml（它本来就会 assembleRelease），这里避免重复构建。
-    # 其余所有分支都走本工作流，临时分支（test 等）因此也能拿到云端验证。
+    # main 与 test 交给 build-release.yml（它本来就会 assembleRelease，并出正式/预发布包），
+    # 这里避免同一提交被重复构建。其余分支仍走本工作流拿云端验证。
     branches-ignore:
       - main
+      - test
     tags-ignore:
       - "**"
   pull_request:
@@ -79,7 +80,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-provider: basic
+          cache-provider: enhanced
           cache-read-only: false
 
       # ------------------------------------------------------------------

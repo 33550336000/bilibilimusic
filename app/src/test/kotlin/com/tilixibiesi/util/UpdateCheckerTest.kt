@@ -71,6 +71,37 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `预发布包不参与更新判定`() {
+        // test 分支的预发布包与正式包同格式时间戳、同为 .apk，且往往更新。
+        // 若不过滤，用户会被推去装未验证的测试包——比收不到更新更糟。
+        val json = release(
+            "app_Releases-20261213-232325.apk" to "https://example.com/release.apk",
+            "app_Pre-release-20261214-010000.apk" to "https://example.com/pre.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000")
+        assertEquals("20261213-232325", picked?.stamp)
+        assertEquals("https://example.com/release.apk", picked?.url)
+    }
+
+    @Test
+    fun `只有预发布包时视为没有可用更新`() {
+        val json = release(
+            "app_Pre-release-20261214-010000.apk" to "https://example.com/pre.apk"
+        )
+        assertNull(UpdateChecker.pickLatest(json, "20261213-000000"))
+    }
+
+    @Test
+    fun `未知前缀的 apk 同样忽略`() {
+        val json = release(
+            "something-20261214-010000.apk" to "https://example.com/x.apk",
+            "app_Releases-20261213-232325.apk" to "https://example.com/ok.apk"
+        )
+        val picked = UpdateChecker.pickLatest(json, "20261213-000000")
+        assertEquals("https://example.com/ok.apk", picked?.url)
+    }
+
+    @Test
     fun `已是最新时返回 null`() {
         val json = release(
             "app_Releases-20261213-225916.apk" to "https://example.com/a.apk"
