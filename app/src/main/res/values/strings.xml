@@ -23,6 +23,19 @@
     <string name="current_font_size">当前大小:%dsp</string>
 
     <string name="btn_select_default_bg">选择默认背景</string>
+    <string name="bg_option_portrait">设置竖屏背景</string>
+    <string name="bg_option_landscape">设置横屏背景</string>
+    <string name="bg_option_unify">统一横竖屏背景</string>
+    <string name="bg_state_set">已设置</string>
+    <string name="bg_state_unset">未设置</string>
+    <string name="dialog_title_unify_bg">横竖屏统一使用哪个背景？</string>
+    <string name="bg_unify_portrait">都使用竖屏背景</string>
+    <string name="bg_unify_landscape">都使用横屏背景</string>
+    <string name="toast_bg_portrait_set">竖屏背景已设置</string>
+    <string name="toast_bg_landscape_set">横屏背景已设置</string>
+    <string name="toast_bg_unified_portrait">已全部使用竖屏背景</string>
+    <string name="toast_bg_unified_landscape">已全部使用横屏背景</string>
+    <string name="toast_bg_unify_missing">请先设置竖屏或横屏背景</string>
     <string name="label_background_brightness">背景亮度</string>
     <string name="current_brightness">当前亮度:%d%%</string>
     <string name="label_dialog_style">弹窗样式</string>
@@ -111,7 +124,6 @@
     <string name="toast_today_duration_off">已关闭</string>
     <string name="toast_notification_sent">通知已发送</string>
     <string name="toast_cannot_create_dir">无法创建默认背景目录</string>
-    <string name="toast_default_bg_set">默认背景已设置</string>
     <string name="toast_content_empty">内容不能为空</string>
 
     <string name="dialog_title_confirm_clear">确认清除</string>

@@ -17,7 +17,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 
 import java.io.File
-import java.io.FileOutputStream
+import java.io.InputStream
 
 /**
  * 「设置」的导入导出（不是设置本身的存储）。
@@ -78,6 +78,8 @@ object SettingsStore {
             json.put("font_size", SpUtils.getFontSize(context))
             json.put("background_alpha", SpUtils.getBackgroundAlpha(context))
             json.put("default_background_path", SpUtils.getDefaultBackgroundPath(context))
+            json.put("default_background_portrait_path", SpUtils.getDefaultBackgroundPortraitPath(context))
+            json.put("default_background_landscape_path", SpUtils.getDefaultBackgroundLandscapePath(context))
             json.put("volume_key_switch", SpUtils.getVolumeKeySwitch(context))
             json.put("search_mode", SpUtils.getSearchMode(context))
             json.put("auto_cache", SpUtils.isAutoCacheEnabled(context))
@@ -148,6 +150,8 @@ object SettingsStore {
             if (json.has("font_size")) SpUtils.saveFontSize(context, json.getInt("font_size"))
             if (json.has("background_alpha")) SpUtils.saveBackgroundAlpha(context, json.getInt("background_alpha"))
             if (json.has("default_background_path")) SpUtils.saveDefaultBackgroundPath(context, json.getString("default_background_path"))
+            if (json.has("default_background_portrait_path")) SpUtils.saveDefaultBackgroundPortraitPath(context, json.getString("default_background_portrait_path"))
+            if (json.has("default_background_landscape_path")) SpUtils.saveDefaultBackgroundLandscapePath(context, json.getString("default_background_landscape_path"))
             if (json.has("volume_key_switch")) SpUtils.saveVolumeKeySwitch(context, json.getBoolean("volume_key_switch"))
             if (json.has("search_mode")) SpUtils.saveSearchMode(context, json.getBoolean("search_mode"))
             if (json.has("auto_cache")) SpUtils.setAutoCacheEnabled(context, json.getBoolean("auto_cache"))
@@ -198,31 +202,61 @@ object SettingsStore {
         }
     }
 
-    fun copyDefaultBackground(context: Context, srcUri: Uri): String? {
+    fun copyDefaultBackground(context: Context, srcUri: Uri, namePrefix: String = AppPaths.DEFAULT_BG_PORTRAIT_PREFIX): String? {
         return try {
-            val dir = AppPaths.defaultBackgroundDir()
-            if (!dir.exists() && !dir.mkdirs()) {
-                ToastUtils.show(context, LanguageUtils.getString(context, R.string.toast_cannot_create_dir))
-                return null
-            }
+            val dir = ensureDefaultBgDir(context) ?: return null
             val inputStream = context.contentResolver.openInputStream(srcUri) ?: return null
-
-            dir.listFiles()?.forEach { file ->
-                if (file.name.startsWith("default_background.") || file.name == "default_background") {
-                    file.delete()
-                }
+            inputStream.use { input ->
+                writeBackgroundFile(dir, input, namePrefix, resolveExtension(context, srcUri))
             }
-
-            val destFile = File(dir, "default_background." + resolveExtension(context, srcUri))
-            FileOutputStream(destFile).use { output ->
-                inputStream.copyTo(output)
-            }
-            // 只存文件名：绝对路径在换存储根后会指向旧目录，也没法跨设备还原
-            destFile.name
         } catch (e: Exception) {
             AppLog.d(TAG, "复制默认背景失败: ${e.message}")
             null
         }
+    }
+
+    /** 把已有背景文件复制成另一方向的背景（统一横竖屏背景用）。 */
+    fun copyDefaultBackgroundFile(context: Context, srcFile: File, namePrefix: String): String? {
+        if (!srcFile.isFile) return null
+        return try {
+            val dir = ensureDefaultBgDir(context) ?: return null
+            val ext = srcFile.extension.lowercase().takeIf {
+                it.isNotEmpty() && it.length <= 5 && it.all { c -> c.isLetterOrDigit() }
+            } ?: "img"
+            srcFile.inputStream().use { input ->
+                writeBackgroundFile(dir, input, namePrefix, ext)
+            }
+        } catch (e: Exception) {
+            AppLog.d(TAG, "复制默认背景文件失败: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureDefaultBgDir(context: Context): File? {
+        val dir = AppPaths.defaultBackgroundDir()
+        if (!dir.exists() && !dir.mkdirs()) {
+            ToastUtils.show(context, LanguageUtils.getString(context, R.string.toast_cannot_create_dir))
+            return null
+        }
+        return dir
+    }
+
+    private fun writeBackgroundFile(
+        dir: File,
+        input: InputStream,
+        namePrefix: String,
+        ext: String
+    ): String? {
+        val destFile = File(dir, "$namePrefix.$ext")
+        val ok = AtomicFileWriter.write(destFile) { output -> input.copyTo(output) }
+        if (!ok) return null
+        dir.listFiles()?.forEach { file ->
+            if (file != destFile && (file.name == namePrefix || file.name.startsWith("$namePrefix."))) {
+                file.delete()
+            }
+        }
+        // 只存文件名：绝对路径在换存储根后会指向旧目录，也没法跨设备还原
+        return destFile.name
     }
 
     private fun resolveExtension(context: Context, srcUri: Uri): String {

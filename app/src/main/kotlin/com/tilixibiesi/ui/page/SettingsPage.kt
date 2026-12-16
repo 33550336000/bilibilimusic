@@ -208,7 +208,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         tvFontSizePreview = view<TextView>(R.id.tv_font_size_preview)
         sbBackgroundAlpha = view<SeekBar>(R.id.sb_background_alpha)
         tvAlphaValue = view<TextView>(R.id.tv_alpha_value)
-        view<Button>(R.id.btn_select_default_background).setOnClickListener { pickDefaultBackground() }
+        view<Button>(R.id.btn_select_default_background).setOnClickListener { showDefaultBackgroundDialog() }
         btnRestoreDefault = view<Button>(R.id.btn_restore_default)
         btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
         btnSearchBtnStyle = view<Button>(R.id.btn_search_btn_style)

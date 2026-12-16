@@ -538,9 +538,9 @@ class PlaylistDetailActivity : BaseActivity() {
         }
     }
 
-    private fun applyBackground() {
+    private fun applyBackground(landscape: Boolean? = null) {
         val alphaPercent = SpUtils.getBackgroundAlpha(this)
-        BackgroundHelper.applyBackground(this, bgHost, alphaPercent)
+        BackgroundHelper.applyBackground(this, bgHost, alphaPercent, landscape)
     }
 
     @Deprecated("Deprecated in Java")
@@ -608,7 +608,7 @@ class PlaylistDetailActivity : BaseActivity() {
      */
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        applyBackground()
+        applyBackground(BackgroundHelper.isLandscapeFromOrientation(newConfig.orientation))
         playbackBar.onConfigurationChanged()
         (playbackBar.root as? LiquidGlassLayout)?.invalidateBackdrop()
         findViewById<View>(R.id.detail_content)?.forceLayout()

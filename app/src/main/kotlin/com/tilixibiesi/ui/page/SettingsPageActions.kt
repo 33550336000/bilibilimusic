@@ -1,12 +1,15 @@
 package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.R
+import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.BackgroundHelper
+import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
@@ -21,11 +24,14 @@ import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
 
+import java.io.File
 import java.util.Locale
 
 private const val TAG = "SettingsPageActions"
 
-private const val SETTINGS_REQUEST_PICK_DEFAULT_BG = 1005
+private const val SETTINGS_REQUEST_PICK_PORTRAIT_BG = 1005
+
+private const val SETTINGS_REQUEST_PICK_LANDSCAPE_BG = 1007
 
 private const val SETTINGS_REQUEST_EXPORT_LOG = 1006
 
@@ -99,7 +105,130 @@ internal fun SettingsPage.handleExportLogResult(
     return true
 }
 
-internal fun SettingsPage.pickDefaultBackground() {
+internal fun SettingsPage.showDefaultBackgroundDialog() {
+    if (pageView == null) return
+    val fontColor = FontUtils.color(this)
+    lateinit var dialogRef: AlertDialog
+    val dialog = showMaterialDialog(
+        AlertDialog.Builder(this)
+            .setTitle(LanguageUtils.getString(this, R.string.btn_select_default_bg))
+            .setView(
+                DialogHelper.buildOptionRowsView(
+                    this,
+                    fontColor,
+                    listOf(
+                        DialogHelper.OptionRow(
+                            R.string.bg_option_portrait,
+                            defaultBgStateRes(portrait = true)
+                        ) {
+                            dialogRef.dismiss()
+                            pickDefaultBackground(portrait = true)
+                        },
+                        DialogHelper.OptionRow(
+                            R.string.bg_option_landscape,
+                            defaultBgStateRes(portrait = false)
+                        ) {
+                            dialogRef.dismiss()
+                            pickDefaultBackground(portrait = false)
+                        },
+                        DialogHelper.OptionRow(R.string.bg_option_unify) {
+                            dialogRef.dismiss()
+                            showUnifyDefaultBackgroundDialog()
+                        }
+                    )
+                )
+            )
+            .setPositiveButton(LanguageUtils.getString(this, R.string.btn_close), null)
+    )
+    dialogRef = dialog
+}
+
+private fun SettingsPage.defaultBgStateRes(portrait: Boolean): Int {
+    val path = BackgroundHelper.resolveDefaultBackgroundPath(this, landscape = !portrait)
+    return if (path.isEmpty()) R.string.bg_state_unset else R.string.bg_state_set
+}
+
+private fun SettingsPage.showUnifyDefaultBackgroundDialog() {
+    if (pageView == null) return
+    val fontColor = FontUtils.color(this)
+    lateinit var dialogRef: AlertDialog
+    val dialog = showMaterialDialog(
+        AlertDialog.Builder(this)
+            .setTitle(LanguageUtils.getString(this, R.string.dialog_title_unify_bg))
+            .setView(
+                DialogHelper.buildOptionRowsView(
+                    this,
+                    fontColor,
+                    listOf(
+                        DialogHelper.OptionRow(
+                            R.string.bg_unify_portrait,
+                            showChevron = false
+                        ) {
+                            dialogRef.dismiss()
+                            unifyDefaultBackground(fromPortrait = true, toPortrait = false)
+                        },
+                        DialogHelper.OptionRow(
+                            R.string.bg_unify_landscape,
+                            showChevron = false
+                        ) {
+                            dialogRef.dismiss()
+                            unifyDefaultBackground(fromPortrait = false, toPortrait = true)
+                        },
+                        DialogHelper.OptionRow(
+                            R.string.btn_cancel,
+                            showChevron = false
+                        ) {
+                            dialogRef.dismiss()
+                            // 取消只关掉这一层，回到上一个选项弹窗
+                            showDefaultBackgroundDialog()
+                        }
+                    )
+                )
+            )
+            .setOnCancelListener {
+                // 返回键取消同样回到选项弹窗，不要全部关掉
+                pageView?.post { showDefaultBackgroundDialog() }
+            }
+    )
+    dialogRef = dialog
+}
+
+private fun SettingsPage.unifyDefaultBackground(fromPortrait: Boolean, toPortrait: Boolean) {
+    // 「都使用竖屏背景」= 把竖屏背景复制到横屏槽位；反之亦然。
+    val sourcePath = BackgroundHelper.resolveDefaultBackgroundPath(this, landscape = !fromPortrait)
+    val sourceFile = sourcePath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
+    if (sourceFile == null) {
+        ToastUtils.show(this, LanguageUtils.getString(this, R.string.toast_bg_unify_missing))
+        showDefaultBackgroundDialog()
+        return
+    }
+    val targetPrefix = if (toPortrait) AppPaths.DEFAULT_BG_PORTRAIT_PREFIX
+    else AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX
+    val page = this
+    AppExecutors.io.execute {
+        val newName = SettingsStore.copyDefaultBackgroundFile(page, sourceFile, targetPrefix)
+        page.runOnUiThread {
+            if (page.pageView == null) return@runOnUiThread
+            if (newName != null) {
+                if (toPortrait) SpUtils.saveDefaultBackgroundPortraitPath(page, newName)
+                else SpUtils.saveDefaultBackgroundLandscapePath(page, newName)
+                page.applyBackground()
+                ToastUtils.show(
+                    page,
+                    LanguageUtils.getString(
+                        page,
+                        if (fromPortrait) R.string.toast_bg_unified_portrait
+                        else R.string.toast_bg_unified_landscape
+                    )
+                )
+            }
+            // 回到选项弹窗，方便立刻看到两个方向的「已设置」状态
+            page.showDefaultBackgroundDialog()
+        }
+    }
+}
+
+internal fun SettingsPage.pickDefaultBackground(portrait: Boolean) {
     val intents = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
         addCategory(Intent.CATEGORY_OPENABLE)
         type = "*/*"
@@ -107,7 +236,10 @@ internal fun SettingsPage.pickDefaultBackground() {
         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
     }
     try {
-        startActivityForResult(intents, SETTINGS_REQUEST_PICK_DEFAULT_BG)
+        startActivityForResult(
+            intents,
+            if (portrait) SETTINGS_REQUEST_PICK_PORTRAIT_BG else SETTINGS_REQUEST_PICK_LANDSCAPE_BG
+        )
     } catch (e: android.content.ActivityNotFoundException) {
         AppLog.d(TAG, "未找到可用的文件选择器")
         ToastUtils.show(this, LanguageUtils.getString(this, R.string.toast_no_file_picker))
@@ -119,23 +251,27 @@ internal fun SettingsPage.handlePickDefaultBackgroundResult(
     resultCode: Int,
     data: Intent?
 ): Boolean {
-    if (requestCode != SETTINGS_REQUEST_PICK_DEFAULT_BG) return false
+    val portrait = when (requestCode) {
+        SETTINGS_REQUEST_PICK_PORTRAIT_BG -> true
+        SETTINGS_REQUEST_PICK_LANDSCAPE_BG -> false
+        else -> return false
+    }
     if (resultCode != Activity.RESULT_OK || data == null) return true
     val uri = data.data ?: return true
     // copyDefaultBackground 会把用户选的图完整复制进存储根（可能几十 MB），
     // 放在结果回调的主线程上做会直接卡住界面。
     val page = this
+    val prefix = if (portrait) AppPaths.DEFAULT_BG_PORTRAIT_PREFIX else AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX
+    val strRes = if (portrait) R.string.toast_bg_portrait_set else R.string.toast_bg_landscape_set
     AppExecutors.io.execute {
-        val newPath = SettingsStore.copyDefaultBackground(page, uri)
+        val newPath = SettingsStore.copyDefaultBackground(page, uri, prefix)
         page.runOnUiThread {
             if (page.pageView == null) return@runOnUiThread
             if (newPath != null) {
-                SpUtils.saveDefaultBackgroundPath(page, newPath)
+                if (portrait) SpUtils.saveDefaultBackgroundPortraitPath(page, newPath)
+                else SpUtils.saveDefaultBackgroundLandscapePath(page, newPath)
                 page.applyBackground()
-                ToastUtils.show(
-                    page,
-                    LanguageUtils.getString(page, R.string.toast_default_bg_set)
-                )
+                ToastUtils.show(page, LanguageUtils.getString(page, strRes))
             }
         }
     }

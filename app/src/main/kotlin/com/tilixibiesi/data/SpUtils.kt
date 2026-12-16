@@ -36,6 +36,8 @@ object SpUtils {
     private const val KEY_BACKGROUND_ALPHA = "background_alpha"
     private const val KEY_AUDIO_FOCUS_MODE = "audio_focus_mode"
     private const val KEY_DEFAULT_BACKGROUND = "default_background_path"
+    private const val KEY_DEFAULT_BACKGROUND_PORTRAIT = "default_background_portrait_path"
+    private const val KEY_DEFAULT_BACKGROUND_LANDSCAPE = "default_background_landscape_path"
     private const val KEY_SEARCH_BTN_STYLE = "search_btn_style"
     private const val KEY_AUTO_CACHE = "auto_cache"
     private const val KEY_BILI_AUDIO_QUALITY = "bili_audio_quality"
@@ -216,8 +218,12 @@ object SpUtils {
 
     fun clearAll(context: Context) {
         val defaultBg = getDefaultBackgroundPath(context)
+        val portraitBg = getDefaultBackgroundPortraitPath(context)
+        val landscapeBg = getDefaultBackgroundLandscapePath(context)
         getSp(context).edit().clear().apply()
         if (defaultBg.isNotEmpty()) saveDefaultBackgroundPath(context, defaultBg)
+        if (portraitBg.isNotEmpty()) saveDefaultBackgroundPortraitPath(context, portraitBg)
+        if (landscapeBg.isNotEmpty()) saveDefaultBackgroundLandscapePath(context, landscapeBg)
     }
 
     fun getSearchMode(context: Context): Boolean =
@@ -252,6 +258,21 @@ object SpUtils {
     }
     fun getDefaultBackgroundPath(context: Context): String =
         getSp(context).getString(KEY_DEFAULT_BACKGROUND, "") ?: ""
+
+    /** 竖屏 / 横屏默认背景各自存文件名，未单独设置时回落到旧的单张默认背景。 */
+    fun saveDefaultBackgroundPortraitPath(context: Context, path: String) {
+        val name = if (path.contains('/')) File(path).name else path
+        getSp(context).edit().putString(KEY_DEFAULT_BACKGROUND_PORTRAIT, name).apply()
+    }
+    fun getDefaultBackgroundPortraitPath(context: Context): String =
+        getSp(context).getString(KEY_DEFAULT_BACKGROUND_PORTRAIT, "") ?: ""
+
+    fun saveDefaultBackgroundLandscapePath(context: Context, path: String) {
+        val name = if (path.contains('/')) File(path).name else path
+        getSp(context).edit().putString(KEY_DEFAULT_BACKGROUND_LANDSCAPE, name).apply()
+    }
+    fun getDefaultBackgroundLandscapePath(context: Context): String =
+        getSp(context).getString(KEY_DEFAULT_BACKGROUND_LANDSCAPE, "") ?: ""
 
     fun getAudioFocusMode(context: Context): Int =
         getSp(context).getInt(KEY_AUDIO_FOCUS_MODE, AUDIO_FOCUS_FULL_EXCLUSIVE)

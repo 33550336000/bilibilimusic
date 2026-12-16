@@ -20,8 +20,12 @@ object AppPaths {
     /** 本地音乐目录（用户可直接访问的原始音频文件）。 */
     const val MUSIC_DIR_REL = ANDROID_REL + "TilixiBiesiMusic"
 
-    /** 默认背景图目录，只保留一张 `default_background.*`。 */
+    /** 默认背景图目录，竖屏与横屏各一张（`default_portrait.*` / `default_landscape.*`），兼容旧的 `default_background.*`。 */
     const val DEFAULT_BG_REL = ANDROID_REL + "default_bg/"
+
+    const val DEFAULT_BG_PORTRAIT_PREFIX = "default_portrait"
+    const val DEFAULT_BG_LANDSCAPE_PREFIX = "default_landscape"
+    const val DEFAULT_BG_LEGACY_PREFIX = "default_background"
 
     /** 远程语言包目录。 */
     const val LANG_DIR_REL = ANDROID_REL + "language/"

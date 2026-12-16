@@ -314,8 +314,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
     }
 
-    private fun applyBackground() {
-        BackgroundHelper.applyBackground(this, backgroundLayer, SpUtils.getBackgroundAlpha(this))
+    private fun applyBackground(landscape: Boolean? = null) {
+        BackgroundHelper.applyBackground(this, backgroundLayer, SpUtils.getBackgroundAlpha(this), landscape)
     }
 
     fun refreshBackground() {
@@ -395,6 +395,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         pages.forEach { if (it.created) it.onConfigurationChanged(newConfig) }
+        // 横竖屏各有一张默认背景，方向变了要立刻换上对应那张
+        applyBackground(BackgroundHelper.isLandscapeFromOrientation(newConfig.orientation))
+        invalidateGlassBackdrop()
         rootView.forceLayout()
         contentLayer.forceLayout()
         pager.forceLayout()

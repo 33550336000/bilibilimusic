@@ -1,53 +1,102 @@
 package com.tilixibiesi.util
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.data.SpUtils
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 object BackgroundHelper {
     private const val TAG_BG_VIDEO = "bg_video"
 
     private const val BG_SAMPLE = 2
 
+    private val activeRoots = WeakHashMap<View, Boolean>()
+
     private var cacheKey: String? = null
     private var cacheRef: WeakReference<Bitmap>? = null
 
     fun setActive(rootView: View, isActive: Boolean) {
+        activeRoots[rootView] = isActive
         val video = (rootView as? ViewGroup)?.findViewWithTag<View>(TAG_BG_VIDEO)
         (video as? BackgroundVideoView)?.isActive = isActive
     }
 
     fun release(rootView: View) {
+        activeRoots.remove(rootView)
         val video = (rootView as? ViewGroup)?.findViewWithTag<View>(TAG_BG_VIDEO) ?: return
         (video as? BackgroundVideoView)?.release()
         rootView.removeView(video)
     }
 
-    fun applyBackground(context: Context, rootView: View, alphaPercent: Int) {
+    /**
+     * 按当前屏幕方向取默认背景路径：优先对应方向的背景，未单独设置时回落到旧的单张默认背景。
+     */
+    fun resolveDefaultBackgroundPath(context: Context, landscape: Boolean): String {
+        val dir = AppPaths.defaultBackgroundDir()
+        if (!dir.isDirectory) return ""
+        val primaryName = if (landscape) SpUtils.getDefaultBackgroundLandscapePath(context)
+        else SpUtils.getDefaultBackgroundPortraitPath(context)
+        val primaryPrefix = if (landscape) AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX else AppPaths.DEFAULT_BG_PORTRAIT_PREFIX
+        val primary = findBackgroundFile(dir, primaryName, primaryPrefix)
+        val legacy = findBackgroundFile(dir, SpUtils.getDefaultBackgroundPath(context), AppPaths.DEFAULT_BG_LEGACY_PREFIX)
+        return (primary ?: legacy)?.absolutePath ?: ""
+    }
+
+    private fun findBackgroundFile(dir: File, preferredName: String, prefix: String): File? {
+        if (preferredName.isNotEmpty()) {
+            val preferred = File(dir, preferredName)
+            if (preferred.isFile) return preferred
+        }
+        return dir.listFiles()?.firstOrNull { it.isFile && (it.name == prefix || it.name.startsWith("$prefix.")) }
+    }
+
+    /** 配置变更回调里的方向 → 横屏标记；未指定方向时返回 null，交给窗口实际尺寸判断。 */
+    fun isLandscapeFromOrientation(orientation: Int): Boolean? = when (orientation) {
+        Configuration.ORIENTATION_LANDSCAPE -> true
+        Configuration.ORIENTATION_PORTRAIT -> false
+        else -> null
+    }
+
+    private fun isLandscape(context: Context): Boolean {
+        // BaseActivity 的 LocalizedResources 只捕获创建时的 configuration，旋转后可能过期；
+        // 窗口的实际宽高才是当前方向。
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        if (wm != null) {
+            val bounds = wm.currentWindowMetrics.bounds
+            if (bounds.width() > 0 && bounds.height() > 0) return bounds.width() > bounds.height()
+        }
+        val cfg = context.applicationContext.resources.configuration
+        if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE) return true
+        if (cfg.orientation == Configuration.ORIENTATION_PORTRAIT) return false
+        val dm = context.resources.displayMetrics
+        return dm.widthPixels > dm.heightPixels
+    }
+
+    fun applyBackground(
+        context: Context,
+        rootView: View,
+        alphaPercent: Int,
+        landscape: Boolean? = null
+    ) {
         val existing = (rootView as? ViewGroup)
             ?.findViewWithTag<View>(TAG_BG_VIDEO) as? BackgroundVideoView
 
         // 背景图只按"当前存储根下的 default_bg 目录"解析，不直接信任设置里存的值：
         // 存储根可以被用户搬走，任何缓存下来的绝对路径都会随之失效。
-        val defaultBgDir = AppPaths.defaultBackgroundDir()
-        var defaultBgFile: File? = null
-        if (defaultBgDir.exists() && defaultBgDir.isDirectory) {
-            defaultBgFile = defaultBgDir.listFiles()?.firstOrNull { file ->
-                file.isFile && file.name.startsWith("default_background")
-            }
-        }
-
-        val finalBgPath = defaultBgFile?.takeIf { it.exists() }?.absolutePath ?: ""
+        val finalBgPath = resolveDefaultBackgroundPath(context, landscape ?: isLandscape(context))
 
         if (finalBgPath.isEmpty() || !File(finalBgPath).exists() || !isVideoFile(finalBgPath)) {
             if (existing != null) {
@@ -87,6 +136,7 @@ object BackgroundHelper {
             )
             alpha = alphaPercent / 100f
             bind(finalBgPath)
+            isActive = activeRoots[rootView] == true
         }
         host.addView(videoView, 0)
     }

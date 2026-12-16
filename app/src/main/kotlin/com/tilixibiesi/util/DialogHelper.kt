@@ -1,5 +1,6 @@
 package com.tilixibiesi.util
 import com.tilixibiesi.R
+import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 
 import android.annotation.SuppressLint
@@ -148,6 +149,75 @@ object DialogHelper {
         }
 
         return dialog
+    }
+
+    private const val ROW_NEUTRAL_COLOR = 0xFF888888.toInt()
+
+    class OptionRow(
+        val titleRes: Int,
+        val stateRes: Int? = null,
+        val showChevron: Boolean = true,
+        val onClick: () -> Unit
+    )
+
+    /**
+     * 选项弹窗的多行视图：每行「左标题 + 右状态 + ›」。
+     *
+     * 「我的」页检查更新与设置页默认背景共用这套行，保证两处样式一致。
+     * 用自定义视图而不是 setItems/setSingleChoiceItems，是因为需要右侧状态文字，
+     * 系统列表项只能显示一行文本。
+     */
+    fun buildOptionRowsView(
+        context: Context,
+        fontColor: Int,
+        rows: List<OptionRow>
+    ): View {
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+
+        for (spec in rows) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { spec.onClick() }
+            }
+            val title = TextView(context).apply {
+                text = LanguageUtils.getString(context, spec.titleRes)
+                textSize = 16f
+                setTextColor(fontColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            row.addView(title)
+            if (spec.stateRes != null) {
+                val state = TextView(context).apply {
+                    text = LanguageUtils.getString(context, spec.stateRes)
+                    textSize = 14f
+                    setTextColor(ROW_NEUTRAL_COLOR)
+                    setPadding(dp(8), 0, dp(4), 0)
+                }
+                row.addView(state)
+            }
+            if (spec.showChevron) {
+                val chevron = TextView(context).apply {
+                    text = "\u203A"
+                    textSize = 18f
+                    setTextColor(ROW_NEUTRAL_COLOR)
+                }
+                row.addView(chevron)
+            }
+            container.addView(row)
+        }
+        return container
     }
 
     fun fontColor(context: Context): Int = try {

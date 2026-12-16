@@ -25,7 +25,6 @@ import android.text.format.DateUtils
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 
 
@@ -504,131 +503,71 @@ class MePage(base: Context) : BasePage(base) {
             activity,
             AlertDialog.Builder(this)
                 .setTitle(LanguageUtils.getString(this, R.string.btn_check_update))
-                .setView(buildUpdateOptionsView(fontColor) { dialogRef.dismiss() })
+                .setView(
+                    DialogHelper.buildOptionRowsView(
+                        this,
+                        fontColor,
+                        listOf(
+                            DialogHelper.OptionRow(R.string.update_option_check_now) {
+                                dialogRef.dismiss()
+                                SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
+                                updateCheckStarted = true
+                                checkUpdate(showNoUpdateToast = true)
+                            },
+                            DialogHelper.OptionRow(
+                                R.string.update_option_accept_pre_release,
+                                if (SpUtils.isAcceptPreReleaseUpdate(this)) R.string.update_state_enabled
+                                else R.string.update_state_disabled
+                            ) {
+                                dialogRef.dismiss()
+                                confirmToggle(
+                                    titleRes = R.string.update_option_accept_pre_release,
+                                    enabled = SpUtils.isAcceptPreReleaseUpdate(this),
+                                    enableMsg = R.string.dialog_msg_pre_release_enable,
+                                    disableMsg = R.string.dialog_msg_pre_release_disable
+                                ) { target ->
+                                    SpUtils.setAcceptPreReleaseUpdate(this, target)
+                                    ToastUtils.show(
+                                        this,
+                                        LanguageUtils.getString(
+                                            this,
+                                            if (target) R.string.toast_pre_release_enabled
+                                            else R.string.toast_pre_release_disabled
+                                        )
+                                    )
+                                }
+                            },
+                            DialogHelper.OptionRow(
+                                R.string.update_option_auto_check,
+                                if (SpUtils.isAutoCheckUpdateEnabled(this)) R.string.update_state_enabled
+                                else R.string.update_state_disabled
+                            ) {
+                                dialogRef.dismiss()
+                                confirmToggle(
+                                    titleRes = R.string.update_option_auto_check,
+                                    enabled = SpUtils.isAutoCheckUpdateEnabled(this),
+                                    enableMsg = R.string.dialog_msg_check_update_enable,
+                                    disableMsg = R.string.dialog_msg_check_update_disable
+                                ) { target ->
+                                    SpUtils.setAutoCheckUpdateEnabled(this, target)
+                                    ToastUtils.show(
+                                        this,
+                                        LanguageUtils.getString(
+                                            this,
+                                            if (target) R.string.toast_check_update_enabled
+                                            else R.string.toast_check_update_disabled
+                                        )
+                                    )
+                                    // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
+                                    if (target) autoCheckUpdateIfDue(force = true)
+                                }
+                            }
+                        )
+                    )
+                )
                 .setPositiveButton(LanguageUtils.getString(this, R.string.btn_close), null)
         )
         dialogRef = dialog
-    }
-
-    /**
-     * 拼装选项弹窗的视图：三行「左标题 + 右状态 + ›」。
-     *
-     * 用 setView 自定义而不是 setItems/setSingleChoiceItems，是因为需要
-     * **右侧的状态文字**（`已启用` / `未启用`）——系统列表项只能显示一行文本。
-     * 写法与 SearchPage 的质量选择弹窗一致。
-     *
-     * @param dismiss 关闭本弹窗，点开某一项时先调用它，避免两层弹窗叠着
-     */
-    private fun buildUpdateOptionsView(
-        fontColor: Int,
-        dismiss: () -> Unit
-    ): android.view.View {
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        }
-
-        fun addRow(
-            titleRes: Int,
-            stateRes: Int?,
-            onClick: () -> Unit
-        ) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { onClick() }
-            }
-            val title = TextView(this).apply {
-                text = LanguageUtils.getString(this@MePage, titleRes)
-                textSize = 16f
-                setTextColor(fontColor)
-                layoutParams = LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            }
-            row.addView(title)
-            if (stateRes != null) {
-                val state = TextView(this).apply {
-                    text = LanguageUtils.getString(this@MePage, stateRes)
-                    textSize = 14f
-                    setTextColor(COLOR_NEUTRAL)
-                    setPadding(dp(8), 0, dp(4), 0)
-                }
-                row.addView(state)
-            }
-            val chevron = TextView(this).apply {
-                text = "\u203A"
-                textSize = 18f
-                setTextColor(COLOR_NEUTRAL)
-            }
-            row.addView(chevron)
-            container.addView(row)
-        }
-
-        // 第 1 项：立即检查更新
-        addRow(R.string.update_option_check_now, null) {
-            dismiss()
-            SpUtils.setLastUpdateCheckAt(this, System.currentTimeMillis())
-            updateCheckStarted = true
-            checkUpdate(showNoUpdateToast = true)
-        }
-        // 第 2 项：接受预发布版更新（右侧直接显示当前状态）
-        addRow(
-            R.string.update_option_accept_pre_release,
-            if (SpUtils.isAcceptPreReleaseUpdate(this)) R.string.update_state_enabled
-            else R.string.update_state_disabled
-        ) {
-            dismiss()
-            confirmToggle(
-                titleRes = R.string.update_option_accept_pre_release,
-                enabled = SpUtils.isAcceptPreReleaseUpdate(this),
-                enableMsg = R.string.dialog_msg_pre_release_enable,
-                disableMsg = R.string.dialog_msg_pre_release_disable
-            ) { target ->
-                SpUtils.setAcceptPreReleaseUpdate(this, target)
-                ToastUtils.show(
-                    this,
-                    LanguageUtils.getString(
-                        this,
-                        if (target) R.string.toast_pre_release_enabled
-                        else R.string.toast_pre_release_disabled
-                    )
-                )
-            }
-        }
-        // 第 3 项：自动检查更新（右侧直接显示当前状态）
-        addRow(
-            R.string.update_option_auto_check,
-            if (SpUtils.isAutoCheckUpdateEnabled(this)) R.string.update_state_enabled
-            else R.string.update_state_disabled
-        ) {
-            dismiss()
-            confirmToggle(
-                titleRes = R.string.update_option_auto_check,
-                enabled = SpUtils.isAutoCheckUpdateEnabled(this),
-                enableMsg = R.string.dialog_msg_check_update_enable,
-                disableMsg = R.string.dialog_msg_check_update_disable
-            ) { target ->
-                SpUtils.setAutoCheckUpdateEnabled(this, target)
-                ToastUtils.show(
-                    this,
-                    LanguageUtils.getString(
-                        this,
-                        if (target) R.string.toast_check_update_enabled
-                        else R.string.toast_check_update_disabled
-                    )
-                )
-                // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
-                if (target) autoCheckUpdateIfDue(force = true)
-            }
-        }
-        return container
     }
 
     /**
