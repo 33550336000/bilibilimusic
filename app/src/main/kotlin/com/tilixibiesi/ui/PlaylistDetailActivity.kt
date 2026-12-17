@@ -538,7 +538,7 @@ class PlaylistDetailActivity : BaseActivity() {
         }
     }
 
-    private fun applyBackground(landscape: Boolean? = null) {
+    internal fun applyBackground(landscape: Boolean? = null) {
         val alphaPercent = SpUtils.getBackgroundAlpha(this)
         BackgroundHelper.applyBackground(this, bgHost, alphaPercent, landscape)
     }

@@ -1,0 +1,449 @@
+package com.tilixibiesi.debug
+
+import com.tilixibiesi.bili.BiliAudioQuality
+import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.data.SettingsStore
+import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.ui.MainPagerActivity
+import com.tilixibiesi.ui.PlaylistDetailActivity
+import com.tilixibiesi.ui.SelectMusicActivity
+import com.tilixibiesi.ui.page.SettingsPage
+import com.tilixibiesi.ui.page.showDefaultBackgroundDialog
+import com.tilixibiesi.ui.page.showUnifyDefaultBackgroundDialog
+import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.BackgroundHelper
+import com.tilixibiesi.util.MusicServiceCommands
+import com.tilixibiesi.util.UpdateChecker
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * ADB 调试桥的命令入口。
+ *
+ * 通过 `adb shell content call --uri content://com.tilixibiesi.debugbridge/ --method <命令> --arg <参数>`
+ * 调用项目内的公开/内部方法，返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":"..."}`。
+ *
+ * 线程约定：`ContentProvider.call()` 跑在 binder 线程，所有命令投递到主线程执行并短暂等待；
+ * 超时返回 `timeout`，已投递的任务仍会继续执行。命令保持短小，网络请求等慢操作不要直接塞进来。
+ *
+ * 命令：
+ * - `ping`
+ * - `state`
+ * - `page <playlist|songs|search|me|settings|0..4>`
+ * - `music <play|pause|toggle|next|prev|stop|seek <ms>|mode <sequence|single_loop|random|0..2>>`（`play` 后可跟下标）
+ * - `pref <get|set> <key> [value]`
+ * - `bg <state|set <portrait|landscape> <file>|unify <portrait|landscape>>`
+ * - `dialog <default-bg|unify-bg>`
+ */
+object DebugBridge {
+
+    private const val TAG = "DebugBridge"
+
+    private const val MAIN_TIMEOUT_MS = 5000L
+
+    fun execute(context: Context?, method: String?, arg: String?): String {
+        if (context == null) return fail("context_unavailable")
+        val command = method?.trim().orEmpty()
+        if (command.isEmpty()) return fail("missing_method")
+        val argText = arg?.trim().orEmpty()
+        val result = runOnMain {
+            val data = dispatch(context.applicationContext, command, argText)
+            JSONObject().put("ok", true).put("data", data).toString()
+        }
+        AppLog.d(TAG, "$command ${argText.take(120)} -> ${result.take(300)}")
+        return result
+    }
+
+    private fun runOnMain(block: () -> String): String {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName) }
+        }
+        val latch = CountDownLatch(1)
+        val holder = AtomicReference<String>()
+        val handler = Handler(Looper.getMainLooper())
+        val posted = handler.post {
+            holder.set(runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName) })
+            latch.countDown()
+        }
+        if (!posted) return fail("main_thread_post_failed")
+        val finished = runCatching { latch.await(MAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!finished) return fail("timeout")
+        return holder.get() ?: fail("no_result")
+    }
+
+    private fun fail(message: String): String =
+        JSONObject().put("ok", false).put("error", message).toString()
+
+    private fun dispatch(context: Context, command: String, arg: String): Any = when (command) {
+        "ping" -> JSONObject()
+            .put("pong", true)
+            .put("version", UpdateChecker.currentVersionName(context))
+        "state" -> buildState(context)
+        "page" -> switchPage(context, arg)
+        "music" -> musicCommand(context, arg)
+        "pref" -> prefCommand(context, arg)
+        "bg" -> backgroundCommand(context, arg)
+        "dialog" -> dialogCommand(arg)
+        else -> throw IllegalArgumentException("unknown command: $command")
+    }
+
+    private fun buildState(context: Context): JSONObject {
+        val activity = ActivityTracker.current()
+        val state = JSONObject()
+            .put("version", UpdateChecker.currentVersionName(context))
+            .put("activity", activity?.javaClass?.simpleName ?: "")
+            .put("playing", MusicPlayerService.isPlaying)
+            .put("track", MusicPlayerService.currentPlayingName ?: "")
+            .put("rawTrack", MusicPlayerService.currentPlayingRawName ?: "")
+            .put("trackIndex", MusicPlayerService.currentPlayingIndex)
+            .put("serviceRunning", MusicPlayerService.isServiceRunning)
+            .put("playMode", SpUtils.getPlayMode(context))
+            .put("appVisible", MusicPlayerService.appVisible)
+        if (activity is MainPagerActivity) {
+            val page = activity.debugPageIndex()
+            state.put("page", page).put("pageName", pageName(page))
+        } else {
+            state.put("page", -1)
+        }
+        state.put("background", backgroundState(context))
+        state.put(
+            "prefs",
+            JSONObject()
+                .put("font_size", SpUtils.getFontSize(context))
+                .put("font_color", SpUtils.getFontColor(context))
+                .put("background_alpha", SpUtils.getBackgroundAlpha(context))
+                .put("search_mode", SpUtils.getSearchMode(context))
+                .put("bottom_nav", SpUtils.getBottomNavEnabled(context))
+                .put("liquid_glass", SpUtils.getLiquidGlassEnabled(context))
+                .put("liquid_glass_cards", SpUtils.getLiquidGlassCardsEnabled(context))
+                .put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
+                .put("auto_cache", SpUtils.isAutoCacheEnabled(context))
+                .put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
+                .put("app_orientation", SpUtils.getAppOrientation(context))
+                .put("play_mode", SpUtils.getPlayMode(context))
+        )
+        return state
+    }
+
+    private fun switchPage(context: Context, arg: String): Any {
+        val target = pageIndex(arg)
+        val current = ActivityTracker.current()
+        if (current is MainPagerActivity) {
+            current.setPage(target, false)
+            return JSONObject().put("page", target).put("name", pageName(target))
+        }
+        context.startActivity(Intent(context, MainPagerActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(MainPagerActivity.EXTRA_TARGET_PAGE, target)
+        })
+        return JSONObject().put("started", true).put("page", target).put("name", pageName(target))
+    }
+
+    private fun pageIndex(arg: String): Int = when (val key = arg.lowercase()) {
+        "playlist" -> MainPagerActivity.PAGE_PLAYLIST
+        "songs" -> MainPagerActivity.PAGE_SONGS
+        "search" -> MainPagerActivity.PAGE_SEARCH
+        "me" -> MainPagerActivity.PAGE_ME
+        "settings" -> MainPagerActivity.PAGE_SETTINGS
+        else -> key.toIntOrNull()?.takeIf { it in 0..MainPagerActivity.PAGE_SETTINGS }
+            ?: throw IllegalArgumentException("unknown page: $arg")
+    }
+
+    private fun pageName(index: Int): String = when (index) {
+        MainPagerActivity.PAGE_PLAYLIST -> "playlist"
+        MainPagerActivity.PAGE_SONGS -> "songs"
+        MainPagerActivity.PAGE_SEARCH -> "search"
+        MainPagerActivity.PAGE_ME -> "me"
+        MainPagerActivity.PAGE_SETTINGS -> "settings"
+        else -> index.toString()
+    }
+
+    private fun musicCommand(context: Context, arg: String): Any {
+        val parts = arg.split(Regex("\\s+"), limit = 2)
+        val action = parts.firstOrNull()?.lowercase().orEmpty()
+        val param = parts.getOrNull(1)?.trim().orEmpty()
+        when (action) {
+            "play" -> if (param.isEmpty()) {
+                MusicServiceCommands.send(context, MusicPlayerService.ACTION_PLAY)
+            } else {
+                val index = param.toIntOrNull() ?: throw IllegalArgumentException("invalid position: $param")
+                MusicServiceCommands.send(
+                    context,
+                    MusicPlayerService.ACTION_PLAY,
+                    MusicPlayerService.EXTRA_POSITION to index
+                )
+            }
+            "pause" -> MusicServiceCommands.send(context, MusicPlayerService.ACTION_PAUSE)
+            "toggle" -> if (MusicPlayerService.isPlaying) {
+                MusicServiceCommands.send(context, MusicPlayerService.ACTION_PAUSE)
+            } else {
+                if (MusicPlayerService.currentPlayingName == null) {
+                    throw IllegalStateException("no current track")
+                }
+                MusicServiceCommands.send(context, MusicPlayerService.ACTION_PLAY)
+            }
+            "next" -> MusicServiceCommands.send(context, MusicPlayerService.ACTION_NEXT)
+            "prev" -> MusicServiceCommands.send(context, MusicPlayerService.ACTION_PREV)
+            "stop" -> MusicServiceCommands.send(context, MusicPlayerService.ACTION_STOP)
+            "seek" -> {
+                val ms = param.toIntOrNull() ?: throw IllegalArgumentException("invalid position: $param")
+                MusicServiceCommands.send(
+                    context,
+                    MusicPlayerService.ACTION_SEEK,
+                    MusicPlayerService.EXTRA_SEEK_POSITION to ms
+                )
+                MusicServiceCommands.send(context, MusicPlayerService.ACTION_REQUEST_PROGRESS)
+            }
+            "mode" -> {
+                val ordinal = when (param.lowercase()) {
+                    "sequence" -> SpUtils.PlayMode.SEQUENCE.ordinal
+                    "single", "single_loop" -> SpUtils.PlayMode.SINGLE_LOOP.ordinal
+                    "random" -> SpUtils.PlayMode.RANDOM.ordinal
+                    else -> param.toIntOrNull()?.takeIf { it in 0..SpUtils.PlayMode.entries.lastIndex }
+                        ?: throw IllegalArgumentException("unknown mode: $param")
+                }
+                MusicServiceCommands.send(
+                    context,
+                    MusicPlayerService.ACTION_SWITCH_MODE,
+                    MusicPlayerService.EXTRA_MODE to ordinal
+                )
+            }
+            else -> throw IllegalArgumentException("unknown music action: $action")
+        }
+        return playbackState(context).put("accepted", true)
+    }
+
+    private fun playbackState(context: Context): JSONObject = JSONObject()
+        .put("playing", MusicPlayerService.isPlaying)
+        .put("track", MusicPlayerService.currentPlayingName ?: "")
+        .put("rawTrack", MusicPlayerService.currentPlayingRawName ?: "")
+        .put("trackIndex", MusicPlayerService.currentPlayingIndex)
+        .put("serviceRunning", MusicPlayerService.isServiceRunning)
+        .put("playMode", SpUtils.getPlayMode(context))
+
+    private fun prefCommand(context: Context, arg: String): Any {
+        val parts = arg.split(Regex("\\s+"), limit = 3)
+        val op = parts.getOrNull(0)?.lowercase().orEmpty()
+        val key = parts.getOrNull(1)?.lowercase().orEmpty()
+        return when (op) {
+            "get" -> {
+                val value = readPref(context, key) ?: throw IllegalArgumentException("unknown pref: $key")
+                JSONObject().put("key", key).put("value", value)
+            }
+            "set" -> {
+                val value = parts.getOrNull(2)?.trim().orEmpty()
+                if (value.isEmpty() && key != "dialog_font_color") {
+                    throw IllegalArgumentException("missing value for $key")
+                }
+                writePref(context, key, value)
+                afterPrefChanged(context, key)
+                JSONObject().put("key", key).put("value", readPref(context, key) ?: "")
+            }
+            else -> throw IllegalArgumentException("unknown pref action: $op (use get|set)")
+        }
+    }
+
+    private fun readPref(context: Context, key: String): Any? = when (key) {
+        "font_color" -> SpUtils.getFontColor(context)
+        "font_size" -> SpUtils.getFontSize(context)
+        "background_alpha" -> SpUtils.getBackgroundAlpha(context)
+        "play_mode" -> SpUtils.getPlayMode(context)
+        "dialog_bg_color" -> SpUtils.getDialogBgColor(context)
+        "dialog_font_color" -> SpUtils.getDialogFontColor(context)
+        "dialog_alpha" -> SpUtils.getDialogAlpha(context)
+        "audio_focus_mode" -> SpUtils.getAudioFocusMode(context)
+        "bili_audio_quality" -> SpUtils.getBiliAudioQuality(context)
+        "search_mode" -> SpUtils.getSearchMode(context)
+        "volume_key_switch" -> SpUtils.getVolumeKeySwitch(context)
+        "auto_cache" -> SpUtils.isAutoCacheEnabled(context)
+        "search_btn_transparent_style" -> SpUtils.isSearchBtnTransparentStyle(context)
+        "show_today_duration" -> SpUtils.isShowTodayDurationEnabled(context)
+        "bottom_nav" -> SpUtils.getBottomNavEnabled(context)
+        "liquid_glass" -> SpUtils.getLiquidGlassEnabled(context)
+        "liquid_glass_cards" -> SpUtils.getLiquidGlassCardsEnabled(context)
+        "main_add_button" -> SpUtils.isMainAddButtonVisible(context)
+        "main_delete_button" -> SpUtils.isMainDeleteButtonVisible(context)
+        "main_source_bili_zone" -> SpUtils.isMainSourceBiliZone(context)
+        "auto_check_update" -> SpUtils.isAutoCheckUpdateEnabled(context)
+        "accept_pre_release_update" -> SpUtils.isAcceptPreReleaseUpdate(context)
+        "app_orientation" -> SpUtils.getAppOrientation(context)
+        "auto_load_default" -> SpUtils.isAutoLoadDefaultEnabled(context)
+        "danmaku_enabled" -> SpUtils.isDanmakuEnabled(context)
+        else -> null
+    }
+
+    private fun writePref(context: Context, key: String, value: String) {
+        when (key) {
+            "font_color" -> {
+                requireColor(value)
+                SpUtils.saveFontColor(context, value)
+            }
+            "font_size" -> SpUtils.saveFontSize(context, parseInt(value, 12..24, key))
+            "background_alpha" -> SpUtils.saveBackgroundAlpha(context, parseInt(value, 0..100, key))
+            "play_mode" -> SpUtils.savePlayMode(context, parseInt(value, 0..2, key))
+            "dialog_bg_color" -> {
+                requireColor(value)
+                SpUtils.saveDialogBgColor(context, value)
+            }
+            "dialog_font_color" -> {
+                if (value.isNotEmpty()) requireColor(value)
+                SpUtils.saveDialogFontColor(context, value)
+            }
+            "dialog_alpha" -> SpUtils.saveDialogAlpha(context, parseInt(value, 0..100, key))
+            "audio_focus_mode" -> SpUtils.saveAudioFocusMode(context, parseInt(value, 0..2, key))
+            "bili_audio_quality" -> {
+                val id = value.toIntOrNull() ?: throw IllegalArgumentException("invalid $key: $value")
+                if (id != 0 && BiliAudioQuality.fromId(id) == null) {
+                    throw IllegalArgumentException("unknown bili audio quality: $id")
+                }
+                SpUtils.saveBiliAudioQuality(context, id)
+            }
+            "search_mode" -> SpUtils.saveSearchMode(context, parseBool(value))
+            "volume_key_switch" -> SpUtils.saveVolumeKeySwitch(context, parseBool(value))
+            "auto_cache" -> SpUtils.setAutoCacheEnabled(context, parseBool(value))
+            "search_btn_transparent_style" -> SpUtils.setSearchBtnTransparentStyle(context, parseBool(value))
+            "show_today_duration" -> SpUtils.setShowTodayDurationEnabled(context, parseBool(value))
+            "bottom_nav" -> SpUtils.setBottomNavEnabled(context, parseBool(value))
+            "liquid_glass" -> SpUtils.setLiquidGlassEnabled(context, parseBool(value))
+            "liquid_glass_cards" -> SpUtils.setLiquidGlassCardsEnabled(context, parseBool(value))
+            "main_add_button" -> SpUtils.setMainAddButtonVisible(context, parseBool(value))
+            "main_delete_button" -> SpUtils.setMainDeleteButtonVisible(context, parseBool(value))
+            "main_source_bili_zone" -> SpUtils.setMainSourceBiliZone(context, parseBool(value))
+            "auto_check_update" -> SpUtils.setAutoCheckUpdateEnabled(context, parseBool(value))
+            "accept_pre_release_update" -> SpUtils.setAcceptPreReleaseUpdate(context, parseBool(value))
+            "app_orientation" -> SpUtils.saveAppOrientation(context, parseInt(value, 0..2, key))
+            "auto_load_default" -> SpUtils.setAutoLoadDefaultEnabled(context, parseBool(value))
+            "danmaku_enabled" -> SpUtils.setDanmakuEnabled(context, parseBool(value))
+            else -> throw IllegalArgumentException("unknown pref: $key")
+        }
+    }
+
+    private fun afterPrefChanged(context: Context, key: String) {
+        val current = ActivityTracker.current()
+        when (key) {
+            "background_alpha" -> refreshActiveBackground()
+            "search_mode", "bottom_nav" -> (current as? MainPagerActivity)?.refreshBottomNav()
+            "liquid_glass" -> (current as? MainPagerActivity)?.refreshFloatingPlayerBar()
+            "main_source_bili_zone" -> (current as? MainPagerActivity)?.onMainSourceChanged()
+            "bili_audio_quality" -> MusicPlayerService.refreshAudioQuality(context)
+            "audio_focus_mode" -> if (MusicPlayerService.isServiceRunning) {
+                MusicServiceCommands.send(context, MusicPlayerService.ACTION_UPDATE_FOCUS_MODE)
+            }
+            "play_mode" -> if (MusicPlayerService.isServiceRunning) {
+                MusicServiceCommands.send(
+                    context,
+                    MusicPlayerService.ACTION_SWITCH_MODE,
+                    MusicPlayerService.EXTRA_MODE to SpUtils.getPlayMode(context)
+                )
+            }
+            "app_orientation" -> current?.requestedOrientation = SpUtils.getScreenOrientation(context)
+        }
+    }
+
+    private fun backgroundCommand(context: Context, arg: String): Any {
+        val parts = arg.split(Regex("\\s+"), limit = 3)
+        val action = parts.getOrNull(0)?.lowercase().orEmpty()
+        return when (action) {
+            "state" -> backgroundState(context)
+            "set" -> {
+                val direction = parts.getOrNull(1)?.lowercase().orEmpty()
+                val path = parts.getOrNull(2)?.trim().orEmpty()
+                if (direction != "portrait" && direction != "landscape") {
+                    throw IllegalArgumentException("bg set <portrait|landscape> <file>")
+                }
+                if (path.isEmpty()) throw IllegalArgumentException("missing file path")
+                val source = File(path)
+                if (!source.isFile) throw IllegalArgumentException("file not found: $path")
+                val prefix = if (direction == "portrait") AppPaths.DEFAULT_BG_PORTRAIT_PREFIX
+                else AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX
+                val name = SettingsStore.copyDefaultBackgroundFile(context, source, prefix)
+                    ?: throw IllegalStateException("copy background failed")
+                if (direction == "portrait") SpUtils.saveDefaultBackgroundPortraitPath(context, name)
+                else SpUtils.saveDefaultBackgroundLandscapePath(context, name)
+                refreshActiveBackground()
+                backgroundState(context)
+            }
+            "unify" -> {
+                val direction = parts.getOrNull(1)?.lowercase().orEmpty()
+                if (direction != "portrait" && direction != "landscape") {
+                    throw IllegalArgumentException("bg unify <portrait|landscape>")
+                }
+                val newName = BackgroundHelper.unifyDefaultBackground(
+                    context,
+                    usePortraitForBoth = direction == "portrait"
+                ) ?: throw IllegalStateException("source background not set or copy failed")
+                refreshActiveBackground()
+                backgroundState(context).put("unifiedFrom", direction).put("newName", newName)
+            }
+            else -> throw IllegalArgumentException("unknown bg action: $action (use state|set|unify)")
+        }
+    }
+
+    private fun backgroundState(context: Context): JSONObject {
+        val portrait = BackgroundHelper.resolveDefaultBackgroundPath(context, landscape = false)
+        val landscape = BackgroundHelper.resolveDefaultBackgroundPath(context, landscape = true)
+        return JSONObject()
+            .put("directory", AppPaths.defaultBackgroundDir().absolutePath)
+            .put("portrait", portrait)
+            .put("landscape", landscape)
+            .put("portraitPref", SpUtils.getDefaultBackgroundPortraitPath(context))
+            .put("landscapePref", SpUtils.getDefaultBackgroundLandscapePath(context))
+            .put("legacyPref", SpUtils.getDefaultBackgroundPath(context))
+    }
+
+    private fun refreshActiveBackground() {
+        when (val activity = ActivityTracker.current()) {
+            is MainPagerActivity -> activity.refreshBackground()
+            is PlaylistDetailActivity -> activity.applyBackground()
+            is SelectMusicActivity -> activity.applyBackground()
+        }
+    }
+
+    private fun dialogCommand(arg: String): Any {
+        val name = arg.trim().lowercase()
+        val activity = ActivityTracker.current() as? MainPagerActivity
+            ?: throw IllegalStateException("MainPagerActivity not in foreground")
+        activity.setPage(MainPagerActivity.PAGE_SETTINGS, false)
+        val page = activity.debugPageOrNull(MainPagerActivity.PAGE_SETTINGS) as? SettingsPage
+            ?: throw IllegalStateException("settings page not available")
+        if (page.pageView == null) throw IllegalStateException("settings page not created")
+        when (name) {
+            "default-bg" -> page.showDefaultBackgroundDialog()
+            "unify-bg" -> page.showUnifyDefaultBackgroundDialog()
+            else -> throw IllegalArgumentException("unknown dialog: $name (use default-bg|unify-bg)")
+        }
+        return JSONObject().put("dialog", name)
+    }
+
+    private fun requireColor(value: String) {
+        try {
+            Color.parseColor(value)
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("invalid color: $value")
+        }
+    }
+
+    private fun parseInt(value: String, range: IntRange, key: String): Int {
+        val parsed = value.toIntOrNull() ?: throw IllegalArgumentException("invalid $key: $value")
+        if (parsed !in range) throw IllegalArgumentException("$key out of range $range: $parsed")
+        return parsed
+    }
+
+    private fun parseBool(value: String): Boolean = when (value.trim().lowercase()) {
+        "1", "true", "on", "yes" -> true
+        "0", "false", "off", "no" -> false
+        else -> throw IllegalArgumentException("invalid boolean: $value")
+    }
+}

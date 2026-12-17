@@ -1,6 +1,7 @@
 package com.tilixibiesi.util
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 
 import android.content.Context
@@ -53,6 +54,23 @@ object BackgroundHelper {
         val primary = findBackgroundFile(dir, primaryName, primaryPrefix)
         val legacy = findBackgroundFile(dir, SpUtils.getDefaultBackgroundPath(context), AppPaths.DEFAULT_BG_LEGACY_PREFIX)
         return (primary ?: legacy)?.absolutePath ?: ""
+    }
+
+    /**
+     * 把某个方向的背景复制到另一个方向，返回新文件名；来源不存在时返回 null。
+     * 目标方向的偏好在这里一并保存，调用方只需刷新界面。
+     */
+    fun unifyDefaultBackground(context: Context, usePortraitForBoth: Boolean): String? {
+        val sourcePath = resolveDefaultBackgroundPath(context, landscape = !usePortraitForBoth)
+        val sourceFile = sourcePath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
+            ?: return null
+        val targetPrefix = if (usePortraitForBoth) AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX
+        else AppPaths.DEFAULT_BG_PORTRAIT_PREFIX
+        val newName = SettingsStore.copyDefaultBackgroundFile(context, sourceFile, targetPrefix)
+            ?: return null
+        if (usePortraitForBoth) SpUtils.saveDefaultBackgroundLandscapePath(context, newName)
+        else SpUtils.saveDefaultBackgroundPortraitPath(context, newName)
+        return newName
     }
 
     private fun findBackgroundFile(dir: File, preferredName: String, prefix: String): File? {

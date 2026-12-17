@@ -488,6 +488,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
     private var pendingResultTarget: BasePage? = null
 
+    internal fun debugPageIndex(): Int = currentPosition
+
+    internal fun debugPageOrNull(index: Int): BasePage? = pages.getOrNull(index)
+
     override fun setPage(position: Int, smooth: Boolean) {
         val target = position.coerceIn(0, pages.size - 1)
         if (target == PAGE_SEARCH && !isPageAvailable(PAGE_SEARCH)) {

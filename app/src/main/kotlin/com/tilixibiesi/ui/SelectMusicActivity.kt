@@ -168,7 +168,7 @@ class SelectMusicActivity : BaseActivity() {
             WindowUtils.setFullScreen(this)
     }
 
-    private fun applyBackground() {
+    internal fun applyBackground() {
         val alphaPercent = SpUtils.getBackgroundAlpha(this)
         BackgroundHelper.applyBackground(this, bgHost, alphaPercent)
     }

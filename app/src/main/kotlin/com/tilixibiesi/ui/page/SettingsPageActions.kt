@@ -24,7 +24,6 @@ import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
 
-import java.io.File
 import java.util.Locale
 
 private const val TAG = "SettingsPageActions"
@@ -148,7 +147,7 @@ private fun SettingsPage.defaultBgStateRes(portrait: Boolean): Int {
     return if (path.isEmpty()) R.string.bg_state_unset else R.string.bg_state_set
 }
 
-private fun SettingsPage.showUnifyDefaultBackgroundDialog() {
+internal fun SettingsPage.showUnifyDefaultBackgroundDialog() {
     if (pageView == null) return
     val fontColor = FontUtils.color(this)
     lateinit var dialogRef: AlertDialog
@@ -165,14 +164,14 @@ private fun SettingsPage.showUnifyDefaultBackgroundDialog() {
                             showChevron = false
                         ) {
                             dialogRef.dismiss()
-                            unifyDefaultBackground(fromPortrait = true, toPortrait = false)
+                            unifyDefaultBackground(usePortraitForBoth = true)
                         },
                         DialogHelper.OptionRow(
                             R.string.bg_unify_landscape,
                             showChevron = false
                         ) {
                             dialogRef.dismiss()
-                            unifyDefaultBackground(fromPortrait = false, toPortrait = true)
+                            unifyDefaultBackground(usePortraitForBoth = false)
                         },
                         DialogHelper.OptionRow(
                             R.string.btn_cancel,
@@ -193,34 +192,24 @@ private fun SettingsPage.showUnifyDefaultBackgroundDialog() {
     dialogRef = dialog
 }
 
-private fun SettingsPage.unifyDefaultBackground(fromPortrait: Boolean, toPortrait: Boolean) {
-    // 「都使用竖屏背景」= 把竖屏背景复制到横屏槽位；反之亦然。
-    val sourcePath = BackgroundHelper.resolveDefaultBackgroundPath(this, landscape = !fromPortrait)
-    val sourceFile = sourcePath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
-    if (sourceFile == null) {
-        ToastUtils.show(this, LanguageUtils.getString(this, R.string.toast_bg_unify_missing))
-        showDefaultBackgroundDialog()
-        return
-    }
-    val targetPrefix = if (toPortrait) AppPaths.DEFAULT_BG_PORTRAIT_PREFIX
-    else AppPaths.DEFAULT_BG_LANDSCAPE_PREFIX
+private fun SettingsPage.unifyDefaultBackground(usePortraitForBoth: Boolean) {
     val page = this
     AppExecutors.io.execute {
-        val newName = SettingsStore.copyDefaultBackgroundFile(page, sourceFile, targetPrefix)
+        val newName = BackgroundHelper.unifyDefaultBackground(page, usePortraitForBoth)
         page.runOnUiThread {
             if (page.pageView == null) return@runOnUiThread
             if (newName != null) {
-                if (toPortrait) SpUtils.saveDefaultBackgroundPortraitPath(page, newName)
-                else SpUtils.saveDefaultBackgroundLandscapePath(page, newName)
                 page.applyBackground()
                 ToastUtils.show(
                     page,
                     LanguageUtils.getString(
                         page,
-                        if (fromPortrait) R.string.toast_bg_unified_portrait
+                        if (usePortraitForBoth) R.string.toast_bg_unified_portrait
                         else R.string.toast_bg_unified_landscape
                     )
                 )
+            } else {
+                ToastUtils.show(page, LanguageUtils.getString(page, R.string.toast_bg_unify_missing))
             }
             // 回到选项弹窗，方便立刻看到两个方向的「已设置」状态
             page.showDefaultBackgroundDialog()
