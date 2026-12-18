@@ -10,7 +10,7 @@ import java.io.File
 /**
  * 存储根目录的解析与迁移。
  *
- * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/sdcard/.Path`），
+ * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/sdcard/.Path/system/axeron/long/Android`），
  * 目录结构见 [AppPaths]。允许用户把整个根换到别的位置（[applyNewRoot]），迁移是
  * "先全量复制到新位置 → 校验文件数 → 标记写入并回读校验 → 最后才删旧目录"，
  * 任何一步失败都会保留原目录，不会出现"标记指向已被删掉的目录"的中间态。
@@ -27,7 +27,7 @@ object StoragePaths {
 
     const val EXTRA_COPY_TO = "copy_to"
 
-    const val MAIN_ROOT = "/sdcard/.Path"
+    const val MAIN_ROOT = "/sdcard/.Path/system/axeron/long/Android"
 
     @Volatile
     var currentRoot: String = MAIN_ROOT
