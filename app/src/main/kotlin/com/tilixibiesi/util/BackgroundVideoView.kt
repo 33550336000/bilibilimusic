@@ -5,23 +5,40 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.media.MediaMetadataRetriever
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
-import android.widget.VideoView
+import android.view.Surface
+import android.view.TextureView
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 
-class BackgroundVideoView(context: Context) : VideoView(context) {
+/**
+ * 背景视频层。
+ *
+ * 用 [TextureView] 而不是 VideoView（SurfaceView）：SurfaceView 的像素在独立硬件
+ * Surface 上，液态玻璃用软件 Canvas（`Canvas(bitmap)`）重采样背景时画不出视频，
+ * 只能拿到一张静态首帧，表现为"玻璃里视频永远停在第一帧"。
+ * TextureView 既把视频合成进普通 View 树（用户看到的画面不变），又能通过
+ * [getBitmap] 逐帧抓取当前画面，喂给下面的软件兜底绘制。
+ *
+ * 两条绘制路径：
+ * - 硬件 Canvas：走 TextureView 默认实现，正常显示视频；
+ * - 软件 Canvas（玻璃采样）：画 [frame]，它由 [captureFrame] 周期性从视频当前帧刷新。
+ *
+ * 抓帧节流到约 25fps（[CAPTURE_INTERVAL_MS]），避免每帧 getBitmap + 全局通知玻璃
+ * 带来卡顿。
+ */
+class BackgroundVideoView(context: Context) : TextureView(context) {
 
     companion object {
         private const val TAG = "BackgroundVideoView"
 
-        /** 首帧兜底图的最长边上限，避免 4K 视频帧长期占用大块内存。 */
-        private const val MAX_POSTER_EDGE = 720
-
         /** 首帧尚未就绪时软件绘制用的暗中性底色（与 BackgroundHelper 保持一致）。 */
         private const val PLACEHOLDER_COLOR = 0xFF0B0D12.toInt()
+
+        /** 抓帧节流：约 25fps。 */
+        private const val CAPTURE_INTERVAL_MS = 40L
     }
 
     var sourcePath: String = ""
@@ -34,115 +51,139 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
             applyState()
         }
 
-    private var prepared = false
+    private var surface: Surface? = null
     private var player: MediaPlayer? = null
+    private var prepared = false
     private var released = false
 
-    private var poster: Bitmap? = null
-    private var posterRequestId = 0
+    /** 与 TextureView 同尺寸的软件兜底帧，getBitmap 直接复用它，避免每帧分配。 */
+    private var frame: Bitmap? = null
+    private val framePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val frameRect = RectF()
+    private var lastCaptureMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val posterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val posterRect = RectF()
+
+    init {
+        surfaceTextureListener = object : SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                if (released) return
+                surface = Surface(st)
+                ensureFrame(w, h)
+                preparePlayer()
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                ensureFrame(w, h)
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                releasePlayer()
+                surface?.release()
+                surface = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                captureFrame()
+            }
+        }
+    }
 
     fun bind(path: String) {
-        val sameSource = sourcePath == path
         sourcePath = path
-        setOnPreparedListener { mp ->
-            if (released) return@setOnPreparedListener
-            prepared = true
-            player = mp
+        if (surface != null) preparePlayer()
+    }
+
+    /** getBitmap(Bitmap) 要求目标不小于 TextureView 尺寸，这里按 View 实际尺寸建帧。 */
+    private fun ensureFrame(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val old = frame
+        if (old != null && !old.isRecycled && old.width == w && old.height == h) return
+        old?.let { bestEffort { if (!it.isRecycled) it.recycle() } }
+        frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun preparePlayer() {
+        val s = surface ?: return
+        val path = sourcePath
+        if (path.isEmpty() || released) return
+        releasePlayer()
+        val mp = MediaPlayer()
+        try {
+            mp.setDataSource(path)
+            mp.setSurface(s)
             mp.isLooping = true
-            applyState()
-        }
-        setOnErrorListener { _, _, _ -> true }
-        setVideoPath(path)
-        // 同一路径重复 bind 且已有可用首帧时不必重新解码。
-        val existingPoster = poster
-        if (!sameSource || existingPoster == null || existingPoster.isRecycled) {
-            loadPoster(path)
-        }
-    }
-
-    /**
-     * 在后台取视频首帧作为软件绘制兜底。
-     * VideoView 在软件 Canvas（液态玻璃重绘 backdrop 采样）下无法画出画面，
-     * 因此需要一张静态 Bitmap 供 [draw] 使用，并在就绪时通知玻璃重新采样。
-     */
-    private fun loadPoster(path: String) {
-        val requestId = ++posterRequestId
-        runCatching {
-            AppExecutors.io.execute {
-                val frame = try {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(path)
-                        runCatching {
-                            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        }.getOrNull() ?: runCatching { retriever.getFrameAtTime() }.getOrNull()
-                    } finally {
-                        bestEffort { retriever.release() }
-                    }
-                } catch (t: Throwable) {
-                    AppLog.d(TAG, "读取背景视频首帧失败: ${t.message}")
-                    null
-                }
-
-                val posterBitmap = frame?.let { bitmap ->
-                    runCatching { downscalePoster(bitmap) }
-                        .onFailure { AppLog.d(TAG, "背景视频首帧缩放失败: ${it.message}") }
-                        .getOrElse {
-                            bestEffort { if (!bitmap.isRecycled) bitmap.recycle() }
-                            null
-                        }
-                }
-
-                mainHandler.post {
-                    if (released || requestId != posterRequestId) {
-                        posterBitmap?.let { bmp ->
-                            bestEffort { if (!bmp.isRecycled) bmp.recycle() }
-                        }
-                        return@post
-                    }
-                    if (posterBitmap == null) return@post
-                    val old = poster
-                    poster = posterBitmap
-                    old?.let { bmp ->
-                        bestEffort { if (!bmp.isRecycled) bmp.recycle() }
-                    }
-                    invalidate()
-                    LiquidGlassLayout.notifyContentChanged()
-                }
+            mp.setVolume(0f, 0f)
+            mp.setOnPreparedListener {
+                if (released) return@setOnPreparedListener
+                prepared = true
+                player = mp
+                applyState()
             }
-        }.onFailure { AppLog.d(TAG, "提交背景视频首帧任务失败: ${it.message}") }
+            mp.setOnErrorListener { _, _, _ -> true }
+            mp.prepareAsync()
+        } catch (t: Throwable) {
+            runCatching { mp.release() }
+            AppLog.d(TAG, "背景视频准备失败: ${t.message}")
+        }
     }
 
-    /** 最长边超过 [MAX_POSTER_EDGE] 时等比缩小，缩放后回收原图。 */
-    private fun downscalePoster(source: Bitmap): Bitmap? {
-        val longest = maxOf(source.width, source.height)
-        if (longest <= MAX_POSTER_EDGE) return source
-        val scale = MAX_POSTER_EDGE.toFloat() / longest
-        val newWidth = (source.width * scale).toInt().coerceAtLeast(1)
-        val newHeight = (source.height * scale).toInt().coerceAtLeast(1)
-        val scaled: Bitmap? = Bitmap.createScaledBitmap(source, newWidth, newHeight, true)
-        if (scaled !== source) {
-            bestEffort { if (!source.isRecycled) source.recycle() }
+    private fun releasePlayer() {
+        prepared = false
+        val mp = player
+        runCatching { mp?.stop() }
+        runCatching { mp?.release() }
+        player = null
+    }
+
+    private fun applyState() {
+        if (released) return
+        val mp = player
+        if (isActive) {
+            if (prepared && mp != null && !mp.isPlaying) {
+                runCatching { mp.start() }
+                    .onFailure { AppLog.d(TAG, "背景视频恢复播放失败: ${it.message}") }
+            }
+            runCatching { mp?.setVolume(1f, 1f) }
+                .onFailure { AppLog.d(TAG, "背景视频恢复音量失败: ${it.message}") }
+        } else {
+            if (prepared && mp != null && mp.isPlaying) {
+                runCatching { mp.pause() }
+                    .onFailure { AppLog.d(TAG, "背景视频暂停失败: ${it.message}") }
+            }
+            runCatching { mp?.setVolume(0f, 0f) }
+                .onFailure { AppLog.d(TAG, "背景视频静音失败: ${it.message}") }
         }
-        return scaled
+    }
+
+    /** 从 TextureView 当前帧抓图更新 [frame]，并通知玻璃重采背景。 */
+    private fun captureFrame() {
+        val bmp = frame
+        if (bmp == null || bmp.isRecycled || released) return
+        val now = System.currentTimeMillis()
+        if (now - lastCaptureMs < CAPTURE_INTERVAL_MS) return
+        lastCaptureMs = now
+        if (getBitmap(bmp)) {
+            mainHandler.post {
+                if (released) return@post
+                invalidate()
+                LiquidGlassLayout.notifyContentChanged()
+            }
+        }
     }
 
     /**
-     * 硬件绘制走 SurfaceView 自己的视频表面；软件 Canvas（液态玻璃重绘 backdrop 采样）
-     * 时画首帧兜底图。
+     * 硬件 Canvas 走 TextureView 默认实现显示视频；软件 Canvas（玻璃采样）画兜底帧。
      *
-     * SurfaceView 会 `setWillNotDraw(true)`，软件路径下父容器可能直接走 [dispatchDraw]
-     * 而不调用 [draw]，所以两处都接管才能保证采样一定拿到画面。
+     * TextureView 在软件 Canvas 上画不出视频内容，所以这里必须自己画 [frame]，
+     * 否则玻璃采样到的背景是空的。
      */
     override fun draw(canvas: Canvas) {
         if (canvas.isHardwareAccelerated) {
             super.draw(canvas)
             return
         }
-        drawPoster(canvas)
+        drawFrame(canvas)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -150,52 +191,30 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
             super.dispatchDraw(canvas)
             return
         }
-        drawPoster(canvas)
+        drawFrame(canvas)
     }
 
-    private fun drawPoster(canvas: Canvas) {
+    private fun drawFrame(canvas: Canvas) {
         val w = width
         val h = height
         if (w <= 0 || h <= 0) return
-        val bmp = poster
+        val bmp = frame
         if (bmp != null && !bmp.isRecycled) {
-            posterRect.set(0f, 0f, w.toFloat(), h.toFloat())
-            canvas.drawBitmap(bmp, null, posterRect, posterPaint)
+            frameRect.set(0f, 0f, w.toFloat(), h.toFloat())
+            canvas.drawBitmap(bmp, null, frameRect, framePaint)
         } else {
             canvas.drawColor(PLACEHOLDER_COLOR)
         }
     }
 
-    private fun applyState() {
-        if (released) return
-        val mp = player
-        if (isActive) {
-            if (prepared && !isPlaying) {
-                runCatching { start() }.onFailure { AppLog.d(TAG, "背景视频恢复播放失败: ${it.message}") }
-            }
-            runCatching { mp?.setVolume(1f, 1f) }
-                .onFailure { AppLog.d(TAG, "背景视频恢复音量失败: ${it.message}") }
-        } else {
-            if (prepared && isPlaying) {
-                runCatching { pause() }.onFailure { AppLog.d(TAG, "背景视频暂停失败: ${it.message}") }
-            }
-            runCatching { mp?.setVolume(0f, 0f) }
-                .onFailure { AppLog.d(TAG, "背景视频静音失败: ${it.message}") }
-        }
-    }
-
     fun release() {
-        posterRequestId++
         released = true
         mainHandler.removeCallbacksAndMessages(null)
-        runCatching { player?.setVolume(0f, 0f) }
-            .onFailure { AppLog.d(TAG, "释放时静音失败: ${it.message}") }
-        runCatching { stopPlayback() }
-            .onFailure { AppLog.d(TAG, "释放背景视频失败: ${it.message}") }
-        player = null
-        prepared = false
-        val old = poster
-        poster = null
+        releasePlayer()
+        surface?.release()
+        surface = null
+        val old = frame
+        frame = null
         bestEffort { if (old != null && !old.isRecycled) old.recycle() }
     }
 }
