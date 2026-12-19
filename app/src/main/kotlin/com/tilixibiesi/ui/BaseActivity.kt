@@ -172,7 +172,8 @@ open class BaseActivity : Activity() {
         }
         applyBottomNavGlass(navBar)
         // 亮度变化时只刷新高亮色，不能在这里调 refreshContentTint（会递归）。
-        navBar.onBackdropLumaChanged = { (this as? MainPagerActivity)?.updateNavHighlight() }
+        // 上面的 `this !is MainPagerActivity` 已把它智能转换；lambda 里直接调用即可。
+        navBar.onBackdropLumaChanged = { updateNavHighlight() }
 
         for (i in 0 until content.childCount) {
             val child = content.getChildAt(i)
