@@ -50,7 +50,9 @@ class SettingsPage(base: Context) : BasePage(base) {
         private const val TAG = "SettingsPage"
 
         private const val CARD_CORNER_DP = 32f
-        private const val CARD_BLUR_DP = 5f
+        private const val CARD_BLUR_DP = 12f
+        private const val CARD_TILT_ENABLED = true
+        private const val CARD_PRESS_ENABLED = true
 
         private val CARD_IDS = intArrayOf(
             R.id.title_section_display,
@@ -129,18 +131,27 @@ class SettingsPage(base: Context) : BasePage(base) {
                 card.solidWhenDisabled = false
                 card.background = resources.getDrawable(R.drawable.card_background_semi, null)
                 card.glassEnabled = false
+                card.adaptiveContent = false
                 continue
             }
             card.background = null
             card.solidWhenDisabled = false
-            card.tiltEnabled = false
-            card.pressEnabled = false
+            card.tiltEnabled = CARD_TILT_ENABLED
+            card.pressEnabled = CARD_PRESS_ENABLED
             card.cornerRadiusDp = CARD_CORNER_DP
             card.blurRadiusDp = CARD_BLUR_DP
             card.backdropSource = host.backgroundLayer
+            card.overlaySource = rootView
+            card.adaptiveContent = true
             card.glassEnabled = true
         }
         host.invalidateGlassBackdrop()
+        LiquidGlassLayout.notifyContentChanged()
+    }
+
+    /** 折叠/展开卡片或切换字体颜色后，玻璃后面的内容变了，通知所有玻璃重采。 */
+    internal fun onGlassContentChanged() {
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun refreshBottomNav() {
@@ -362,7 +373,11 @@ class SettingsPage(base: Context) : BasePage(base) {
             toastWhenTurnedOn = R.string.toast_liquid_glass_enabled,
             isEnabled = { SpUtils.getLiquidGlassEnabled(this) },
             setEnabled = { SpUtils.setLiquidGlassEnabled(this, it) },
-            onConfirm = { (activity as? MainPagerActivity)?.refreshFloatingPlayerBar() }
+            onConfirm = {
+                (activity as? MainPagerActivity)?.refreshFloatingPlayerBar()
+                // 卡片开关默认跟随总开关；总开关变化时设置页卡片也要立即跟着更新。
+                applyCardGlass()
+            }
         )
 
         setupToggleButton(
@@ -561,6 +576,7 @@ class SettingsPage(base: Context) : BasePage(base) {
             etFontColorSyncing = false
         }
         SpUtils.saveFontColor(this@SettingsPage, hex)
+        onGlassContentChanged()
     }
 
     private fun loadCurrentSettings() {

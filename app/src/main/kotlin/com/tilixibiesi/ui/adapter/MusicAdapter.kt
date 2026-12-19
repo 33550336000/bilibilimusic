@@ -4,6 +4,7 @@ import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.ViewUtils
 
@@ -38,6 +39,8 @@ class MusicAdapter(
 
         themeLoaded = false
         super.notifyDataSetChanged()
+        // 列表内容/文字变化不改变玻璃的几何签名，主动通知重新采样
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private var themeFontColor: Int = Color.WHITE

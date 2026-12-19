@@ -1,6 +1,7 @@
 package com.tilixibiesi.bili
 import com.tilixibiesi.R
 import com.tilixibiesi.model.BiliVideo
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
 
@@ -170,11 +171,13 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
     fun addData(videos: List<BiliVideo>) {
         internalList.addAll(videos)
         notifyDataSetChanged()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     fun clearData() {
         internalList.clear()
         notifyDataSetChanged()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     fun releaseCovers() {
@@ -391,6 +394,8 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
                     imageView.setImageBitmap(bitmap)
                 }
             }
+            // 封面回填后内容变化，通知玻璃重新采样
+            LiquidGlassLayout.notifyContentChanged()
         }
     }
 

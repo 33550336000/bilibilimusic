@@ -44,6 +44,7 @@ internal fun SettingsPage.setupCollapsibleSections() {
                 collapsedSet.remove(key)
             }
             SpUtils.setCollapsedSections(this, collapsedSet)
+            onGlassContentChanged()
         }
     }
 }

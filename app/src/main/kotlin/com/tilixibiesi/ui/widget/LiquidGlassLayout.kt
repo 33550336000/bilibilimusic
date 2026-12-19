@@ -24,6 +24,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Looper
+import android.os.Handler
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -34,6 +36,13 @@ import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
 
 import kotlin.math.abs
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * 「液态玻璃」容器：把**下层内容**模糊、折射后绘制成一块圆角玻璃，盖在自己的子 View 之下。
@@ -63,7 +72,8 @@ import kotlin.math.abs
  * 按压时着色器里的 `uPress` / `uTilt` 会变化，表现为玻璃被压薄与反光位移。
  * 传感器在 [onDetachedFromWindow] 中注销，避免页面销毁后继续收数据。
  *
- * 是否启用由设置项「液态玻璃」控制；[isAvailable] 返回当前设备能否走着色器路径。
+ * 是否启用由设置项「液态玻璃」控制；[isAvailable] 返回当前设备能否走玻璃渲染路径
+ * （Android 13+ 使用 AGSL 着色器，Android 12 用 RenderNode 模糊 + 半透明 tint 降级）。
  *
  * ## ⚠️ 不建议再改这套渲染逻辑（包括"性能优化"）
  * 这里记录的是**实测过的结论**，不是保守猜测。动手改之前请先读完：
@@ -100,7 +110,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     companion object {
         private const val TAG = "LiquidGlassLayout"
 
-        private const val DOWNSCALE = 3
+        private const val DOWNSCALE = 2
 
         private const val SAMPLE_COLS = 12
         private const val SAMPLE_ROWS = 12
@@ -108,135 +118,277 @@ class LiquidGlassLayout @JvmOverloads constructor(
         private const val CORNER_DP = 26f
         private const val BEVEL_DP = 18f
 
+        /** 采样框四周额外扩出的 dp：覆盖模糊 sigma 与边缘折射位移，避免边缘采到玻璃自身。 */
+        private const val PAD_BASE_DP = 8f
+        private const val PAD_BLUR_FACTOR = 2.0f
+        private const val PAD_MIN_DP = 24f
+        private const val PAD_MAX_DP = 44f
+
         private const val TILT_SMOOTHING = 0.08f
         private const val TILT_DEADZONE = 0.02f
+        private const val TILT_RANGE_RAD = 0.80f
 
         private const val PRESS_IN_MS = 90L
         private const val PRESS_OUT_MS = 160L
+        private const val PRESS_SCALE_DOWN = 0.985f
+        private const val PRESS_SCALE_OUT_MS = 220L
+        private const val TOUCH_IN_MS = 120L
+        private const val TOUCH_OUT_MS = 220L
 
         private const val ADAPT_LOWPASS = 0.35f
+        private const val DARK_LUMA_THRESHOLD = 0.48f
 
         private var captureDepth = 0
+        // 实例方法（dispatchDraw / 采样）会读写；保持 internal 避免新增 SyntheticAccessor。
+        internal var captureOwner: LiquidGlassLayout? = null
 
         internal val capturingBackdrop: Boolean get() = captureDepth > 0
+
+        @Volatile
+        internal var contentVersion = 0
+
+        internal val liveInstances = Collections.newSetFromMap(
+            WeakHashMap<LiquidGlassLayout, Boolean>()
+        )
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        internal var pendingNotify = false
+        private val notifyRunnable = Runnable {
+            val snapshot = synchronized(liveInstances) {
+                pendingNotify = false
+                liveInstances.toList()
+            }
+            for (glass in snapshot) {
+                glass.invalidateBackdrop()
+                glass.invalidate()
+            }
+        }
 
         private val shaderSupported: Boolean by lazy {
             Build.VERSION.SDK_INT >= 33 && runCatching { RuntimeShader(AGSL) }.isSuccess
         }
 
-        fun isAvailable(): Boolean = shaderSupported
+        internal val blurSupported: Boolean
+            get() = Build.VERSION.SDK_INT >= 31
+
+        /**
+         * 当前设备能否走玻璃渲染路径。
+         *
+         * Android 12（31/32）没有 AGSL，但 RenderNode 模糊可用，走 [drawFallback] 的
+         * 「模糊 + 半透明 tint」毛玻璃降级；Android 13+ 走完整着色器。
+         */
+        fun isAvailable(): Boolean = blurSupported
+
+        /**
+         * 内容（封面、列表、文字、视频帧等）发生变化时由调用方主动通知。
+         *
+         * 只递增版本号并让所有已挂载的玻璃实例失效，不做任何跨卡共享采样或全局快照；
+         * 每张玻璃仍然走自己的 `refreshBackdropIfNeeded` 捕获路径。
+         */
+        fun notifyContentChanged() {
+            contentVersion++
+            val shouldPost = synchronized(liveInstances) {
+                if (pendingNotify) false else {
+                    pendingNotify = true
+                    true
+                }
+            }
+            if (shouldPost) mainHandler.post(notifyRunnable)
+        }
+
+        /**
+         * 超椭圆（squircle）轮廓，与 AGSL 里的 `sdSquircle` 对齐。
+         *
+         * 普通 `addRoundRect` 的曲率在圆角与直边交界处是断开的，玻璃边缘的折射高光
+         * 会出现一条明显的"折线"；超椭圆让曲率连续过渡，这是 iOS 26 液态玻璃的
+         * 关键观感之一。
+         */
+        internal fun buildSquirclePath(path: Path, w: Float, h: Float, corner: Float) {
+            path.reset()
+            if (w <= 0f || h <= 0f) return
+            val hw = w * 0.5f
+            val hh = h * 0.5f
+            val r = corner.coerceIn(0f, minOf(hw, hh))
+            if (r <= 0.01f) {
+                path.addRect(0f, 0f, w, h, Path.Direction.CW)
+                return
+            }
+            val n = 4.5f
+            val exp = 2f / n
+            val steps = 8
+            val lx = hw - (hw - r)      // 左侧圆角圆心 x
+            val rx = hw + (hw - r)      // 右侧圆角圆心 x
+            val ty = hh - (hh - r)      // 上侧圆角圆心 y
+            val by = hh + (hh - r)      // 下侧圆角圆心 y
+
+            fun u(theta: Double) = r * cos(theta).toFloat().coerceAtLeast(0f).pow(exp)
+            fun v(theta: Double) = r * sin(theta).toFloat().coerceAtLeast(0f).pow(exp)
+
+            path.moveTo(lx, ty - r)
+            path.lineTo(rx, ty - r)
+            // 右上角：顶边 → 右边
+            for (i in 1..steps) {
+                val t = PI * 0.5 * i / steps
+                path.lineTo(rx + v(t), ty - u(t))
+            }
+            path.lineTo(rx + r, by)
+            // 右下角：右边 → 底边
+            for (i in 1..steps) {
+                val t = PI * 0.5 * i / steps
+                path.lineTo(rx + u(t), by + v(t))
+            }
+            path.lineTo(lx, by + r)
+            // 左下角：底边 → 左边
+            for (i in 1..steps) {
+                val t = PI * 0.5 * i / steps
+                path.lineTo(lx - v(t), by + u(t))
+            }
+            path.lineTo(lx - r, ty)
+            // 左上角：左边 → 顶边
+            for (i in 1..steps) {
+                val t = PI * 0.5 * i / steps
+                path.lineTo(lx - u(t), ty - v(t))
+            }
+            path.close()
+        }
 
         val AGSL = """
 uniform shader uBackdrop;
 uniform float2 uSize;
+uniform float2 uOffset;
 uniform float uCorner;
 uniform float uBevel;
 uniform float2 uTilt;
 uniform float uPress;
 uniform float uAdapt;
+uniform float2 uTouch;
+uniform float uTouchAmt;
 
-float sdRoundBox(float2 p, float2 b, float r) {
+float sdSquircle(float2 p, float2 b, float r) {
+    float n = 4.5;
     float2 q = abs(p) - b + r;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float2 qp = max(q, float2(0.0, 0.0));
+    float norm = pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
+    return min(max(q.x, q.y), 0.0) + norm - r;
 }
 
-float2 clampSample(float2 q) {
-    return clamp(q, float2(0.5, 0.5), uSize - float2(0.5, 0.5));
+float2 clampSample(float2 viewPos) {
+    float2 lo = float2(0.5, 0.5) - uOffset;
+    float2 hi = uSize + uOffset - float2(0.5, 0.5);
+    return clamp(viewPos, lo, hi) + uOffset;
 }
 
 half4 main(float2 fragCoord) {
+    float2 p = fragCoord - uOffset;
     float2 halfSize = uSize * 0.5;
-    float2 p = fragCoord;
+    float2 center = p - halfSize;
+    float r = clamp(uCorner, 0.0, min(halfSize.x, halfSize.y));
 
-    float d = sdRoundBox(p - halfSize, halfSize, uCorner);
-    float e = 1.5;
+    float d = sdSquircle(center, halfSize, r);
+    float e = 1.25;
     float2 g = float2(
-        sdRoundBox(p + float2(e, 0.0) - halfSize, halfSize, uCorner) - d,
-        sdRoundBox(p + float2(0.0, e) - halfSize, halfSize, uCorner) - d
+        sdSquircle(center + float2(e, 0.0), halfSize, r) - d,
+        sdSquircle(center + float2(0.0, e), halfSize, r) - d
     );
     float glen = length(g);
-    float2 n = glen > 0.000001 ? g / glen : float2(0.0);
+    float2 n = glen > 0.000001 ? g / glen : float2(0.0, 0.0);
 
-    float bevel = max(uBevel, 1.0);
-    bevel *= mix(1.0, 0.72, uPress);
+    float bevel = max(uBevel, 1.0) * mix(1.0, 0.86, uPress);
     float inward = clamp((-d) / bevel, 0.0, 1.0);
     float edge = 1.0 - inward;
     float h = sqrt(max(0.0, 1.0 - edge * edge));
 
-    float3 N = normalize(float3(n * edge * 1.20, h + 0.28));
-
+    float3 N = normalize(float3(n * edge * 1.10, h + 0.32));
     float3 I = float3(0.0, 0.0, -1.0);
-    float eta = 1.0 / 1.48;
+    float eta = 1.0 / 1.46;
     float cosi = -dot(N, I);
     float k = 1.0 - eta * eta * (1.0 - cosi * cosi);
     float3 T = k < 0.0 ? reflect(I, N) : eta * I + (eta * cosi - sqrt(k)) * N;
+    float2 dir = T.xy / max(abs(T.z), 0.25);
 
-    float2 dir = T.xy / max(abs(T.z), 0.20);
-
-    float shrinkBase = bevel * mix(0.055, 0.075, uPress);
-    float2 centered = (p - halfSize) / halfSize;
+    float shrinkBase = bevel * mix(0.050, 0.080, uPress);
+    float2 centered = center / float2(max(halfSize.x, 1.0), max(halfSize.y, 1.0));
     float2 shrinkVec = -centered * shrinkBase;
 
-    float strength = bevel * mix(0.34, 0.52, uPress) * edge * edge * edge;
+    float strength = bevel * mix(0.28, 0.46, uPress) * edge * edge * edge;
+    float2 basePos = p + shrinkVec + dir * strength;
+    float disp = strength * mix(0.06, 0.14, uPress);
+    half4 sR = uBackdrop.eval(clampSample(basePos + dir * disp));
+    half4 sG = uBackdrop.eval(clampSample(basePos));
+    half4 sB = uBackdrop.eval(clampSample(basePos - dir * disp));
 
-    float2 base = p + shrinkVec + dir * strength;
-
-    float disp = strength * mix(0.10, 0.16, uPress);
-    half4 sR = uBackdrop.eval(clampSample(base + dir * disp));
-    half4 sG = uBackdrop.eval(clampSample(base));
-    half4 sB = uBackdrop.eval(clampSample(base - dir * disp));
-
-    float3 neutral = float3(0.86, 0.87, 0.90);
+    float3 fallback = mix(
+        float3(0.06, 0.07, 0.09),
+        float3(0.93, 0.94, 0.97),
+        clamp(uAdapt, 0.0, 1.0)
+    );
     float a = clamp(float(sG.a), 0.0, 1.0);
-    float3 col = float3(float(sR.r), float(sG.g), float(sB.b)) + (1.0 - a) * neutral;
+    float3 col = float3(float(sR.r), float(sG.g), float(sB.b)) + (1.0 - a) * fallback;
 
-    half4 m = uBackdrop.eval(clampSample(p - n * (bevel * 1.35) * edge));
+    half4 m = uBackdrop.eval(clampSample(p - n * (bevel * 1.15) * edge));
     float ma = clamp(float(m.a), 0.0, 1.0);
-    float3 echo = float3(float(m.r), float(m.g), float(m.b)) + (1.0 - ma) * neutral;
-    col = mix(col, echo, smoothstep(0.72, 1.0, edge) * 0.22);
+    float3 echo = float3(float(m.r), float(m.g), float(m.b)) + (1.0 - ma) * fallback;
+    col = mix(col, echo, smoothstep(0.78, 1.0, edge) * 0.14);
 
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
-    col = luma + (col - luma) * 1.50;
-    col = (col - 0.5) * 1.06 + 0.5;
+    col = luma + (col - luma) * 1.06;
+    col = (col - 0.5) * 1.01 + 0.5;
 
-    float filmScale = mix(1.55, 0.55, uAdapt);
-    float film = mix(0.02, 0.075, smoothstep(0.72, 1.0, edge)) * filmScale;
-    film *= mix(1.0, 1.35, uPress);
+    float darkAmt = 1.0 - smoothstep(0.05, 0.55, uAdapt);
+    float lightAmt = smoothstep(0.45, 0.95, uAdapt);
+    col = mix(col, col * float3(0.86, 0.88, 0.92), darkAmt * 0.35);
+    col = mix(col, col * 0.96 + float3(0.04, 0.04, 0.045), lightAmt * 0.35);
+
+    float film = smoothstep(0.78, 1.0, edge) * mix(0.015, 0.045, clamp(uAdapt, 0.0, 1.0));
+    film *= mix(1.0, 1.25, uPress);
     col = mix(col, float3(1.0), clamp(film, 0.0, 1.0));
 
-    float rimW = clamp(2.0 / max(bevel, 1.0), 0.0, 0.12);
-    float rim = smoothstep(1.0 - rimW * 3.0, 1.0, edge);
+    float rimW = clamp(1.8 / max(bevel, 1.0), 0.02, 0.16);
+    float rim = smoothstep(1.0 - rimW * 2.0, 1.0, edge);
     float fres = pow(1.0 - clamp(dot(N, float3(0.0, 0.0, 1.0)), 0.0, 1.0), 3.0);
 
     float2 lightDir = normalize(float2(-0.55, -0.83));
     float facing = clamp(dot(n, lightDir), -1.0, 1.0);
-    float dirWeight = mix(0.35, 1.0, (facing + 1.0) * 0.5);
+    float dirWeight = mix(0.22, 1.0, (facing + 1.0) * 0.5);
+    float topBias = mix(0.85, 1.12, 1.0 - clamp(p.y / max(uSize.y, 1.0), 0.0, 1.0));
+    float rimScale = mix(1.0, 0.82, clamp(uAdapt, 0.0, 1.0))
+        * mix(1.0, 1.25, uPress) * topBias * dirWeight;
+    col += float3(fres * 0.085 * rimScale);
+    col += float3(rim * 0.15 * rimScale);
+    float shadowSide = clamp(-facing, 0.0, 1.0);
+    col -= float3(rim * 0.05 * shadowSide * mix(0.35, 1.0, lightAmt));
 
-    float topBias = mix(0.90, 1.15, 1.0 - clamp(p.y / uSize.y, 0.0, 1.0));
-    float rimScale = mix(1.15, 0.85, uAdapt) * mix(1.0, 1.5, uPress)
-        * topBias * dirWeight;
-    col += float3(fres * 0.16 * rimScale);
-    col += float3(rim * 0.30 * rimScale);
+    float2 hlDefault = float2(
+        uSize.x * (0.5 + uTilt.x * 0.28),
+        uSize.y * (0.28 + uTilt.y * 0.20)
+    );
+    float2 hlTouch = float2(uTouch.x * uSize.x, uTouch.y * uSize.y);
+    float2 hl = mix(hlDefault, hlTouch, clamp(uTouchAmt, 0.0, 1.0) * 0.85);
+    float2 hd = (p - hl) / float2(uSize.x * 0.55, uSize.y * 1.10);
+    float highlight = 1.0 - smoothstep(0.0, 0.9, length(hd));
+    col += float3(highlight * mix(0.028, 0.050, uTouchAmt));
 
-    float2 hl = float2(uSize.x * (0.5 + uTilt.x * 0.30), uSize.y * (0.30 + uTilt.y * 0.22));
-    float hd = length((p - hl) / float2(uSize.x * 0.55, uSize.y * 1.10));
-    col += float3(smoothstep(0.85, 0.0, hd) * 0.035);
+    float2 td = (p - hlTouch) / float2(
+        max(uSize.x * 0.12, 1.0),
+        max(uSize.y * 0.12, 1.0)
+    );
+    float touchCore = (1.0 - smoothstep(0.0, 1.0, length(td))) * uTouchAmt;
+    col += float3(touchCore * 0.06);
 
-    float2 c = (p - halfSize) / halfSize;
+    float2 c = centered;
     float core = 1.0 - smoothstep(0.0, 1.25, length(c));
-    float glowGain = mix(0.085, 0.045, uAdapt) * uPress;
+    float glowGain = mix(0.06, 0.03, clamp(uAdapt, 0.0, 1.0)) * uPress;
     col += float3(core * glowGain);
     float edgeGlow = smoothstep(0.55, 1.0, edge) * uPress;
-    col += float3(edgeGlow * 0.10 * mix(1.0, 0.7, uAdapt));
+    col += float3(edgeGlow * 0.06 * mix(1.0, 0.8, clamp(uAdapt, 0.0, 1.0)));
 
-    float topRim = (1.0 - smoothstep(0.0, 0.045, p.y / uSize.y)) * smoothstep(0.0, 0.30, inward);
-    col += float3(topRim * 0.05);
+    float topRim = (1.0 - smoothstep(0.0, 0.045, p.y / max(uSize.y, 1.0)))
+        * smoothstep(0.0, 0.30, inward);
+    col += float3(topRim * 0.04);
 
     float2 gp = p * 1.35;
     float grain = fract(sin(dot(gp, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    col += float3(grain * 0.016 * mix(1.0, 0.6, uPress));
-
-    col *= 0.99;
+    col += float3(grain * 0.003 * mix(1.0, 0.6, uPress));
 
     float mask = 1.0 - smoothstep(-1.5, 0.5, d);
     return half4(half3(clamp(col, 0.0, 1.0) * mask), mask);
@@ -249,6 +401,7 @@ half4 main(float2 fragCoord) {
             if (field === value) return
             detachWatcher()
             field = value
+            // 换采样源后旧签名失效，避免新源要等下一次滚动才被采样。
             invalidateBackdrop()
             if (isAttachedToWindow) value?.viewTreeObserver?.addOnPreDrawListener(preDrawWatcher)
             invalidate()
@@ -271,11 +424,13 @@ half4 main(float2 fragCoord) {
             invalidate()
         }
 
-    var blurRadiusDp: Float = 6f
+    var blurRadiusDp: Float = 14f
         set(value) {
             if (field == value) return
             field = value
             blurEffect = null
+            padPx = computePadPx()
+            invalidateBackdrop()
             invalidate()
         }
 
@@ -295,11 +450,35 @@ half4 main(float2 fragCoord) {
             if (field == value) return
             field = value
             updateTiltSensor()
+            invalidate()
         }
+
+    /**
+     * 是否根据背景明暗自动映射子 View 的文字/图标颜色。
+     *
+     * 只影响「直接画在玻璃上」的控件（无背景或只有透明 ripple 背景），
+     * 自带不透明底色的按钮、输入框保持原样，避免把黑字白底翻成白字白底。
+     */
+    var adaptiveContent: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            post { refreshContentTint() }
+        }
+
+    /** 背景平均亮度变化回调（0 黑 ~ 1 白），用于页面自行映射强调色/状态色等。 */
+    var onBackdropLumaChanged: ((Float) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private var cornerPx = CORNER_DP * density
     private val bevelPx = BEVEL_DP * density
+    private var padPx = computePadPx()
+
+    private fun computePadPx(): Float {
+        val padDp = (blurRadiusDp * PAD_BLUR_FACTOR + PAD_BASE_DP)
+            .coerceIn(PAD_MIN_DP, PAD_MAX_DP)
+        return padDp * density
+    }
 
     private val clipPath = Path()
     private val boundsF = RectF()
@@ -315,7 +494,7 @@ half4 main(float2 fragCoord) {
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = density
-        color = 0x59FFFFFF
+        color = 0x33FFFFFF
     }
     private val solidBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -324,9 +503,7 @@ half4 main(float2 fragCoord) {
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val captureProxyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x33EEEDF4
-    }
+    private val outlinePath = Path()
 
     private var backdrop: Bitmap? = null
     private var captureCanvas: Canvas? = null
@@ -345,6 +522,7 @@ half4 main(float2 fragCoord) {
     private var shaderNodeBw = -1
     private var shaderNodeBh = -1
     private var shaderNodeGeneration = -1
+    private var shaderNodePad = Float.NaN
 
     private var blurNodeGeneration = -1
     private var blurNodeW = -1
@@ -358,12 +536,16 @@ half4 main(float2 fragCoord) {
 
     private var effectWidth = -1
     private var effectHeight = -1
+    private var effectPad = Float.NaN
     private var effectCorner = Float.NaN
     private var effectBevel = Float.NaN
     private var effectTiltX = Float.NaN
     private var effectTiltY = Float.NaN
     private var effectPress = Float.NaN
     private var effectAdapt = Float.NaN
+    private var effectTouchX = Float.NaN
+    private var effectTouchY = Float.NaN
+    private var effectTouchAmt = Float.NaN
 
     private val blurNode = RenderNode("liquidGlassBlur")
     private val shaderNode = RenderNode("liquidGlassShader")
@@ -379,17 +561,64 @@ half4 main(float2 fragCoord) {
 
     private var press = 0f
     private var pressAnimator: ValueAnimator? = null
+    private var scaleAnimator: ValueAnimator? = null
+
+    private var touchX = 0.5f
+    private var touchY = 0.5f
 
     var pressEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                pressAnimator?.cancel()
+                scaleAnimator?.cancel()
+                press = 0f
+                scaleX = 1f
+                scaleY = 1f
+                invalidate()
+            }
+        }
 
-    private var adaptLuma = 0.5f
+    // 未采样前按暗底兜底：文字用浅色、tint 用暗色，与 hasSampledBackdrop / seekbar 语义一致。
+    private var adaptLuma = 0f
     private var adaptSampledSignature = Int.MIN_VALUE
+    private var adaptInitialized = false
+    private var lastNotifiedLuma = -1f
+    private var lastNotifiedDark: Boolean? = null
+
+    private val rotationMatrix = FloatArray(9)
+    private val orientationValues = FloatArray(3)
+    private var touchAmt = 0f
+    private var touchAnimator: ValueAnimator? = null
+
+    /** 当前背景平均亮度（0 黑 ~ 1 白），供宿主决定文字/图标颜色。 */
+    val backdropLuma: Float get() = adaptLuma
+
+    val isBackdropDark: Boolean get() = adaptLuma < DARK_LUMA_THRESHOLD
+
+    /** 是否已经真正采到过一帧背景亮度；未采样前调用方应按暗背景兜底。 */
+    val hasSampledBackdrop: Boolean get() = adaptInitialized
 
     private val tiltListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
-            val nx = (-event.values[1] * 4f).coerceIn(-1f, 1f)
-            val ny = (-event.values[0] * 4f).coerceIn(-1f, 1f)
+            if (event.values.size < 3) return
+            val nx: Float
+            val ny: Float
+            val ok = runCatching {
+                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                SensorManager.getOrientation(rotationMatrix, orientationValues)
+            }.isSuccess
+            if (ok) {
+                // orientation[1] 是俯仰角（pitch），orientation[2] 是横滚角（roll），
+                // 直接拿 rotation vector 分量会把「设备朝向」误当成「倾斜方向」。
+                nx = (orientationValues[2] / TILT_RANGE_RAD).coerceIn(-1f, 1f)
+                ny = (-orientationValues[1] / TILT_RANGE_RAD).coerceIn(-1f, 1f)
+            } else {
+                nx = (-event.values[1] * 4f).coerceIn(-1f, 1f)
+                ny = (-event.values[0] * 4f).coerceIn(-1f, 1f)
+            }
             val sx = tiltX + (nx - tiltX) * TILT_SMOOTHING
             val sy = tiltY + (ny - tiltY) * TILT_SMOOTHING
             if (abs(sx - tiltX) < TILT_DEADZONE && abs(sy - tiltY) < TILT_DEADZONE) return
@@ -405,7 +634,9 @@ half4 main(float2 fragCoord) {
         setWillNotDraw(false)
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                buildSquirclePath(outlinePath, view.width.toFloat(), view.height.toFloat(), cornerPx)
+                runCatching { outline.setPath(outlinePath) }
+                    .onFailure { outline.setRoundRect(0, 0, view.width, view.height, cornerPx) }
             }
         }
     }
@@ -413,11 +644,23 @@ half4 main(float2 fragCoord) {
     fun invalidateBackdrop() {
         lastSignature = Int.MIN_VALUE
         lastPreDrawSignature = Int.MIN_VALUE
+        // 换采样源或内容变化后旧采样签名可能复用，亮度必须跟着重采一次。
+        adaptSampledSignature = Int.MIN_VALUE
     }
 
     fun refreshBackdrop() {
         invalidateBackdrop()
         invalidate()
+    }
+
+    /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
+    fun refreshContentTint() {
+        if (adaptiveContent) {
+            GlassContentTint.apply(this, adaptLuma)
+        } else {
+            GlassContentTint.reset(this)
+        }
+        onBackdropLumaChanged?.invoke(adaptLuma)
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -432,21 +675,34 @@ half4 main(float2 fragCoord) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        pivotX = w / 2f
+        pivotY = h / 2f
+        padPx = computePadPx()
         invalidateBackdrop()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        synchronized(liveInstances) { liveInstances.add(this) }
         updateTiltSensor()
         backdropSource?.viewTreeObserver?.addOnPreDrawListener(preDrawWatcher)
+        refreshContentTint()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        synchronized(liveInstances) { liveInstances.remove(this) }
         sensorManager?.unregisterListener(tiltListener)
         pressAnimator?.cancel()
         pressAnimator = null
+        scaleAnimator?.cancel()
+        scaleAnimator = null
+        touchAnimator?.cancel()
+        touchAnimator = null
         press = 0f
+        touchAmt = 0f
+        scaleX = 1f
+        scaleY = 1f
         detachWatcher()
 
         releaseBackdropResources()
@@ -469,6 +725,8 @@ half4 main(float2 fragCoord) {
         shaderNodeH = -1
         shaderNodeBw = -1
         shaderNodeBh = -1
+        shaderNodePad = Float.NaN
+        shaderEffect = null
         invalidateBackdrop()
     }
 
@@ -493,6 +751,8 @@ half4 main(float2 fragCoord) {
     private fun backdropSignature(src: View): Int {
         getLocationInWindow(selfLoc)
         var h = scrollSignature(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
+        h = h * 31 + contentVersion
+        h = h * 31 + (padPx.toInt())
         val overlay = overlaySource
         if (overlay != null && overlay !== src) {
             overlay.getLocationInWindow(overlayLoc)
@@ -523,15 +783,26 @@ half4 main(float2 fragCoord) {
         return h
     }
 
-    override fun onDraw(canvas: Canvas) {
+    override fun dispatchDraw(canvas: Canvas) {
+        // 正在采集背景且本 View 就是采集发起者时，跳过自己的子 View：
+        // 否则卡片/播放条自己的文字会被采进自己的玻璃背景，形成重影。
+        if (capturingBackdrop && captureOwner === this) return
+        super.dispatchDraw(canvas)
+    }
+
+    private fun ensureClipPath() {
         boundsF.set(0f, 0f, width.toFloat(), height.toFloat())
         if (clipWidth != width || clipHeight != height || clipCorner != cornerPx) {
-            clipPath.reset()
-            clipPath.addRoundRect(boundsF, cornerPx, cornerPx, Path.Direction.CW)
+            buildSquirclePath(clipPath, width.toFloat(), height.toFloat(), cornerPx)
             clipWidth = width
             clipHeight = height
             clipCorner = cornerPx
         }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        ensureClipPath()
+        updateTintPaints()
 
         if (capturingBackdrop) {
             drawCaptureProxy(canvas)
@@ -543,87 +814,88 @@ half4 main(float2 fragCoord) {
             return
         }
 
-        val bmp = if (shaderSupported) refreshBackdropIfNeeded() else null
+        val bmp = if (blurSupported) refreshBackdropIfNeeded() else null
         if (bmp == null) {
-            if (!shaderSupported && !solidWhenDisabled) return
+            if (!solidWhenDisabled) return
             drawSolid(canvas)
             return
         }
 
         var drawn = false
-        if (canvas.isHardwareAccelerated) {
+        if (canvas.isHardwareAccelerated && shaderSupported) {
             drawn = try {
                 drawShaderPass(canvas, bmp)
             } catch (_: Throwable) {
-                AppLog.d(TAG, "shader 绘制失败，回退纯色")
+                AppLog.d(TAG, "shader 绘制失败，回退模糊毛玻璃")
                 shaderBroken = true
                 false
             }
         }
-        if (!drawn && !solidWhenDisabled) return
         if (!drawn) drawFallback(canvas, bmp)
 
         drawSpecular(canvas)
-        canvas.drawRoundRect(boundsF, cornerPx, cornerPx, borderPaint)
+        canvas.drawPath(clipPath, borderPaint)
     }
 
     private fun drawSolid(canvas: Canvas) {
         if (!solidWhenDisabled) return
-        canvas.drawRoundRect(boundsF, cornerPx, cornerPx, whitePaint)
-        canvas.drawRoundRect(boundsF, cornerPx, cornerPx, solidBorderPaint)
+        canvas.drawPath(clipPath, whitePaint)
+        canvas.drawPath(clipPath, solidBorderPaint)
     }
 
     private fun drawCaptureProxy(canvas: Canvas) {
+        // 玻璃启用时把自己当透明层：采集背景时不能把自己的玻璃/文字画回去。
         if (!glassEnabled) {
             drawSolid(canvas)
-            return
         }
-        val bmp = backdrop
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-            canvas.drawBitmap(bmp, null, boundsF, bitmapPaint)
-        } else {
-            canvas.drawRect(boundsF, captureProxyPaint)
-        }
-        canvas.restoreToCount(save)
     }
+
+    private fun paddedWidth(): Float = width + 2f * padPx
+    private fun paddedHeight(): Float = height + 2f * padPx
 
     @SuppressLint("NewApi")
     private fun drawShaderPass(canvas: Canvas, bmp: Bitmap): Boolean {
         val s = ensureShader() ?: return false
 
         s.setFloatUniform("uSize", width.toFloat(), height.toFloat())
+        s.setFloatUniform("uOffset", padPx, padPx)
         s.setFloatUniform("uCorner", cornerPx)
         s.setFloatUniform("uBevel", bevelPx)
         s.setFloatUniform("uTilt", tiltX, tiltY)
         s.setFloatUniform("uPress", press)
         s.setFloatUniform("uAdapt", adaptLuma)
+        s.setFloatUniform("uTouch", touchX, touchY)
+        s.setFloatUniform("uTouchAmt", touchAmt)
 
         val bw = bmp.width
         val bh = bmp.height
+        val nodeW = paddedWidth().toInt().coerceAtLeast(width)
+        val nodeH = paddedHeight().toInt().coerceAtLeast(height)
         recordBlurNode(bmp, bw, bh)
 
-        val reuseShaderNode = shaderNodeW == width && shaderNodeH == height &&
+        val reuseShaderNode = shaderNodeW == nodeW && shaderNodeH == nodeH &&
             shaderNodeBw == bw && shaderNodeBh == bh &&
+            shaderNodePad == padPx &&
             shaderNodeGeneration == backdropGeneration &&
             shaderNode.hasDisplayList()
         if (!reuseShaderNode) {
-            shaderNode.setPosition(0, 0, width, height)
-            val nc = shaderNode.beginRecording(width, height)
-            nc.scale(width.toFloat() / bw, height.toFloat() / bh)
+            shaderNode.setPosition(0, 0, nodeW, nodeH)
+            val nc = shaderNode.beginRecording(nodeW, nodeH)
+            nc.scale(nodeW.toFloat() / bw, nodeH.toFloat() / bh)
             nc.drawRenderNode(blurNode)
             shaderNode.endRecording()
-            shaderNodeW = width
-            shaderNodeH = height
+            shaderNodeW = nodeW
+            shaderNodeH = nodeH
             shaderNodeBw = bw
             shaderNodeBh = bh
+            shaderNodePad = padPx
             shaderNodeGeneration = backdropGeneration
         }
         shaderNode.setRenderEffect(ensureShaderEffect(s))
 
         val save = canvas.save()
         canvas.clipPath(clipPath)
+        canvas.translate(-padPx, -padPx)
         canvas.drawRenderNode(shaderNode)
         canvas.restoreToCount(save)
         return true
@@ -635,12 +907,16 @@ half4 main(float2 fragCoord) {
         if (cached != null &&
             effectWidth == width &&
             effectHeight == height &&
+            effectPad == padPx &&
             effectCorner == cornerPx &&
             effectBevel == bevelPx &&
             effectTiltX == tiltX &&
             effectTiltY == tiltY &&
             effectPress == press &&
-            effectAdapt == adaptLuma
+            effectAdapt == adaptLuma &&
+            effectTouchX == touchX &&
+            effectTouchY == touchY &&
+            effectTouchAmt == touchAmt
         ) {
             return cached
         }
@@ -648,12 +924,16 @@ half4 main(float2 fragCoord) {
         shaderEffect = rebuilt
         effectWidth = width
         effectHeight = height
+        effectPad = padPx
         effectCorner = cornerPx
         effectBevel = bevelPx
         effectTiltX = tiltX
         effectTiltY = tiltY
         effectPress = press
         effectAdapt = adaptLuma
+        effectTouchX = touchX
+        effectTouchY = touchY
+        effectTouchAmt = touchAmt
         return rebuilt
     }
 
@@ -681,28 +961,45 @@ half4 main(float2 fragCoord) {
         if (!reused) blurNode.setRenderEffect(blurEffect)
     }
 
+    /**
+     * Android 12 及 shader 不可用时的降级路径：RenderNode 模糊 + 自适应半透明 tint。
+     *
+     * 不再退化成纯白块；采样框带 padding，所以模糊边缘也不会露黑边。
+     */
     private fun drawFallback(canvas: Canvas, bmp: Bitmap) {
         val save = canvas.save()
         canvas.clipPath(clipPath)
-        val inner = canvas.save()
-        canvas.scale(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+
         val ready = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
             runCatching { recordBlurNode(bmp, bmp.width, bmp.height) }.isSuccess
-        if (ready) canvas.drawRenderNode(blurNode) else canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
+
+        val inner = canvas.save()
+        val nodeW = paddedWidth()
+        val nodeH = paddedHeight()
+        canvas.translate(-padPx, -padPx)
+        if (ready) {
+            canvas.scale(nodeW / bmp.width, nodeH / bmp.height)
+            canvas.drawRenderNode(blurNode)
+        } else {
+            canvas.scale(nodeW / bmp.width, nodeH / bmp.height)
+            canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
+        }
         canvas.restoreToCount(inner)
+
+        updateTintPaints()
         canvas.drawRect(boundsF, tintPaint)
         canvas.restoreToCount(save)
     }
 
     private fun drawSpecular(canvas: Canvas) {
-        if (Build.VERSION.SDK_INT >= 33 && !shaderBroken && shader != null) return
-        if (abs(tiltX) <= 0.001f && abs(tiltY) <= 0.001f) return
+        if (shaderSupported && !shaderBroken && shader != null) return
+        if (abs(tiltX) <= 0.001f && abs(tiltY) <= 0.001f && touchAmt <= 0.001f) return
 
         val save = canvas.save()
         canvas.clipPath(clipPath)
 
-        val cx = width * (0.5f + tiltX * 0.42f)
-        val cy = height * (0.35f + tiltY * 0.30f)
+        val cx = width * (0.5f + tiltX * 0.42f + (touchX - 0.5f) * touchAmt * 0.25f)
+        val cy = height * (0.35f + tiltY * 0.30f + (touchY - 0.5f) * touchAmt * 0.20f)
 
         val key = (cx.toInt().toLong() shl 32) or (cy.toInt().toLong() and 0xFFFFFFFFL)
         val gradient = specGradient
@@ -710,7 +1007,7 @@ half4 main(float2 fragCoord) {
             specGradient = LinearGradient(
                 cx - width * 0.55f, cy - height,
                 cx + width * 0.55f, cy + height,
-                intArrayOf(Color.TRANSPARENT, 0x24FFFFFF, Color.TRANSPARENT),
+                intArrayOf(Color.TRANSPARENT, 0x1AFFFFFF, Color.TRANSPARENT),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -720,6 +1017,13 @@ half4 main(float2 fragCoord) {
         canvas.drawRect(boundsF, specPaint)
 
         canvas.restoreToCount(save)
+    }
+
+    private fun updateTintPaints() {
+        val dark = adaptLuma < DARK_LUMA_THRESHOLD
+        tintPaint.color = if (dark) 0x1FFFFFFF else 0x33FFFFFF
+        borderPaint.color = if (dark) 0x40FFFFFF else 0x26000000
+        borderPaint.strokeWidth = density
     }
 
     /**
@@ -737,8 +1041,11 @@ half4 main(float2 fragCoord) {
         val signature = backdropSignature(src)
         if (signature == lastSignature) return backdrop
 
-        val bw = (width / DOWNSCALE).coerceAtLeast(8)
-        val bh = (height / DOWNSCALE).coerceAtLeast(4)
+        val pad = padPx
+        val paddedW = width + 2f * pad
+        val paddedH = height + 2f * pad
+        val bw = kotlin.math.ceil(paddedW / DOWNSCALE).toInt().coerceAtLeast(8)
+        val bh = kotlin.math.ceil(paddedH / DOWNSCALE).toInt().coerceAtLeast(4)
         var bmp = backdrop
         if (bmp == null || bmp.width != bw || bmp.height != bh || bmp.isRecycled) {
             bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
@@ -754,10 +1061,12 @@ half4 main(float2 fragCoord) {
         c.clipRect(0, 0, bw, bh)
         c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
         c.translate(
-            (srcLoc[0] - selfLoc[0] - src.scrollX).toFloat(),
-            (srcLoc[1] - selfLoc[1] - src.scrollY).toFloat()
+            (srcLoc[0] - selfLoc[0] - src.scrollX + pad).toFloat(),
+            (srcLoc[1] - selfLoc[1] - src.scrollY + pad).toFloat()
         )
 
+        val previousOwner = captureOwner
+        captureOwner = this
         captureDepth++
         try {
             src.draw(c)
@@ -767,8 +1076,8 @@ half4 main(float2 fragCoord) {
                 val saveOverlay = c.save()
                 overlay.getLocationInWindow(overlayLoc)
                 c.translate(
-                    (overlayLoc[0] - srcLoc[0] - overlay.scrollX).toFloat(),
-                    (overlayLoc[1] - srcLoc[1] - overlay.scrollY).toFloat()
+                    (overlayLoc[0] - srcLoc[0] - overlay.scrollX + src.scrollX).toFloat(),
+                    (overlayLoc[1] - srcLoc[1] - overlay.scrollY + src.scrollY).toFloat()
                 )
                 try {
                     overlay.draw(c)
@@ -782,6 +1091,7 @@ half4 main(float2 fragCoord) {
             AppLog.d(TAG, "采样背景失败")
         } finally {
             captureDepth--
+            captureOwner = previousOwner
             c.restoreToCount(saveCount)
         }
         lastSignature = signature
@@ -831,9 +1141,21 @@ half4 main(float2 fragCoord) {
         }
         if (weight <= 0f) return
         val measured = (sum / weight).coerceIn(0f, 1f)
-        adaptLuma += (measured - adaptLuma) * ADAPT_LOWPASS
+        if (!adaptInitialized) {
+            adaptLuma = measured
+            adaptInitialized = true
+        } else {
+            adaptLuma += (measured - adaptLuma) * ADAPT_LOWPASS
+        }
+        val dark = isBackdropDark
+        if (abs(adaptLuma - lastNotifiedLuma) >= 0.04f || lastNotifiedDark != dark) {
+            lastNotifiedLuma = adaptLuma
+            lastNotifiedDark = dark
+            post { refreshContentTint() }
+        }
     }
 
+    @SuppressLint("NewApi")
     private fun ensureShader(): RuntimeShader? {
         if (Build.VERSION.SDK_INT < 33) return null
         if (shaderBroken) return null
@@ -855,20 +1177,74 @@ half4 main(float2 fragCoord) {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         trackPress(event)
-        return super.dispatchTouchEvent(event)
+        val handled = super.dispatchTouchEvent(event)
+        // 子 View 和自身都不消费时不会再有 UP/CANCEL 事件，立刻复位按压态，
+        // 否则玻璃会一直停在"被按住"的缩放和发光上。
+        if (!handled && event.actionMasked == MotionEvent.ACTION_DOWN) releasePress()
+        return handled
+    }
+
+    private fun releasePress() {
+        animateTouch(0f, TOUCH_OUT_MS)
+        animatePress(0f, PRESS_OUT_MS, DecelerateInterpolator())
+        animateScale(1f, PRESS_SCALE_OUT_MS, OvershootInterpolator(1.6f))
     }
 
     private fun trackPress(event: MotionEvent) {
         if (!pressEnabled || !glassEnabled) return
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> animatePress(1f, PRESS_IN_MS, null)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                animatePress(0f, PRESS_OUT_MS, DecelerateInterpolator())
+            MotionEvent.ACTION_DOWN -> {
+                updateTouchPoint(event)
+                animateTouch(1f, TOUCH_IN_MS)
+                animatePress(1f, PRESS_IN_MS, null)
+                animateScale(PRESS_SCALE_DOWN, PRESS_IN_MS, DecelerateInterpolator())
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                releasePress()
+            }
             MotionEvent.ACTION_MOVE -> {
+                updateTouchPoint(event)
+                if (touchAmt > 0.001f) invalidate()
                 val inside = event.x >= 0 && event.y >= 0 &&
                     event.x <= width && event.y <= height
-                if (!inside && press > 0f) animatePress(0f, PRESS_OUT_MS, DecelerateInterpolator())
+                if (!inside && press > 0f) {
+                    releasePress()
+                }
             }
+        }
+    }
+
+    private fun updateTouchPoint(event: MotionEvent) {
+        if (width <= 0 || height <= 0) return
+        touchX = (event.x / width).coerceIn(0f, 1f)
+        touchY = (event.y / height).coerceIn(0f, 1f)
+    }
+
+    private fun animateTouch(target: Float, durationMs: Long) {
+        if (touchAmt == target) return
+        touchAnimator?.cancel()
+        touchAnimator = ValueAnimator.ofFloat(touchAmt, target).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                touchAmt = (it.animatedValue as Float).coerceIn(0f, 1f)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun animateScale(target: Float, durationMs: Long, easing: android.animation.TimeInterpolator) {
+        scaleAnimator?.cancel()
+        scaleAnimator = ValueAnimator.ofFloat(scaleX, target).apply {
+            duration = durationMs
+            interpolator = easing
+            addUpdateListener {
+                val v = it.animatedValue as Float
+                scaleX = v
+                scaleY = v
+            }
+            start()
         }
     }
 

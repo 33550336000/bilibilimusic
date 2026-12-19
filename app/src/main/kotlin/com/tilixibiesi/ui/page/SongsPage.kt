@@ -20,6 +20,7 @@ import com.tilixibiesi.ui.AccessibleTextView
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.NowPlayingPage
 import com.tilixibiesi.ui.adapter.MusicAdapter
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.ui.widget.PullToRefreshLayout
 import com.tilixibiesi.util.AppExecutors
@@ -162,6 +163,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
     override fun onPageShow() {
         applyPendingRequests()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     override fun onResume() {
@@ -182,6 +184,7 @@ class SongsPage(base: Context) : BasePage(base) {
         }
         applyMainRowButtonSettings()
         musicAdapter.notifyDataSetChanged()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     override fun onPause() {
@@ -422,6 +425,7 @@ class SongsPage(base: Context) : BasePage(base) {
                 } else {
                     fetchRemoteMusicList()
                 }
+                LiquidGlassLayout.notifyContentChanged()
             }
         }
     }
@@ -580,6 +584,7 @@ class SongsPage(base: Context) : BasePage(base) {
         musicAdapter.notifyDataSetChanged()
         playbackBar.setVisible(true)
         restorePlayingHighlight()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun applyZoneListUpdate(newList: List<MusicBean>) {
@@ -601,6 +606,7 @@ class SongsPage(base: Context) : BasePage(base) {
                 musicList.forEach { it.isPlaying = false }
             }
         }
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun appendZoneBeans(beans: List<MusicBean>) {
@@ -633,6 +639,7 @@ class SongsPage(base: Context) : BasePage(base) {
         musicList.addAll(newList)
         MusicPlayerService.syncQueue(musicList)
         persistLocalMusicList()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     /**
@@ -787,6 +794,7 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun refreshPlayerUIForStop() {
         currentPlayPosition = -1
         playbackBar.resetForStop()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun syncPlayerControlState(notifyList: Boolean = true) {
@@ -801,6 +809,7 @@ class SongsPage(base: Context) : BasePage(base) {
             refreshPlayerUIForStop()
             if (notifyList) musicAdapter.notifyDataSetChanged()
         }
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun enterAdjustMode() {
@@ -910,6 +919,7 @@ class SongsPage(base: Context) : BasePage(base) {
         btnSearchFloat.text = LanguageUtils.getString(this@SongsPage, R.string.search)
         titleTv.setTextColor(fontColor)
         titleTv.textSize = SpUtils.getFontSize(this).toFloat()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun stopBiliBackgroundPlayback() {
@@ -989,6 +999,7 @@ class SongsPage(base: Context) : BasePage(base) {
         musicAdapter.notifyDataSetChanged()
         playbackBar.refreshTitle()
         MusicPlayerService.refreshCurrentTrackInfo(this)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun showRenameDialog(bean: MusicBean) {

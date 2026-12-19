@@ -58,6 +58,9 @@ class MePage(base: Context) : BasePage(base) {
             R.id.card_me_status,
             R.id.card_me_actions
         )
+
+        private const val CARD_CORNER_DP = 32f
+        private const val CARD_BLUR_DP = 12f
     }
 
     private var tvName: TextView? = null
@@ -91,9 +94,11 @@ class MePage(base: Context) : BasePage(base) {
     private var cachedProfile: BiliProfileStore.Profile? = null
 
     private var shownAvatarUrl: String? = null
+    private lateinit var rootView: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_me)
+        rootView = pageView ?: return
         tvName = findViewById(R.id.tv_me_name)
         tvUid = findViewById(R.id.tv_me_uid)
         tvStatus = findViewById(R.id.tv_me_status)
@@ -142,6 +147,10 @@ class MePage(base: Context) : BasePage(base) {
     override fun onPageShow() {
         refreshAccount(force = false)
         updateMainSourceLabel()
+        // 设置页可能刚改过「液态玻璃卡片」开关，回到本页要按新配置重新应用。
+        applyCardGlass()
+        // 从设置页返回时 onResume 还会调 refreshAccount；这里不重复通知，
+        // renderLoggedIn/renderLoggedOut 内部已经通知过。
     }
 
     override fun onResume() {
@@ -268,6 +277,7 @@ class MePage(base: Context) : BasePage(base) {
         btnLogout?.visibility = View.VISIBLE
         findViewById<Button>(R.id.btn_me_reauth)?.visibility = View.VISIBLE
         showAvatar(face, forceAvatar)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun renderLoggedOut() {
@@ -285,6 +295,7 @@ class MePage(base: Context) : BasePage(base) {
         ivAvatar?.setImageResource(R.drawable.ic_me_avatar)
         shownAvatarUrl = null
         bindStatus(null)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun bindStatus(code: Int?) {
@@ -298,6 +309,7 @@ class MePage(base: Context) : BasePage(base) {
             status.text = LanguageUtils.getString(this, R.string.me_status_limited)
             status.setTextColor(COLOR_WARN)
             detail?.text = LanguageUtils.getString(this, R.string.me_status_limited_search_detail)
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
         when (code) {
@@ -334,12 +346,14 @@ class MePage(base: Context) : BasePage(base) {
                     LanguageUtils.getString(this, R.string.me_status_unknown_detail, code)
             }
         }
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun bindSyncStatus() {
         val tv = tvSyncStatus ?: return
         if (SpUtils.getRawBiliCookie(this).isEmpty()) {
             tv.visibility = View.GONE
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
         tv.visibility = View.VISIBLE
@@ -347,6 +361,7 @@ class MePage(base: Context) : BasePage(base) {
         if (loginAt <= 0L) {
             tv.text = LanguageUtils.getString(this, R.string.bili_sync_idle)
             tv.setTextColor(COLOR_NEUTRAL)
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
         val time = DateUtils.formatDateTime(
@@ -356,6 +371,7 @@ class MePage(base: Context) : BasePage(base) {
         )
         tv.text = LanguageUtils.getString(this, R.string.bili_sync_ok, time)
         tv.setTextColor(COLOR_OK)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun showAvatar(face: String?, forceDownload: Boolean) {
@@ -364,6 +380,7 @@ class MePage(base: Context) : BasePage(base) {
         if (url.isEmpty()) {
             view.setImageResource(R.drawable.ic_me_avatar)
             shownAvatarUrl = null
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
         if (!forceDownload && url == shownAvatarUrl) return
@@ -372,15 +389,18 @@ class MePage(base: Context) : BasePage(base) {
             if (local != null) {
                 view.setImageBitmap(local)
                 shownAvatarUrl = url
+                LiquidGlassLayout.notifyContentChanged()
                 return
             }
         }
         view.setImageResource(R.drawable.ic_me_avatar)
+        LiquidGlassLayout.notifyContentChanged()
         BiliCoverLoader.fetch(url) { bitmap ->
             if (pageView == null) return@fetch
             if (bitmap == null) return@fetch
             ivAvatar?.setImageBitmap(bitmap)
             shownAvatarUrl = url
+            LiquidGlassLayout.notifyContentChanged()
             AppExecutors.io.execute { BiliProfileStore.saveAvatar(bitmap) }
         }
     }
@@ -434,6 +454,7 @@ class MePage(base: Context) : BasePage(base) {
             this,
             if (biliZone) R.string.btn_me_main_source_zone else R.string.btn_me_main_source_builtin
         )
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun showMainSourceDialog() {
@@ -755,18 +776,22 @@ class MePage(base: Context) : BasePage(base) {
                 card.solidWhenDisabled = false
                 card.background = resources.getDrawable(R.drawable.card_background_semi, null)
                 card.glassEnabled = false
+                card.adaptiveContent = false
                 continue
             }
             card.background = null
             card.solidWhenDisabled = false
-            card.tiltEnabled = false
-            card.pressEnabled = false
-            card.cornerRadiusDp = 32f
-            card.blurRadiusDp = 5f
+            card.tiltEnabled = true
+            card.pressEnabled = true
+            card.cornerRadiusDp = CARD_CORNER_DP
+            card.blurRadiusDp = CARD_BLUR_DP
             card.backdropSource = host.backgroundLayer
+            card.overlaySource = rootView
+            card.adaptiveContent = true
             card.glassEnabled = true
         }
         host.invalidateGlassBackdrop()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private data class NavResult(

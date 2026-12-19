@@ -5,7 +5,6 @@ import com.tilixibiesi.bili.BiliRateLimit
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.BiliCookieStore
 import com.tilixibiesi.data.BiliProfileStore
-import com.tilixibiesi.data.PlaybackStatsWriter
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.StoragePaths
@@ -21,6 +20,7 @@ import com.tilixibiesi.util.ActivityTracker
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.MusicServiceCommands
+import com.tilixibiesi.util.PlaybackStatsWriter
 import com.tilixibiesi.util.UpdateChecker
 
 import android.content.Context

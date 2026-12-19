@@ -3,6 +3,7 @@ package com.tilixibiesi.bili
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.model.MusicBean
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
@@ -50,6 +51,8 @@ object BiliCoverLoader {
         if (coverUrl.isEmpty()) {
             imageView.tag = null
             imageView.setImageDrawable(null)
+            // 封面清空也是内容变化：通知玻璃重新采样
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
         val url = variantUrl(coverUrl, reqWidth)
@@ -58,6 +61,8 @@ object BiliCoverLoader {
         val cached = cache.get(url)
         if (cached != null) {
             imageView.setImageBitmap(cached)
+            // 缓存命中直接换图，几何签名不变，需主动通知玻璃
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
 
@@ -73,7 +78,10 @@ object BiliCoverLoader {
             }
             cache.put(url, bitmap)
             mainHandler.post {
-                if (imageView.tag == url) imageView.setImageBitmap(bitmap)
+                if (imageView.tag == url) {
+                    imageView.setImageBitmap(bitmap)
+                    LiquidGlassLayout.notifyContentChanged()
+                }
             }
         }
     }
@@ -86,7 +94,10 @@ object BiliCoverLoader {
         val url = variantUrl(coverUrl, reqWidth)
         val cached = cache.get(url)
         if (cached != null) {
-            mainHandler.post { onDone(cached) }
+            mainHandler.post {
+                LiquidGlassLayout.notifyContentChanged()
+                onDone(cached)
+            }
             return
         }
         if (isFailed(url)) {
@@ -96,7 +107,10 @@ object BiliCoverLoader {
         AppExecutors.io.execute {
             val bitmap = runCatching { download(url, decodeLimit(reqWidth)) }.getOrNull()
             if (bitmap != null) cache.put(url, bitmap) else markFailed(url)
-            mainHandler.post { onDone(bitmap) }
+            mainHandler.post {
+                if (bitmap != null) LiquidGlassLayout.notifyContentChanged()
+                onDone(bitmap)
+            }
         }
     }
 
@@ -109,7 +123,10 @@ object BiliCoverLoader {
         val previous = imageView.tag as? MusicBean
         imageView.tag = bean
         if (bean == null) {
-            if (previous != null) imageView.setImageResource(R.drawable.ic_cover_placeholder)
+            if (previous != null) {
+                imageView.setImageResource(R.drawable.ic_cover_placeholder)
+                LiquidGlassLayout.notifyContentChanged()
+            }
             onBitmap?.invoke(null)
             return
         }
@@ -118,6 +135,7 @@ object BiliCoverLoader {
             ?.let { cache.get(variantUrl(it, reqWidth)) }
         if (cached != null) {
             imageView.setImageBitmap(cached)
+            LiquidGlassLayout.notifyContentChanged()
             onBitmap?.invoke(cached)
             return
         }
@@ -157,6 +175,7 @@ object BiliCoverLoader {
         if (imageView.tag !== bean) return
         if (bitmap == null) imageView.setImageResource(R.drawable.ic_cover_placeholder)
         else imageView.setImageBitmap(bitmap)
+        LiquidGlassLayout.notifyContentChanged()
         onBitmap?.invoke(bitmap)
     }
 

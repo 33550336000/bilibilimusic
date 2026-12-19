@@ -3,6 +3,7 @@ package com.tilixibiesi.ui.page
 import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.FontUtils
 
 import android.graphics.Color
@@ -48,6 +49,8 @@ internal fun SettingsPage.applySettingsToUI() {
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }
+    // 控件文字/可见性刷新后主动通知玻璃重新采样
+    LiquidGlassLayout.notifyContentChanged()
 }
 
 private fun SettingsPage.applyFontControlsFromSettings() {

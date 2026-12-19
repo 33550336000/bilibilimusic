@@ -13,6 +13,7 @@ import com.tilixibiesi.ui.page.SettingsPage
 import com.tilixibiesi.ui.page.SongsPage
 import com.tilixibiesi.ui.widget.HorizontalPager
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
+import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.PredictiveBack
@@ -20,7 +21,9 @@ import com.tilixibiesi.util.WindowUtils
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -138,9 +141,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             //  数十次，每次 miss 都要把整棵树软件重绘进离屏 Bitmap 再模糊）。
             // 但那样播放条下方就不再透出页面内容了，属于观感变化，
             // 因此回退为默认保留内容透出，计划后续做成用户可选设置项。
-            backdropSource = contentLayer
-            glassEnabled = SpUtils.getLiquidGlassEnabled(this@MainPagerActivity)
-            pressEnabled = true
+            PlaybackBar.configureGlass(this@apply, contentLayer)
         }
         floatingPlayerBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyPlayerBarInset()
@@ -261,8 +262,12 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     fun refreshFloatingPlayerBar() {
-        (floatingPlayerBar as? LiquidGlassLayout)?.glassEnabled =
-            SpUtils.getLiquidGlassEnabled(this)
+        (floatingPlayerBar as? LiquidGlassLayout)?.let {
+            PlaybackBar.configureGlass(it, contentLayer)
+            it.refreshBackdrop()
+        }
+        refreshBottomNavGlass()
+        updateNavHighlight()
     }
 
     fun setFloatingPlayerBarVisible(visible: Boolean) {
@@ -303,19 +308,28 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return
         val nav = content.findViewWithTag<View>(BaseActivity.TAG_BOTTOM_NAV) as? ViewGroup
             ?: return
-        val highlight = android.graphics.Color.parseColor("#00A0FF")
+        val glass = nav as? LiquidGlassLayout
+        // 未采样前按暗底兜底；updateNavHighlight 里不能调 refreshContentTint，
+        // 否则会经 onBackdropLumaChanged 再次回到这里形成递归。
+        val dark = glass?.let { if (it.hasSampledBackdrop) it.isBackdropDark else true } ?: true
+        val highlight = Color.parseColor("#00A0FF")
+        val idleColor = if (dark) Color.WHITE else 0xFF16181D.toInt()
         val activeNavPage = if (currentPosition == PAGE_SETTINGS) PAGE_ME else currentPosition
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i) as? ViewGroup ?: continue
             val highlighted = (item.tag as? Int) == activeNavPage
-            val color = if (highlighted) highlight else android.graphics.Color.WHITE
-            (item.getTag(R.id.nav_icon_view) as? ImageView)?.setColorFilter(color)
+            val color = if (highlighted) highlight else idleColor
+            (item.getTag(R.id.nav_icon_view) as? ImageView)?.imageTintList =
+                ColorStateList.valueOf(color)
             (item.getTag(R.id.nav_text_view) as? android.widget.TextView)?.setTextColor(color)
         }
     }
 
     private fun applyBackground(landscape: Boolean? = null) {
         BackgroundHelper.applyBackground(this, backgroundLayer, SpUtils.getBackgroundAlpha(this), landscape)
+        // 背景图/透明度变了，所有玻璃都要重采；播放条在 refreshBackground 里
+        // 还会再调一次 invalidateGlassBackdrop，这里不重复。
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     fun refreshBackground() {

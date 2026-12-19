@@ -22,6 +22,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.os.Build
 import android.view.View
 import android.widget.Button
@@ -91,6 +92,38 @@ class PlaybackBar(
         private val IC_MODE_SEQUENCE = R.drawable.ic_play_mode_sequence
         private val IC_MODE_RANDOM = R.drawable.ic_play_mode_random
         private val IC_MODE_SINGLE_LOOP = R.drawable.ic_play_mode_single_loop
+
+        /**
+         * 把一块液态玻璃容器配成播放条统一的玻璃外观。
+         *
+         * 玻璃开关打开且设备支持（Android 12+）才启用玻璃；否则退回半透明卡片底，
+         * 同时关掉文字/图标自适应，避免没有玻璃时仍按玻璃亮度翻色。
+         *
+         * @param view 目标玻璃容器（播放条根视图）
+         * @param backdrop 采样源；传 null 时保留 [LiquidGlassLayout.backdropSource] 原有值，
+         * 这样主界面 / 歌单详情页各自设好的采样源不会被覆盖
+         */
+        fun configureGlass(view: LiquidGlassLayout, backdrop: View?) {
+            val enabled =
+                SpUtils.getLiquidGlassEnabled(view.context) && LiquidGlassLayout.isAvailable()
+            view.backdropSource = backdrop ?: view.backdropSource
+            view.tiltEnabled = true
+            view.pressEnabled = true
+            view.cornerRadiusDp = 999f
+            view.blurRadiusDp = 12f
+            view.solidWhenDisabled = false
+            if (enabled) {
+                view.background = null
+                view.adaptiveContent = true
+                view.glassEnabled = true
+            } else {
+                view.background =
+                    view.resources.getDrawable(R.drawable.card_background_semi, null)
+                view.adaptiveContent = false
+                view.glassEnabled = false
+            }
+            view.refreshContentTint()
+        }
     }
 
     /**
@@ -160,11 +193,7 @@ class PlaybackBar(
         if (::root.isInitialized) return
         val inflated = activity.layoutInflater
             .inflate(R.layout.layout_floating_player, host, false)
-        (inflated as? LiquidGlassLayout)?.apply {
-            backdropSource = backdrop
-            glassEnabled = SpUtils.getLiquidGlassEnabled(activity)
-            pressEnabled = true
-        }
+        (inflated as? LiquidGlassLayout)?.let { configureGlass(it, backdrop) }
         host.addView(inflated)
         root = inflated
         rebindViews()
@@ -198,6 +227,13 @@ class PlaybackBar(
                 ?: error("PlaybackBar.bind() 前必须先 attachTo() 或在布局里提供 layout_floating_player")
         }
         rebindViews()
+        (root as? LiquidGlassLayout)?.let { glass ->
+            // 保留宿主设好的采样源（主界面是 contentLayer，歌单详情页是 detail_content）
+            configureGlass(glass, glass.backdropSource)
+            glass.onBackdropLumaChanged = { luma -> updateSeekBarTint(luma) }
+            updateSeekBarTint(glass.backdropLuma)
+            glass.refreshContentTint()
+        }
         ivCover.clipToOutline = true
         btnDetail.text = LanguageUtils.getString(activity, R.string.detail)
         btnDetail.setOnClickListener { songDetailDialogs.showDetailDialog() }
@@ -212,6 +248,8 @@ class PlaybackBar(
         seekBar.progressDrawable =
             activity.resources.getDrawable(R.drawable.floating_seekbar_track, null)
         seekBar.thumb = activity.resources.getDrawable(R.drawable.floating_seekbar_thumb, null)
+        // progressDrawable/thumb 是刚换上的，按当前亮度再应用一次配色。
+        (root as? LiquidGlassLayout)?.let { updateSeekBarTint(it.backdropLuma) }
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -245,6 +283,19 @@ class PlaybackBar(
 
         registerReceiver()
         setVisible(true)
+    }
+
+    /**
+     * 液态玻璃开关切换后刷新播放条外观。
+     *
+     * 主界面在设置里改开关时调用；歌单详情页回到前台时也会调用（见
+     * [com.tilixibiesi.ui.PlaylistDetailActivity.onResume]），保证开关切换后立即生效。
+     */
+    fun applyGlassStyle() {
+        if (!::root.isInitialized) return
+        val glass = root as? LiquidGlassLayout ?: return
+        configureGlass(glass, glass.backdropSource)
+        updateSeekBarTint(glass.backdropLuma)
     }
 
     private fun registerReceiver() {
@@ -311,6 +362,7 @@ class PlaybackBar(
         updatePlayPauseButton(isPlaying)
         showWithProgress()
         sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
+        refreshGlassContent()
     }
 
     /** 用户刚点了某首歌：先本地把标题和封面填上，不等广播回来。 */
@@ -320,6 +372,7 @@ class PlaybackBar(
         showWithProgress()
         updatePlayPauseButton(true)
         resetSeekBar()
+        refreshGlassContent()
     }
 
     /**
@@ -339,6 +392,7 @@ class PlaybackBar(
             ?: bean?.let { DataFileUtils.getDisplayName(it.musicName) }
             ?: ""
         syncCover(bean)
+        refreshGlassContent()
     }
 
     /** 没有正在播放的歌曲时把播放条恢复成空闲态。 */
@@ -349,6 +403,7 @@ class PlaybackBar(
         setVisible(true)
         seekBar.visibility = View.GONE
         resetSeekBar()
+        refreshGlassContent()
     }
 
     /**
@@ -501,6 +556,9 @@ class PlaybackBar(
         if (nameChanged) {
             resetSeekBar()
             sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
+            // 进度广播每帧都带着曲目名，只有名字真的变了才通知玻璃重采，
+            // 否则每秒几十次整树重采样。
+            refreshGlassContent()
         }
     }
 
@@ -511,6 +569,7 @@ class PlaybackBar(
             SpUtils.PlayMode.SINGLE_LOOP -> IC_MODE_SINGLE_LOOP
         }
         btnPlayMode.setImageResource(iconRes)
+        refreshGlassContent()
     }
 
     private fun switchPlayMode() {
@@ -531,8 +590,42 @@ class PlaybackBar(
     }
 
     private fun updatePlayPauseButton(playing: Boolean) {
+        val changed = isPlaying != playing
         isPlaying = playing
         btnPlayPause.setImageResource(if (playing) IC_PAUSE else IC_PLAY)
+        // 进度广播每帧都带播放状态，状态没变就不重采，避免每帧通知所有玻璃。
+        if (changed) refreshGlassContent()
+    }
+
+    /**
+     * 播放条内容（标题 / 封面 / 按钮图标）变化后让玻璃重新映射文字与图标颜色，
+     * 并通知所有玻璃重采背景。
+     *
+     * 进度广播（[updateSeekBarState]）不调用它：每秒几十次重采整树代价太高，
+     * 进度条配色由 [updateSeekBarTint] 按亮度单独维护。
+     */
+    private fun refreshGlassContent() {
+        if (::root.isInitialized) {
+            (root as? LiquidGlassLayout)?.refreshContentTint()
+        }
+        LiquidGlassLayout.notifyContentChanged()
+    }
+
+    /**
+     * 按玻璃背景亮度调整进度条配色，保证暗底 / 亮底上都看得清。
+     *
+     * 还没采到首帧亮度时按暗底兜底，避免启动瞬间出现一帧「亮底黑进度条」。
+     */
+    private fun updateSeekBarTint(luma: Float) {
+        if (!::seekBar.isInitialized) return
+        val glass = if (::root.isInitialized) root as? LiquidGlassLayout else null
+        val dark = if (glass != null && !glass.hasSampledBackdrop) true else luma < 0.48f
+        val progressColor = if (dark) 0xE6FFFFFF.toInt() else 0xCC16181D.toInt()
+        val backgroundColors = if (dark) 0x40FFFFFF else 0x33000000
+        val thumbColor = if (dark) 0xFFFFFFFF.toInt() else 0xFF16181D.toInt()
+        seekBar.progressTintList = ColorStateList.valueOf(progressColor)
+        seekBar.progressBackgroundTintList = ColorStateList.valueOf(backgroundColors)
+        seekBar.thumbTintList = ColorStateList.valueOf(thumbColor)
     }
 
     private fun resetSeekBar() {

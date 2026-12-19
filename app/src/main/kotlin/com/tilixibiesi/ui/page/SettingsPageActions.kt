@@ -6,6 +6,7 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.service.MusicPlayerService
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.BackgroundHelper
@@ -200,6 +201,7 @@ private fun SettingsPage.unifyDefaultBackground(usePortraitForBoth: Boolean) {
             if (page.pageView == null) return@runOnUiThread
             if (newName != null) {
                 page.applyBackground()
+                LiquidGlassLayout.notifyContentChanged()
                 ToastUtils.show(
                     page,
                     LanguageUtils.getString(
@@ -260,6 +262,7 @@ internal fun SettingsPage.handlePickDefaultBackgroundResult(
                 if (portrait) SpUtils.saveDefaultBackgroundPortraitPath(page, newPath)
                 else SpUtils.saveDefaultBackgroundLandscapePath(page, newPath)
                 page.applyBackground()
+                LiquidGlassLayout.notifyContentChanged()
                 ToastUtils.show(page, LanguageUtils.getString(page, strRes))
             }
         }
@@ -285,6 +288,7 @@ internal fun SettingsPage.restoreDefaultSettings() {
                 page.resetToggleButtonLabels()
 
                 page.applyBackground()
+                LiquidGlassLayout.notifyContentChanged()
                 page.activity.requestedOrientation = SpUtils.getScreenOrientation(page)
                 ToastUtils.show(page, LanguageUtils.getString(page, R.string.toast_settings_restored))
             }

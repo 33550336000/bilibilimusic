@@ -21,16 +21,22 @@ import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ViewUtils
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Outline
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -74,6 +80,9 @@ class NowPlayingPage(
         private const val LYRIC_TEXT_SIZE_SP = 17f
         private const val LYRIC_ACTIVE_COLOR = 0xFFFFFFFF.toInt()
         private const val LYRIC_NORMAL_COLOR = 0x99FFFFFF.toInt()
+
+        private const val ROOT_CORNER_DP = 32f
+        private const val HIDDEN_SCALE = 0.92f
     }
 
     private val context: Context = activity
@@ -141,6 +150,13 @@ class NowPlayingPage(
 
     private var lastKnownPositionMs = 0
 
+    // 匿名 ViewOutlineProvider / 动画更新里都会读写，保持 internal 避免新增 SyntheticAccessor。
+    internal var rootCornerPx = 0f
+    private var transitionProgress = 1f
+    // 匿名 AnimatorListenerAdapter 里要判断"当前动画还是不是我"，
+    // 不能是 private（否则 lint SyntheticAccessor 会把它记成新增问题）。
+    internal var transitionAnimator: ValueAnimator? = null
+
     init {
         val decorHost = activity.window.decorView as ViewGroup
         root = LayoutInflater.from(activity)
@@ -186,10 +202,21 @@ class NowPlayingPage(
 
         coverBox.clipToOutline = true
 
+        // 全屏页的圆角裁切：出现时从 32dp 过渡到 0，消失时反向
+        root.clipToOutline = true
+        rootCornerPx = dp(ROOT_CORNER_DP).toFloat()
+        root.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, rootCornerPx)
+            }
+        }
+        root.invalidateOutline()
+
         syncOrientationLayout()
 
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) syncOrientationLayout()
+            root.invalidateOutline()
         }
 
         btnPlay.setColorFilter(Color.BLACK)
@@ -332,6 +359,7 @@ class NowPlayingPage(
 
     fun onConfigurationChanged() {
         syncOrientationLayout()
+        root.invalidateOutline()
     }
 
     private fun moveControlsToBottomBar() {
@@ -413,13 +441,10 @@ class NowPlayingPage(
         if (isVisible) return
         isVisible = true
         root.animate().cancel()
+        cancelTransition()
         root.visibility = View.VISIBLE
-        root.translationY = hiddenOffset()
-        root.animate()
-            .translationY(0f)
-            .setDuration(ANIM_MS)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        applyTransitionState(1f)
+        animateTransitionTo(0f, DecelerateInterpolator())
         refresh()
         registerPredictiveBack()
     }
@@ -430,14 +455,60 @@ class NowPlayingPage(
         PredictiveBack.unregister(activity, PredictiveBack.TAG_NOW_PLAYING)
         showPlayerPane()
         root.animate().cancel()
-        root.animate()
-            .translationY(hiddenOffset())
-            .setDuration(ANIM_MS)
-            .setInterpolator(AccelerateInterpolator())
-            .withEndAction {
-                if (!isVisible) root.visibility = View.GONE
+        animateTransitionTo(1f, AccelerateInterpolator()) {
+            if (!isVisible) root.visibility = View.GONE
+        }
+    }
+
+    /**
+     * 用单一进度 p 同时驱动位移、缩放、透明度与圆角。
+     * 这样预测性返回的手势进度可以按同一套形变映射，动画与手势不会各改各的。
+     */
+    private fun applyTransitionState(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        transitionProgress = p
+        if (root.width > 0 && root.height > 0) {
+            root.pivotX = root.width * 0.5f
+            root.pivotY = root.height * 0.5f
+        }
+        root.translationY = hiddenOffset() * p
+        val s = 1f - (1f - HIDDEN_SCALE) * p
+        root.scaleX = s
+        root.scaleY = s
+        root.alpha = 1f - p
+        rootCornerPx = dp(ROOT_CORNER_DP).toFloat() * p
+        root.invalidateOutline()
+    }
+
+    private fun cancelTransition() {
+        // 先置空再 cancel：ValueAnimator.cancel() 会同步回调 onAnimationEnd，
+        // 若此时 transitionAnimator 仍指向它，旧动画的 endAction（如 hide 的 GONE）
+        // 会在新动画启动前误触发。
+        val animator = transitionAnimator
+        transitionAnimator = null
+        animator?.cancel()
+    }
+
+    private fun animateTransitionTo(
+        target: Float,
+        interpolator: TimeInterpolator,
+        endAction: (() -> Unit)? = null
+    ) {
+        cancelTransition()
+        val animator = ValueAnimator.ofFloat(transitionProgress, target.coerceIn(0f, 1f))
+        animator.duration = ANIM_MS
+        animator.interpolator = interpolator
+        animator.addUpdateListener { applyTransitionState(it.animatedValue as Float) }
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (transitionAnimator === animator) {
+                    transitionAnimator = null
+                    endAction?.invoke()
+                }
             }
-            .start()
+        })
+        transitionAnimator = animator
+        animator.start()
     }
 
     private fun registerPredictiveBack() {
@@ -465,8 +536,8 @@ class NowPlayingPage(
                     playerPane.visibility = View.VISIBLE
                     lyricsPane.translationY = hiddenOffset() * progress
                 } else {
-                    root.animate().cancel()
-                    root.translationY = hiddenOffset() * progress
+                    cancelTransition()
+                    applyTransitionState(progress)
                 }
             },
             onCancel = {
@@ -477,8 +548,7 @@ class NowPlayingPage(
                         .withEndAction { if (isLyricsVisible) playerPane.visibility = View.GONE }
                         .start()
                 } else {
-                    root.animate().translationY(0f).setDuration(ANIM_MS)
-                        .setInterpolator(DecelerateInterpolator()).start()
+                    animateTransitionTo(0f, DecelerateInterpolator())
                 }
             }
         )
@@ -740,9 +810,11 @@ class NowPlayingPage(
     private fun dp(value: Float): Int = (value * context.resources.displayMetrics.density).toInt()
 
     fun release() {
-
+        cancelTransition()
+        root.animate().cancel()
         PredictiveBack.unregister(activity, PredictiveBack.TAG_NOW_PLAYING)
         handler.removeCallbacksAndMessages(null)
+        applyTransitionState(1f)
         bestEffort { (root.parent as? ViewGroup)?.removeView(root) }
     }
 }

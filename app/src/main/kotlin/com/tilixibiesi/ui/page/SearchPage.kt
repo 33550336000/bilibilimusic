@@ -195,6 +195,8 @@ class SearchPage(base: Context) : BasePage(base) {
 
     override fun onPageShow() {
         refreshSearchSource()
+        // 切回页面时背景可能已经变了（例如列表/封面更新），通知所有玻璃重采。
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     override fun onPageHide() {
@@ -599,14 +601,20 @@ class SearchPage(base: Context) : BasePage(base) {
         val list = findViewById<ListView>(R.id.lv_search_history) ?: return
 
         glass.solidWhenDisabled = false
-        glass.cornerRadiusDp = 16f
-        glass.blurRadiusDp = 5f
-        glass.tiltEnabled = false
-        glass.pressEnabled = false
+        glass.cornerRadiusDp = 28f
+        glass.blurRadiusDp = 12f
+        glass.tiltEnabled = true
+        glass.pressEnabled = true
 
         val host = activity as? MainPagerActivity
         glass.backdropSource = host?.backgroundLayer
         glass.overlaySource = findViewById<View>(R.id.layout_search_root)
+        // 初始 overlay 是 GONE，玻璃先按当前开关配好；show 时会再按开关同步一次。
+        val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
+        glass.background = if (enabled) null
+        else resources.getDrawable(R.drawable.card_background_semi, null)
+        glass.adaptiveContent = enabled
+        glass.glassEnabled = enabled
         val adapter = ArrayAdapter<String>(this, R.layout.item_search_history)
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ ->
@@ -670,8 +678,17 @@ class SearchPage(base: Context) : BasePage(base) {
         val glassEnabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
         glass.background = if (glassEnabled) null
         else resources.getDrawable(R.drawable.card_background_semi, null)
+        glass.adaptiveContent = glassEnabled
         glass.glassEnabled = glassEnabled
+        // 配置值可能在设置页被改过，show 时保持玻璃参数一致。
+        glass.solidWhenDisabled = false
+        glass.cornerRadiusDp = 28f
+        glass.blurRadiusDp = 12f
+        glass.tiltEnabled = true
+        glass.pressEnabled = true
         overlay.visibility = View.VISIBLE
+        glass.post { glass.refreshContentTint() }
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun dismissSearchHistory() {
@@ -679,6 +696,8 @@ class SearchPage(base: Context) : BasePage(base) {
         if (overlay.visibility == View.GONE) return
         overlay.visibility = View.GONE
         historyGlass?.glassEnabled = false
+        historyGlass?.adaptiveContent = false
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun showDeleteHistoryDialog(keyword: String) {
@@ -711,6 +730,8 @@ class SearchPage(base: Context) : BasePage(base) {
         list.layoutParams = list.layoutParams.apply {
             height = rowPx * history.size.coerceAtMost(HISTORY_MAX_VISIBLE_ROWS)
         }
+        historyGlass?.post { historyGlass?.refreshContentTint() }
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun clearSearchResults() {
@@ -751,6 +772,7 @@ class SearchPage(base: Context) : BasePage(base) {
             val normalizedKeyword = normalizeForSearch(keyword)
             if (normalizedKeyword.isEmpty()) {
                 musicAdapter.notifyDataSetChanged()
+                LiquidGlassLayout.notifyContentChanged()
                 return
             }
             val keywordChars = normalizedKeyword.toSet()
@@ -770,6 +792,7 @@ class SearchPage(base: Context) : BasePage(base) {
             searchResultList.addAll(scoredList.map { it.first })
 
             musicAdapter.notifyDataSetChanged()
+            LiquidGlassLayout.notifyContentChanged()
         } else {
             resetPagination()
             currentKeyword = keyword
@@ -837,6 +860,7 @@ class SearchPage(base: Context) : BasePage(base) {
                 biliVideoAdapter.addData(visibleVideos)
                 biliVideoAdapter.hasMore = hasMore
                 biliVideoAdapter.notifyDataSetChanged()
+                LiquidGlassLayout.notifyContentChanged()
 
                 currentPage = page
                 hasMorePage = hasMore
@@ -940,6 +964,7 @@ class SearchPage(base: Context) : BasePage(base) {
         biliVideoAdapter.clearData()
         biliVideoAdapter.hasMore = false
         biliVideoAdapter.notifyDataSetChanged()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun resetPagination() {
@@ -1342,5 +1367,6 @@ class SearchPage(base: Context) : BasePage(base) {
     private fun applySettings() {
         etSearch.setTextColor(FontUtils.color(this, 0xFFFFFFFF.toInt()))
         etSearch.textSize = SpUtils.getFontSize(this).toFloat()
+        LiquidGlassLayout.notifyContentChanged()
     }
 }

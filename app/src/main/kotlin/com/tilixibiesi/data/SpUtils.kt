@@ -112,7 +112,7 @@ object SpUtils {
 
     fun getLiquidGlassEnabled(context: Context): Boolean {
         val sp = getSp(context)
-        if (!sp.contains(KEY_LIQUID_GLASS_ENABLED)) return Build.VERSION.SDK_INT >= 33
+        if (!sp.contains(KEY_LIQUID_GLASS_ENABLED)) return Build.VERSION.SDK_INT >= 31
         return sp.getBoolean(KEY_LIQUID_GLASS_ENABLED, false)
     }
     fun setLiquidGlassEnabled(context: Context, enabled: Boolean) {

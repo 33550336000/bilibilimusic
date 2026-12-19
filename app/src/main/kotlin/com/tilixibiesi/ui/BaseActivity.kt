@@ -4,6 +4,7 @@ import com.tilixibiesi.bili.BiliLoginHelper
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.ActivityTracker
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
@@ -16,9 +17,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -149,19 +152,27 @@ open class BaseActivity : Activity() {
             return
         }
 
-        if (existingNav != null) return
+        if (existingNav != null) {
+            refreshBottomNavGlass(existingNav)
+            return
+        }
 
-        val navBar = LinearLayout(this).apply {
+        val navBar = LiquidGlassLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setBackgroundColor(0xEE000000.toInt())
             elevation = 12f
             tag = TAG_BOTTOM_NAV
+            // 导航栏的最底层是 content（其中包含它自己与页面内容）；真正要采的是
+            // 整个内容层，而不是背景层，才能透出列表/卡片的滚动内容。
+            backdropSource = content
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 navHeightPx
             )
         }
+        applyBottomNavGlass(navBar)
+        // 亮度变化时只刷新高亮色，不能在这里调 refreshContentTint（会递归）。
+        navBar.onBackdropLumaChanged = { (this as? MainPagerActivity)?.updateNavHighlight() }
 
         for (i in 0 until content.childCount) {
             val child = content.getChildAt(i)
@@ -188,6 +199,47 @@ open class BaseActivity : Activity() {
         addPagerNavButton(navBar, LanguageUtils.getString(this, R.string.me_title), MainPagerActivity.PAGE_ME, R.drawable.ic_nav_me)
     }
 
+    /**
+     * 按当前设置与设备能力配置底部导航栏的液态玻璃外观。
+     *
+     * 底部导航不启用 [LiquidGlassLayout.adaptiveContent]：它的图标/文字颜色由
+     * [MainPagerActivity.updateNavHighlight] 按选中状态和背景明暗自行维护，
+     * 再交给玻璃统一映射会互相覆盖。
+     */
+    private fun applyBottomNavGlass(nav: LiquidGlassLayout) {
+        val enabled =
+            SpUtils.getLiquidGlassEnabled(this) && LiquidGlassLayout.isAvailable()
+        nav.tiltEnabled = true
+        nav.pressEnabled = true
+        nav.blurRadiusDp = 12f
+        nav.cornerRadiusDp = 28f
+        nav.solidWhenDisabled = false
+        nav.adaptiveContent = false
+        if (enabled) {
+            nav.background = null
+            nav.glassEnabled = true
+        } else {
+            nav.background = ColorDrawable(0xCC000000.toInt())
+            nav.glassEnabled = false
+        }
+        nav.refreshContentTint()
+    }
+
+    /**
+     * 重新配置已有底部导航栏的玻璃外观并强制重采背景。
+     *
+     * @param nav 指定的导航栏视图；为 null 时按 [TAG_BOTTOM_NAV] 查找
+     */
+    protected fun refreshBottomNavGlass(nav: View? = null) {
+        val target = nav
+            ?: findViewById<ViewGroup>(android.R.id.content)
+                ?.findViewWithTag<View>(TAG_BOTTOM_NAV)
+            ?: return
+        val glass = target as? LiquidGlassLayout ?: return
+        applyBottomNavGlass(glass)
+        glass.refreshBackdrop()
+    }
+
     private fun addPagerNavButton(navBar: LinearLayout, label: String, page: Int, iconRes: Int) {
         val self = this as MainPagerActivity
         val item = LinearLayout(this).apply {
@@ -205,7 +257,7 @@ open class BaseActivity : Activity() {
         }
         val icon = ImageView(this).apply {
             setImageResource(iconRes)
-            setColorFilter(Color.WHITE)
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(dpToPx(22), dpToPx(22))
         }
         val text = TextView(this).apply {

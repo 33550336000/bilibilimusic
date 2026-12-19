@@ -2,4 +2,13 @@
 <resources>
     <item name="nav_icon_view" type="id" />
     <item name="nav_text_view" type="id" />
+
+    <!-- GlassContentTint 记录文字/图标「原始色 + 上次映射色」用的 tag key。
+         View 没有字符串 key 的 tag 重载，必须用资源 id。 -->
+    <item name="glass_tint_text_orig" type="id" />
+    <item name="glass_tint_text_mapped" type="id" />
+    <item name="glass_tint_hint_orig" type="id" />
+    <item name="glass_tint_hint_mapped" type="id" />
+    <item name="glass_tint_icon_orig" type="id" />
+    <item name="glass_tint_icon_mapped" type="id" />
 </resources>

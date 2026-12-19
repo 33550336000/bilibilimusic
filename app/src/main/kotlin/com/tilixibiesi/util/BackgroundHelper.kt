@@ -22,7 +22,7 @@ import java.util.WeakHashMap
 object BackgroundHelper {
     private const val TAG_BG_VIDEO = "bg_video"
 
-    private const val BG_SAMPLE = 2
+    private const val BG_SAMPLE = 1
 
     private val activeRoots = WeakHashMap<View, Boolean>()
 
@@ -131,11 +131,11 @@ object BackgroundHelper {
                 existing.release()
                 rootView.removeView(existing)
             }
-            rootView.background = ColorDrawable(0xFF000000.toInt())
+            rootView.background = ColorDrawable(0xFF0B0D12.toInt())
             return
         }
 
-        host.background = ColorDrawable(0xFF000000.toInt())
+        host.background = ColorDrawable(0xFF0B0D12.toInt())
 
         if (existing != null && existing.sourcePath == finalBgPath) {
             existing.alpha = alphaPercent / 100f
@@ -185,7 +185,7 @@ object BackgroundHelper {
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = BG_SAMPLE
-            inPreferredConfig = Bitmap.Config.RGB_565
+            inPreferredConfig = Bitmap.Config.ARGB_8888
             inScaled = false
         }
         val bmp = BitmapFactory.decodeFile(path, options) ?: return null

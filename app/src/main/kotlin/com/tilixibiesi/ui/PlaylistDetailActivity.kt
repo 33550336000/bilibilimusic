@@ -379,6 +379,7 @@ class PlaylistDetailActivity : BaseActivity() {
             musicAdapter.notifyDataSetChanged()
         }
         refreshSubPlaylists(snapshot)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     private fun refreshSubPlaylists(playlists: List<PlaylistBean>? = null) {
@@ -541,6 +542,8 @@ class PlaylistDetailActivity : BaseActivity() {
     internal fun applyBackground(landscape: Boolean? = null) {
         val alphaPercent = SpUtils.getBackgroundAlpha(this)
         BackgroundHelper.applyBackground(this, bgHost, alphaPercent, landscape)
+        // 背景更换后通知玻璃重新采样
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     @Deprecated("Deprecated in Java")
@@ -580,8 +583,11 @@ class PlaylistDetailActivity : BaseActivity() {
         val playlists = PlaylistManager.getPlaylists(this)
         if (playlistContentChanged(playlists)) refreshMusicList(playlists)
         playbackBar.refreshState()
+        // 设置页切换「液态玻璃」开关后返回本页，播放条也要跟上新配置。
+        playbackBar.applyGlassStyle()
         applyBackground()
         BackgroundHelper.setActive(bgHost, true)
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     /**
@@ -611,6 +617,7 @@ class PlaylistDetailActivity : BaseActivity() {
         applyBackground(BackgroundHelper.isLandscapeFromOrientation(newConfig.orientation))
         playbackBar.onConfigurationChanged()
         (playbackBar.root as? LiquidGlassLayout)?.invalidateBackdrop()
+        LiquidGlassLayout.notifyContentChanged()
         findViewById<View>(R.id.detail_content)?.forceLayout()
         bgHost.forceLayout()
         findViewById<View>(R.id.detail_bg_host)?.forceLayout()
