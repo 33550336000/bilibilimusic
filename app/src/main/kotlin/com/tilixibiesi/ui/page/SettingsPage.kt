@@ -77,7 +77,6 @@ class SettingsPage(base: Context) : BasePage(base) {
     private lateinit var dialogFontColorPicker: HsvColorPicker
     private var etFontColorSyncing = false
     private lateinit var btnAdjustSearchButton: Button
-    private lateinit var btnSearchBtnStyle: Button
     private lateinit var btnSaveAsDefault: Button
     private lateinit var btnAutoLoadDefault: Button
 
@@ -211,7 +210,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         view<Button>(R.id.btn_select_default_background).setOnClickListener { showDefaultBackgroundDialog() }
         btnRestoreDefault = view<Button>(R.id.btn_restore_default)
         btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
-        btnSearchBtnStyle = view<Button>(R.id.btn_search_btn_style)
         view<Button>(R.id.btn_blocked_words).setOnClickListener { storageDialogs.showBlockedWordsManager() }
     }
 
@@ -524,9 +522,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         view<Button>(R.id.btn_switch_language).setOnClickListener {
             showLanguageDialog()
         }
-        btnSearchBtnStyle.setOnClickListener { toggleDialogs.showSearchBtnStyleDialog() }
-        updateSearchBtnStyleButtonText()
-
         setupToggleButton(
             buttonId = R.id.btn_show_today_duration,
             titleRes = R.string.dialog_title_today_duration,
@@ -581,13 +576,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         }
     }
 
-    internal fun updateSearchBtnStyleButtonText() {
-        btnSearchBtnStyle.text = if (SpUtils.isSearchBtnTransparentStyle(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_search_style_restore)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_search_style_transparent)
-    }
-
     internal fun refreshBiliAudioQualityLabel(btn: Button) {
         toggleDialogs.updateBiliAudioQualityButtonText(btn)
     }
@@ -612,8 +600,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         SettingsToggleDialogs(
             this,
             { showMaterialDialog(it) },
-            onSearchModeChanged = { refreshBottomNav() },
-            onSearchBtnStyleChanged = { updateSearchBtnStyleButtonText() }
+            onSearchModeChanged = { refreshBottomNav() }
         )
     }
 

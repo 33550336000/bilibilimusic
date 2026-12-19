@@ -358,7 +358,6 @@ private fun SettingsPage.resetToggleButtonLabels() {
             R.string.btn_play_mode_format,
             LanguageUtils.getString(this, R.string.play_mode_exclusive_strong)
         )
-    updateSearchBtnStyleButtonText()
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }

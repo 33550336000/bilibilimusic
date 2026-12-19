@@ -38,7 +38,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -75,7 +74,6 @@ class SongsPage(base: Context) : BasePage(base) {
         var musicList = mutableListOf<MusicBean>()
     }
 
-    private var originalSearchBg: Drawable? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var lvMusic: ListView
@@ -294,7 +292,6 @@ class SongsPage(base: Context) : BasePage(base) {
         lvMusic = findViewById(R.id.lv_music)!!
         pullRefresh = findViewById(R.id.pull_refresh)!!
         btnSearchFloat = findViewById(R.id.btn_search_float)!!
-        originalSearchBg = btnSearchFloat.background
         tvTodayDuration = findViewById(R.id.tv_today_duration)!!
         tvTodayDuration.visibility = View.GONE
         tvTotalTodayDuration = findViewById(R.id.tv_total_today_duration)!!
@@ -794,7 +791,6 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun enterAdjustMode() {
         isAdjustMode = true
-        btnSearchFloat.background = resources.getDrawable(R.drawable.search_button_adjust_bg, null)
         ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.adjust_mode_hint))
         setupDragForSearchButton()
         btnSearchFloat.visibility = View.VISIBLE
@@ -804,8 +800,6 @@ class SongsPage(base: Context) : BasePage(base) {
     private fun exitAdjustMode() {
         isAdjustMode = false
         lvMusic.isEnabled = true
-        btnSearchFloat.background = originalSearchBg
-            ?: resources.getDrawable(R.drawable.button_float_bg, null)
         btnSearchFloat.setOnTouchListener(null)
         ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.position_saved))
         updateSearchFloatVisibility()
@@ -893,12 +887,6 @@ class SongsPage(base: Context) : BasePage(base) {
 
     private fun applySearchButtonStyle() {
         btnSearchFloat.setTextColor(FontUtils.color(this))
-        if (SpUtils.isSearchBtnTransparentStyle(this)) {
-            btnSearchFloat.background = resources.getDrawable(R.drawable.search_button_adjust_bg, null)
-        } else {
-            originalSearchBg?.let { btnSearchFloat.background = it }
-                ?: run { btnSearchFloat.background = resources.getDrawable(R.drawable.button_float_bg, null) }
-        }
     }
 
     private fun applyTitleStyle() {

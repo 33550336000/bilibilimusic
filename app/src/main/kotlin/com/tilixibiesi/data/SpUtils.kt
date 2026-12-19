@@ -38,7 +38,6 @@ object SpUtils {
     private const val KEY_DEFAULT_BACKGROUND = "default_background_path"
     private const val KEY_DEFAULT_BACKGROUND_PORTRAIT = "default_background_portrait_path"
     private const val KEY_DEFAULT_BACKGROUND_LANDSCAPE = "default_background_landscape_path"
-    private const val KEY_SEARCH_BTN_STYLE = "search_btn_style"
     private const val KEY_AUTO_CACHE = "auto_cache"
     private const val KEY_BILI_AUDIO_QUALITY = "bili_audio_quality"
     private const val KEY_SHOW_TODAY_DURATION = "show_today_duration"
@@ -278,12 +277,6 @@ object SpUtils {
         getSp(context).getInt(KEY_AUDIO_FOCUS_MODE, AUDIO_FOCUS_FULL_EXCLUSIVE)
     fun saveAudioFocusMode(context: Context, mode: Int) {
         getSp(context).edit().putInt(KEY_AUDIO_FOCUS_MODE, mode).apply()
-    }
-
-    fun isSearchBtnTransparentStyle(context: Context): Boolean =
-        getSp(context).getBoolean(KEY_SEARCH_BTN_STYLE, false)
-    fun setSearchBtnTransparentStyle(context: Context, transparent: Boolean) {
-        getSp(context).edit().putBoolean(KEY_SEARCH_BTN_STYLE, transparent).apply()
     }
 
     fun isAutoCacheEnabled(context: Context): Boolean =

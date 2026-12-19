@@ -43,8 +43,6 @@ internal fun SettingsPage.applySettingsToUI() {
     findViewById<Button>(R.id.btn_switch_play_mode)?.text =
         LanguageUtils.getString(this, R.string.btn_play_mode_format, modeText)
 
-    updateSearchBtnStyleButtonText()
-
     updateAutoCacheButtonText()
     updateBottomNavButtonText()
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {

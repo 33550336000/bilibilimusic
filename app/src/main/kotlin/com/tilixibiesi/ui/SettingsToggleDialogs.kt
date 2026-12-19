@@ -19,8 +19,7 @@ class SettingsToggleDialogs(
     /** 展示一个已装配好的对话框。返回值刻意不暴露：调用方几乎都不需要它，
      *  暴露出来只会让 7 处调用点各自产生"返回值未使用"的噪音。 */
     private val showDialog: (AlertDialog.Builder) -> Unit,
-    private val onSearchModeChanged: () -> Unit,
-    private val onSearchBtnStyleChanged: () -> Unit
+    private val onSearchModeChanged: () -> Unit
 ) {
 
     private fun str(resId: Int, vararg args: Any): String =
@@ -33,27 +32,6 @@ class SettingsToggleDialogs(
                 .setMessage(str(R.string.dialog_msg_save_default))
                 .setPositiveButton(str(R.string.btn_ok)) { _, _ ->
                     SettingsStore.saveToFile(context)
-                }
-                .setNegativeButton(str(R.string.btn_cancel), null)
-        )
-    }
-
-    fun showSearchBtnStyleDialog() {
-        val isTransparent = SpUtils.isSearchBtnTransparentStyle(context)
-        val message = if (isTransparent) str(R.string.dialog_msg_search_btn_restore)
-        else str(R.string.dialog_msg_search_btn_transparent)
-        showDialog(
-            AlertDialog.Builder(context)
-                .setTitle(str(R.string.dialog_title_search_btn_style))
-                .setMessage(message)
-                .setPositiveButton(str(R.string.btn_ok)) { _, _ ->
-                    SpUtils.setSearchBtnTransparentStyle(context, !isTransparent)
-                    onSearchBtnStyleChanged()
-                    ToastUtils.show(
-                        context,
-                        if (!isTransparent) str(R.string.toast_search_style_transparent)
-                        else str(R.string.toast_search_style_restored)
-                    )
                 }
                 .setNegativeButton(str(R.string.btn_cancel), null)
         )

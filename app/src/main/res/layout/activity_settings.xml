@@ -615,15 +615,6 @@
                 android:layout_marginBottom="12dp"
                 android:visibility="gone"/>
             <Button
-                android:id="@+id/btn_search_btn_style"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_search_style_transparent"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
                 android:id="@+id/btn_show_today_duration"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
