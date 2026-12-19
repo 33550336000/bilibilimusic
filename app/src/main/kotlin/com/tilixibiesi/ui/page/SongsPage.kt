@@ -51,6 +51,7 @@ import android.widget.TextView
 
 import java.io.File
 import java.lang.ref.WeakReference
+import org.json.JSONObject
 
 /**
  * 主页面 2「歌曲」——应用的主界面，列表 + 底部播放条 + 悬浮搜索按钮。
@@ -246,6 +247,19 @@ class SongsPage(base: Context) : BasePage(base) {
     fun enterAdjustModeFromHost() {
         enterAdjustMode()
     }
+
+    /** 供调试桥读取搜索按钮的实际呈现状态，用于对照"设置值"与"界面真实状态"。 */
+    internal fun debugSearchButtonState(): JSONObject = JSONObject()
+        .put("visible", ::btnSearchFloat.isInitialized && btnSearchFloat.visibility == View.VISIBLE)
+        .put("adjustMode", isAdjustMode)
+        .put("text", if (::btnSearchFloat.isInitialized) btnSearchFloat.text.toString() else "")
+        .put(
+            "background",
+            if (::btnSearchFloat.isInitialized) btnSearchFloat.background?.javaClass?.simpleName ?: "none"
+            else "uninitialized"
+        )
+        .put("x", if (::btnSearchFloat.isInitialized) btnSearchFloat.translationX.toDouble() else 0.0)
+        .put("y", if (::btnSearchFloat.isInitialized) btnSearchFloat.translationY.toDouble() else 0.0)
 
     override fun onNewIntent(intent: Intent) {
         applyStorageRootFromIntent(intent)

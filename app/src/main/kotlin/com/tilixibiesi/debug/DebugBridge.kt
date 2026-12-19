@@ -11,6 +11,7 @@ import com.tilixibiesi.ui.SelectMusicActivity
 import com.tilixibiesi.ui.page.SettingsPage
 import com.tilixibiesi.ui.page.showDefaultBackgroundDialog
 import com.tilixibiesi.ui.page.showUnifyDefaultBackgroundDialog
+import com.tilixibiesi.ui.page.SongsPage
 import com.tilixibiesi.util.ActivityTracker
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.BackgroundHelper
@@ -33,7 +34,8 @@ import java.util.concurrent.atomic.AtomicReference
  * ADB 调试桥的命令入口。
  *
  * 通过 `adb shell content call --uri content://com.tilixibiesi.debugbridge/ --method <命令> --arg <参数>`
- * 调用项目内的公开/内部方法，返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":"..."}`。
+ * 调用项目内的公开/内部方法，返回 `{"ok":true,"data":...}` 或
+ * `{"ok":false,"errorCode":"INVALID_ARG|INVALID_STATE|TIMEOUT|...","error":"..."}`。
  *
  * 线程约定：`ContentProvider.call()` 跑在 binder 线程，所有命令投递到主线程执行并短暂等待；
  * 超时返回 `timeout`，已投递的任务仍会继续执行。命令保持短小，网络请求等慢操作不要直接塞进来。
@@ -41,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference
  * 命令：
  * - `ping`
  * - `state`
+ * - `logs [clear] [--tag <tag>] [--keyword <文字>] [--limit <n>]`
  * - `page <playlist|songs|search|me|settings|0..4>`
  * - `music <play|pause|toggle|next|prev|stop|seek <ms>|mode <sequence|single_loop|random|0..2>>`（`play` 后可跟下标）
  * - `pref <get|set> <key> [value]`
@@ -54,13 +57,19 @@ object DebugBridge {
     private const val MAIN_TIMEOUT_MS = 5000L
 
     fun execute(context: Context?, method: String?, arg: String?): String {
-        if (context == null) return fail("context_unavailable")
+        if (context == null) return fail("context_unavailable", "NO_CONTEXT")
         val command = method?.trim().orEmpty()
-        if (command.isEmpty()) return fail("missing_method")
+        if (command.isEmpty()) return fail("missing_method", "MISSING_METHOD")
         val argText = arg?.trim().orEmpty()
         val result = runOnMain {
-            val data = dispatch(context.applicationContext, command, argText)
-            JSONObject().put("ok", true).put("data", data).toString()
+            try {
+                val data = dispatch(context.applicationContext, command, argText)
+                JSONObject().put("ok", true).put("data", data).toString()
+            } catch (e: IllegalArgumentException) {
+                fail(e.message ?: "invalid argument", "INVALID_ARG")
+            } catch (e: IllegalStateException) {
+                fail(e.message ?: "invalid state", "INVALID_STATE")
+            }
         }
         AppLog.d(TAG, "$command ${argText.take(120)} -> ${result.take(300)}")
         return result
@@ -68,29 +77,30 @@ object DebugBridge {
 
     private fun runOnMain(block: () -> String): String {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            return runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName) }
+            return runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName, "INTERNAL") }
         }
         val latch = CountDownLatch(1)
         val holder = AtomicReference<String>()
         val handler = Handler(Looper.getMainLooper())
         val posted = handler.post {
-            holder.set(runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName) })
+            holder.set(runCatching(block).getOrElse { fail(it.message ?: it.javaClass.simpleName, "INTERNAL") })
             latch.countDown()
         }
-        if (!posted) return fail("main_thread_post_failed")
+        if (!posted) return fail("main_thread_post_failed", "INTERNAL")
         val finished = runCatching { latch.await(MAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        if (!finished) return fail("timeout")
-        return holder.get() ?: fail("no_result")
+        if (!finished) return fail("timeout", "TIMEOUT")
+        return holder.get() ?: fail("no_result", "INTERNAL")
     }
 
-    private fun fail(message: String): String =
-        JSONObject().put("ok", false).put("error", message).toString()
+    private fun fail(message: String, code: String = "ERROR"): String =
+        JSONObject().put("ok", false).put("errorCode", code).put("error", message).toString()
 
     private fun dispatch(context: Context, command: String, arg: String): Any = when (command) {
         "ping" -> JSONObject()
             .put("pong", true)
             .put("version", UpdateChecker.currentVersionName(context))
         "state" -> buildState(context)
+        "logs" -> logsCommand(arg)
         "page" -> switchPage(context, arg)
         "music" -> musicCommand(context, arg)
         "pref" -> prefCommand(context, arg)
@@ -114,6 +124,13 @@ object DebugBridge {
         if (activity is MainPagerActivity) {
             val page = activity.debugPageIndex()
             state.put("page", page).put("pageName", pageName(page))
+            // 运行时 UI 实际状态：与 prefs 的设置值对照，用于发现"设置改了但界面没刷新"
+            val songsPage = activity.debugPageOrNull(MainPagerActivity.PAGE_SONGS) as? SongsPage
+            state.put(
+                "ui",
+                JSONObject()
+                    .put("searchButton", songsPage?.debugSearchButtonState() ?: JSONObject.NULL)
+            )
         } else {
             state.put("page", -1)
         }
@@ -137,18 +154,56 @@ object DebugBridge {
         return state
     }
 
+    /**
+     * 读取 AppLog 内存日志。参数：`clear` 单独使用清空日志；
+     * `--tag <tag>` 精确过滤 tag，`--keyword <文字>` 包含过滤消息，`--limit <n>` 限制条数。
+     */
+    private fun logsCommand(arg: String): Any {
+        val tokens = arg.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.firstOrNull()?.lowercase() == "clear") {
+            AppLog.clear()
+            return JSONObject().put("cleared", true)
+        }
+        var tag: String? = null
+        var keyword: String? = null
+        var limit = 200
+        var i = 0
+        while (i < tokens.size) {
+            when (tokens[i].lowercase()) {
+                "--tag" -> tag = tokens.getOrNull(++i)
+                    ?: throw IllegalArgumentException("--tag requires a value")
+                "--keyword" -> keyword = tokens.getOrNull(++i)
+                    ?: throw IllegalArgumentException("--keyword requires a value")
+                "--limit" -> limit = tokens.getOrNull(++i)?.toIntOrNull()
+                    ?: throw IllegalArgumentException("--limit requires an integer")
+                else -> throw IllegalArgumentException("unknown logs option: ${tokens[i]}")
+            }
+            i++
+        }
+        val lines = AppLog.snapshot(tag = tag, keyword = keyword, limit = limit)
+        return JSONObject()
+            .put("count", lines.size)
+            .put("lines", org.json.JSONArray(lines))
+    }
+
     private fun switchPage(context: Context, arg: String): Any {
         val target = pageIndex(arg)
         val current = ActivityTracker.current()
         if (current is MainPagerActivity) {
             current.setPage(target, false)
-            return JSONObject().put("page", target).put("name", pageName(target))
+            val actual = current.debugPageIndex()
+            return JSONObject()
+                .put("requested", target)
+                .put("page", actual)
+                .put("name", pageName(actual))
+                .put("confirmed", actual == target)
         }
         context.startActivity(Intent(context, MainPagerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(MainPagerActivity.EXTRA_TARGET_PAGE, target)
         })
-        return JSONObject().put("started", true).put("page", target).put("name", pageName(target))
+        return JSONObject().put("started", true).put("requested", target)
+            .put("page", target).put("name", pageName(target))
     }
 
     private fun pageIndex(arg: String): Int = when (val key = arg.lowercase()) {
@@ -222,7 +277,12 @@ object DebugBridge {
             }
             else -> throw IllegalArgumentException("unknown music action: $action")
         }
-        return playbackState(context).put("accepted", true)
+        // 播放命令通过广播异步生效，此处回读的是"当前"状态，可能比命令晚一个广播周期；
+        // accepted 表示命令已投递，playbackState 是读回的实际值，两者分开给 AI 判断。
+        return playbackState(context)
+            .put("action", action)
+            .put("accepted", true)
+            .put("readbackMayLag", true)
     }
 
     private fun playbackState(context: Context): JSONObject = JSONObject()
