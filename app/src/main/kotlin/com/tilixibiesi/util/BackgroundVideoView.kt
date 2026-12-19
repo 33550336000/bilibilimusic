@@ -163,7 +163,11 @@ class BackgroundVideoView(context: Context) : TextureView(context) {
         val now = System.currentTimeMillis()
         if (now - lastCaptureMs < CAPTURE_INTERVAL_MS) return
         lastCaptureMs = now
-        if (getBitmap(bmp)) {
+        // TextureView.getBitmap(Bitmap) 返回写入的 Bitmap（失败为 null）；
+        // 当传入 bitmap 尺寸不足时它会另建一张返回，这里同步更新引用。
+        val captured = getBitmap(bmp)
+        if (captured != null) {
+            if (captured !== bmp) frame = captured
             mainHandler.post {
                 if (released) return@post
                 invalidate()
