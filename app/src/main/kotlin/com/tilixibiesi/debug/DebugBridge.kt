@@ -1,9 +1,14 @@
 package com.tilixibiesi.debug
 
 import com.tilixibiesi.bili.BiliAudioQuality
+import com.tilixibiesi.bili.BiliRateLimit
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.data.BiliCookieStore
+import com.tilixibiesi.data.BiliProfileStore
+import com.tilixibiesi.data.PlaybackStatsWriter
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.PlaylistDetailActivity
@@ -49,6 +54,10 @@ import java.util.concurrent.atomic.AtomicReference
  * - `pref <get|set> <key> [value]`
  * - `bg <state|set <portrait|landscape> <file>|unify <portrait|landscape>>`
  * - `dialog <default-bg|unify-bg>`
+ * - `bili`：B 站登录态与限速/降级窗口（只读）
+ * - `stats [rawName]`：播放时长统计（只读；参数省略时用当前曲目）
+ * - `update`：更新相关本地状态（只读，不触发网络请求）
+ * - `storage`：存储根与各缓存目录的文件数/体积（只读）
  */
 object DebugBridge {
 
@@ -106,6 +115,10 @@ object DebugBridge {
         "pref" -> prefCommand(context, arg)
         "bg" -> backgroundCommand(context, arg)
         "dialog" -> dialogCommand(arg)
+        "bili" -> biliState(context)
+        "stats" -> statsCommand(arg)
+        "update" -> updateState(context)
+        "storage" -> storageState()
         else -> throw IllegalArgumentException("unknown command: $command")
     }
 
@@ -135,6 +148,9 @@ object DebugBridge {
             state.put("page", -1)
         }
         state.put("background", backgroundState(context))
+        state.put("bili", biliState(context))
+        state.put("stats", statsCommand(""))
+        state.put("update", updateState(context))
         state.put(
             "prefs",
             JSONObject()
@@ -150,8 +166,102 @@ object DebugBridge {
                 .put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
                 .put("app_orientation", SpUtils.getAppOrientation(context))
                 .put("play_mode", SpUtils.getPlayMode(context))
+                .put("last_update_check_at", SpUtils.getLastUpdateCheckAt(context))
+                .put("collapsed_sections", org.json.JSONArray(SpUtils.getCollapsedSections(context)))
+                .put("current_music_name", SpUtils.getCurrentMusicName(context) ?: JSONObject.NULL)
+                .put("search_button_x", SpUtils.getSearchButtonX(context))
+                .put("search_button_y", SpUtils.getSearchButtonY(context))
         )
         return state
+    }
+
+    /**
+     * B 站身份与风控的只读快照。只读取内存/文件状态，不触发任何网络请求。
+     * 登录态、降级窗口、限速窗口分开给，便于区分“没登录”“临时降级”“全局停摆”。
+     */
+    private fun biliState(context: Context): JSONObject {
+        val profile = BiliProfileStore.load()
+        return JSONObject()
+            .put("hasCookie", BiliCookieStore.has(context))
+            .put("hasLoginCookie", BiliCookieStore.hasLogin())
+            .put("hasGuestCookie", BiliCookieStore.getGuest().isNotEmpty())
+            .put("currentIsLogin", BiliCookieStore.isLoginIdentity(BiliCookieStore.get(context)))
+            .put("cookieSuspended", BiliCookieStore.isSuspended())
+            .put("cookieSuspendRemainingMs", BiliCookieStore.remainingMs())
+            .put("rateLimited", BiliRateLimit.isLimited())
+            .put("rateLimitRemainingMs", BiliRateLimit.remainingMs())
+            .put(
+                "profile",
+                if (profile == null) JSONObject.NULL else JSONObject()
+                    .put("mid", profile.mid)
+                    .put("uname", profile.uname)
+                    .put("face", profile.face)
+                    .put("loginAt", profile.loginAt)
+                    .put("complete", profile.isComplete)
+            )
+    }
+
+    /**
+     * 播放时长统计。参数省略时用当前曲目原始名；传 rawName 可读任意曲目。
+     * 只做内存快照读取，不触发 load/flush 等落盘动作。
+     */
+    private fun statsCommand(arg: String): JSONObject {
+        val rawName = arg.trim().takeIf { it.isNotEmpty() }
+            ?: MusicPlayerService.currentPlayingRawName
+        val snapshot = PlaybackStatsWriter.todaySnapshot()
+        return JSONObject()
+            .put("query", rawName ?: JSONObject.NULL)
+            .put("todayTotalSeconds", PlaybackStatsWriter.todayTotalSeconds())
+            .put("todaySecondsForQuery", rawName?.let { snapshot[it] } ?: 0L)
+            .put("trackedToday", snapshot.size)
+    }
+
+    /**
+     * 更新相关的本地状态。只读：版本号、上次检查时间、下载目录内容；
+     * 不调用 fetchLatest / download，不产生网络流量。
+     */
+    private fun updateState(context: Context): JSONObject {
+        val dir = UpdateChecker.downloadDir()
+        val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+        return JSONObject()
+            .put("currentVersion", UpdateChecker.currentVersionName(context))
+            .put("lastCheckAt", SpUtils.getLastUpdateCheckAt(context))
+            .put("downloadDir", dir.absolutePath)
+            .put("downloadedApks", org.json.JSONArray(files.map { it.name }))
+    }
+
+    /** 存储根与各缓存目录的文件数/体积。只读遍历，不修改任何文件。 */
+    private fun storageState(): JSONObject {
+        val dirs = listOf(
+            "audioCache" to AppPaths.audioCacheDir(),
+            "biliAudioCache" to AppPaths.biliAudioCacheDir(),
+            "coverCache" to AppPaths.biliCoverDir(),
+            "lyricCache" to AppPaths.lyricDir(),
+            "update" to AppPaths.updateDir(),
+            "defaultBackground" to AppPaths.defaultBackgroundDir(),
+            "music" to AppPaths.musicDir(),
+            "subtitle" to AppPaths.subtitleDir(),
+            "progress" to AppPaths.progressDir()
+        )
+        val out = JSONObject().put("root", StoragePaths.root())
+        for ((name, dir) in dirs) {
+            out.put(name, dirStats(dir))
+        }
+        return out
+    }
+
+    /**
+     * 只统计直接子文件，不做深层递归：本命令跑在主线程且有 5 秒超时，
+     * 缓存目录按约定是扁平的（音频/封面都是 `<目录>/<文件名>`），数一层即可，
+     * 避免文件多时卡 UI 或触发 TIMEOUT。
+     */
+    private fun dirStats(dir: File): JSONObject {
+        val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+        return JSONObject()
+            .put("path", dir.absolutePath)
+            .put("exists", dir.exists())
+            .put("fileCount", files.size)
+            .put("bytes", files.sumOf { it.length() })
     }
 
     /**
