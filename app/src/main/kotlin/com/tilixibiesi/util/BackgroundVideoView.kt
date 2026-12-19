@@ -109,7 +109,8 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
         mainHandler.removeCallbacks(captureRunnable)
     }
 
-    private fun captureCurrentFrame() {
+    // 匿名 Runnable / IO lambda 会跨类访问，保持 internal 避免 SyntheticAccessor。
+    internal fun captureCurrentFrame() {
         val now = System.currentTimeMillis()
         if (now - lastCaptureMs < CAPTURE_INTERVAL_MS) return
         lastCaptureMs = now
