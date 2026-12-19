@@ -403,10 +403,7 @@ half4 main(float2 fragCoord) {
             field = value
             // 换采样源后旧签名失效，避免新源要等下一次滚动才被采样。
             invalidateBackdrop()
-            if (isAttachedToWindow) {
-                value?.viewTreeObserver?.addOnPreDrawListener(preDrawWatcher)
-                attachContentWatcher()
-            }
+            if (isAttachedToWindow) attachWatcher()
             invalidate()
         }
 
@@ -688,8 +685,7 @@ half4 main(float2 fragCoord) {
         super.onAttachedToWindow()
         synchronized(liveInstances) { liveInstances.add(this) }
         updateTiltSensor()
-        backdropSource?.viewTreeObserver?.addOnPreDrawListener(preDrawWatcher)
-        attachContentWatcher()
+        attachWatcher()
         refreshContentTint()
     }
 
@@ -708,7 +704,6 @@ half4 main(float2 fragCoord) {
         scaleX = 1f
         scaleY = 1f
         detachWatcher()
-        detachContentWatcher()
 
         releaseBackdropResources()
     }
@@ -735,58 +730,43 @@ half4 main(float2 fragCoord) {
         invalidateBackdrop()
     }
 
+    /**
+     * 绘制前比对采样签名，变化就强制重采。
+     *
+     * 设置页/我的页卡片把 overlaySource 设为页面 ScrollView：滚动只改 ScrollView
+     * 的 scrollY，不会让作为采样源的 backgroundLayer 重画，单靠 onDraw 的
+     * refreshBackdropIfNeeded 可能拿不到重画机会，玻璃定格在首帧。
+     *
+     * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
+     * 先执行的那个会把它更新掉，后执行的永远看不到变化。
+     */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
-        if (src != null && glassEnabled) {
+        if (src != null && glassEnabled && isAttachedToWindow) {
             val sig = backdropSignature(src)
             if (sig != lastPreDrawSignature) {
                 lastPreDrawSignature = sig
+                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                invalidateBackdrop()
                 invalidate()
+                AppLog.d(TAG, "内容签名变化，强制重采 id=$id sig=$sig")
             }
         }
         true
+    }
+
+    private fun attachWatcher() {
+        val observer = backdropSource?.viewTreeObserver ?: return
+        if (!observer.isAlive) return
+        observer.removeOnPreDrawListener(preDrawWatcher)
+        observer.addOnPreDrawListener(preDrawWatcher)
     }
 
     private fun detachWatcher() {
         val observer = backdropSource?.viewTreeObserver ?: return
         if (!observer.isAlive) return
         observer.removeOnPreDrawListener(preDrawWatcher)
-        observer.removeOnPreDrawListener(contentWatcher)
-    }
-
-    /**
-     * 监听采样源自身的内容变化。
-     *
-     * [preDrawWatcher] 只在「源视图重画」时触发，但设置页/我的页的卡片把
-     * `overlaySource` 设为页面 ScrollView：滚动只改 ScrollView 的 scrollY，
-     * 不会让作为采样源的 `backgroundLayer` 重画，于是签名一直没机会重算，
-     * 玻璃里的背景就定格在首帧（点击按钮触发 invalidate 才恢复）。
-     * 这里在每次绘制前无条件比对签名，变化就主动 re-invalidate，
-     * 让下一帧走 [refreshBackdropIfNeeded] 重新采样。
-     */
-    private val contentWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
-        val src = backdropSource
-        if (src != null && glassEnabled && isAttachedToWindow) {
-            val sig = backdropSignature(src)
-            if (sig != lastPreDrawSignature) {
-                lastPreDrawSignature = sig
-                invalidate()
-            }
-        }
-        true
-    }
-
-    private fun attachContentWatcher() {
-        val observer = backdropSource?.viewTreeObserver ?: return
-        if (!observer.isAlive) return
-        observer.removeOnPreDrawListener(contentWatcher)
-        observer.addOnPreDrawListener(contentWatcher)
-    }
-
-    private fun detachContentWatcher() {
-        val observer = backdropSource?.viewTreeObserver ?: return
-        if (!observer.isAlive) return
-        observer.removeOnPreDrawListener(contentWatcher)
     }
 
     private fun backdropSignature(src: View): Int {
