@@ -1061,8 +1061,8 @@ half4 main(float2 fragCoord) {
         c.clipRect(0, 0, bw, bh)
         c.scale(1f / DOWNSCALE, 1f / DOWNSCALE)
         c.translate(
-            (srcLoc[0] - selfLoc[0] - src.scrollX + pad).toFloat(),
-            (srcLoc[1] - selfLoc[1] - src.scrollY + pad).toFloat()
+            srcLoc[0] - selfLoc[0] - src.scrollX + pad,
+            srcLoc[1] - selfLoc[1] - src.scrollY + pad
         )
 
         val previousOwner = captureOwner

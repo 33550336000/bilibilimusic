@@ -91,7 +91,7 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
                     runCatching { downscalePoster(bitmap) }
                         .onFailure { AppLog.d(TAG, "背景视频首帧缩放失败: ${it.message}") }
                         .getOrElse {
-                            runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+                            bestEffort { if (!bitmap.isRecycled) bitmap.recycle() }
                             null
                         }
                 }
@@ -99,7 +99,7 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
                 mainHandler.post {
                     if (released || requestId != posterRequestId) {
                         posterBitmap?.let { bmp ->
-                            runCatching { if (!bmp.isRecycled) bmp.recycle() }
+                            bestEffort { if (!bmp.isRecycled) bmp.recycle() }
                         }
                         return@post
                     }
@@ -107,7 +107,7 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
                     val old = poster
                     poster = posterBitmap
                     old?.let { bmp ->
-                        runCatching { if (!bmp.isRecycled) bmp.recycle() }
+                        bestEffort { if (!bmp.isRecycled) bmp.recycle() }
                     }
                     invalidate()
                     LiquidGlassLayout.notifyContentChanged()
@@ -125,7 +125,7 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
         val newHeight = (source.height * scale).toInt().coerceAtLeast(1)
         val scaled: Bitmap? = Bitmap.createScaledBitmap(source, newWidth, newHeight, true)
         if (scaled !== source) {
-            runCatching { if (!source.isRecycled) source.recycle() }
+            bestEffort { if (!source.isRecycled) source.recycle() }
         }
         return scaled
     }
@@ -196,6 +196,6 @@ class BackgroundVideoView(context: Context) : VideoView(context) {
         prepared = false
         val old = poster
         poster = null
-        runCatching { if (old != null && !old.isRecycled) old.recycle() }
+        bestEffort { if (old != null && !old.isRecycled) old.recycle() }
     }
 }
