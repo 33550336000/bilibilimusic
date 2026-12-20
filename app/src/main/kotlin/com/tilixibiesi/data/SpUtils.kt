@@ -154,6 +154,16 @@ object SpUtils {
         getSp(context).edit().putInt(KEY_GLASS_REFRESH_FPS, fps).apply()
     }
 
+    /**
+     * 一帧的时间间隔（ms）：**抓视频帧**与**玻璃背景重采**共用这一节奏。
+     *
+     * 单一设置 [getGlassRefreshFps] 同时驱动两条链路，避免"用户调高抓帧率、
+     * 玻璃却按渲染帧率无限重采"造成的主线程过载。下限 4ms 防极端值打满 CPU。
+     */
+    fun glassFrameIntervalMs(context: Context): Long =
+        (1000L / getGlassRefreshFps(context).coerceIn(1, GLASS_FPS_144))
+            .coerceAtLeast(4L)
+
     fun isMainAddButtonVisible(context: Context): Boolean =
         getSp(context).getBoolean(KEY_MAIN_ADD_BUTTON_VISIBLE, true)
 

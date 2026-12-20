@@ -1,5 +1,6 @@
 package com.tilixibiesi.ui.widget
 
+import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
 
@@ -194,6 +195,24 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 }
             }
             if (shouldPost) mainHandler.post(notifyRunnable)
+        }
+
+        /**
+         * 视频帧驱动的玻璃重采通知——与抓帧**共用** [SpUtils.glassFrameIntervalMs] 节奏。
+         *
+         * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采；
+         * 视频背景是连续高频源，若每抓一帧都重采所有玻璃，主线程负担 = fps × 卡片数，
+         * 这正是把设置档位调到 120/144 反而卡顿的根因。这里按同一间隔节流，
+         * 让"玻璃刷新率"这个设置对两条链路同时生效。
+         */
+        private var lastVideoNotifyMs = 0L
+
+        fun notifyVideoFrameChanged(context: Context) {
+            val interval = SpUtils.glassFrameIntervalMs(context)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastVideoNotifyMs < interval) return
+            lastVideoNotifyMs = now
+            notifyContentChanged()
         }
 
         /**

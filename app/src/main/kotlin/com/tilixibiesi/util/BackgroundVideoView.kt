@@ -190,10 +190,9 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         val bmp = frame
         if (bmp == null || bmp.isRecycled || released) return
         val now = System.currentTimeMillis()
+        // 抓帧与玻璃重采共用同一节奏（SpUtils.glassFrameIntervalMs）。
         // 每次读取设置，改档后下一帧立即生效，无需重启视频或通知。
-        // 上限 144 与最高档位一致；下限 4ms 只防极端值打满 CPU。
-        val fps = SpUtils.getGlassRefreshFps(context).coerceIn(1, 144)
-        val intervalMs = (1000L / fps).coerceAtLeast(4L)
+        val intervalMs = SpUtils.glassFrameIntervalMs(context)
         if (now - lastCaptureMs < intervalMs) return
         lastCaptureMs = now
         // TextureView.getBitmap(Bitmap) 返回写入的 Bitmap（失败为 null）；
@@ -204,7 +203,8 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
             mainHandler.post {
                 if (released) return@post
                 fallbackView.invalidate()
-                LiquidGlassLayout.notifyContentChanged()
+                // 用与抓帧共用的节流路径，避免每个视频帧都触发全量重采。
+                LiquidGlassLayout.notifyVideoFrameChanged(context)
             }
         }
     }
