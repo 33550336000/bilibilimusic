@@ -7,12 +7,15 @@ import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.ContextUtils
+import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
 
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 
 class SettingsToggleDialogs(
     private val context: Context,
@@ -92,19 +95,54 @@ class SettingsToggleDialogs(
             str(R.string.glass_fps_60),
             str(R.string.glass_fps_10),
             str(R.string.glass_fps_120),
-            str(R.string.glass_fps_144)
+            str(R.string.glass_fps_144),
+            str(R.string.glass_fps_custom)
         )
         val current = SpUtils.getGlassRefreshFps(context)
-        val checked = fpsOptions.indexOf(current).coerceAtLeast(0)
+        // 自定义值不在预设列表里时，默认高亮末尾的「自定义…」项。
+        val checked = fpsOptions.indexOf(current).takeIf { it >= 0 } ?: labels.lastIndex
         showDialog(
             AlertDialog.Builder(context)
                 .setTitle(str(R.string.dialog_title_glass_refresh_fps))
                 .setSingleChoiceItems(labels, checked) { listDialog, which ->
                     listDialog.dismiss()
-                    val target = fpsOptions[which]
-                    SpUtils.setGlassRefreshFps(context, target)
-                    btn.text = str(R.string.btn_glass_refresh_fps, target)
-                    ToastUtils.show(context, str(R.string.toast_glass_refresh_fps_changed))
+                    if (which == labels.lastIndex) {
+                        val input = EditText(context).apply {
+                            inputType = InputType.TYPE_CLASS_NUMBER
+                            hint = str(R.string.hint_glass_fps_custom)
+                            setTextColor(FontUtils.color(context))
+                            setHintTextColor(FontUtils.dimmed(context))
+                            background = context.resources.getDrawable(R.drawable.edittext_bg, null)
+                            setPadding(12, 12, 12, 12)
+                        }
+                        showDialog(
+                            AlertDialog.Builder(context)
+                                .setTitle(str(R.string.dialog_title_glass_fps_custom))
+                                .setView(input)
+                                .setPositiveButton(str(R.string.btn_ok)) { _, _ ->
+                                    val value = input.text.toString().trim().toIntOrNull()
+                                    if (value == null || value !in SpUtils.GLASS_FPS_MIN..SpUtils.GLASS_FPS_144) {
+                                        ToastUtils.show(
+                                            context,
+                                            str(R.string.toast_glass_fps_custom_invalid)
+                                        )
+                                        return@setPositiveButton
+                                    }
+                                    SpUtils.setGlassRefreshFps(context, value)
+                                    btn.text = str(R.string.btn_glass_refresh_fps, value)
+                                    ToastUtils.show(
+                                        context,
+                                        str(R.string.toast_glass_refresh_fps_changed)
+                                    )
+                                }
+                                .setNegativeButton(str(R.string.btn_cancel), null)
+                        )
+                    } else {
+                        val target = fpsOptions[which]
+                        SpUtils.setGlassRefreshFps(context, target)
+                        btn.text = str(R.string.btn_glass_refresh_fps, target)
+                        ToastUtils.show(context, str(R.string.toast_glass_refresh_fps_changed))
+                    }
                 }
                 .setNegativeButton(str(R.string.btn_cancel), null)
         )

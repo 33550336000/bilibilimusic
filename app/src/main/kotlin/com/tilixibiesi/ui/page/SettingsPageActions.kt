@@ -14,6 +14,7 @@ import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
+import com.tilixibiesi.util.VideoFpsProbe
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -256,6 +257,16 @@ internal fun SettingsPage.handlePickDefaultBackgroundResult(
     val strRes = if (portrait) R.string.toast_bg_portrait_set else R.string.toast_bg_landscape_set
     AppExecutors.io.execute {
         val newPath = SettingsStore.copyDefaultBackground(page, uri, prefix)
+        // 视频背景：按帧率自动设置玻璃刷新率（图片不处理）。
+        // MediaMetadataRetriever 有文件 I/O，和复制背景一起放在 IO 线程，
+        // 只把探测结果带回 UI，避免在主线程上再卡一次。
+        val videoFps = if (newPath != null && (
+                page.contentResolver.getType(uri)?.startsWith("video/") == true ||
+                    newPath.substringAfterLast('.', "").lowercase() in
+                    setOf("mp4", "mkv", "webm", "3gp", "mov")
+                )) {
+            VideoFpsProbe.probe(java.io.File(AppPaths.defaultBackgroundDir(), newPath).absolutePath)
+        } else null
         page.runOnUiThread {
             if (page.pageView == null) return@runOnUiThread
             if (newPath != null) {
@@ -264,6 +275,14 @@ internal fun SettingsPage.handlePickDefaultBackgroundResult(
                 page.applyBackground()
                 LiquidGlassLayout.notifyContentChanged()
                 ToastUtils.show(page, LanguageUtils.getString(page, strRes))
+                videoFps?.let { fps ->
+                    SpUtils.setGlassRefreshFps(page, fps)
+                    page.refreshGlassFpsLabel()
+                    ToastUtils.show(
+                        page,
+                        LanguageUtils.getString(page, R.string.toast_glass_fps_from_video)
+                    )
+                }
             }
         }
     }

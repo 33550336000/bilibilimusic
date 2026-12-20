@@ -139,6 +139,7 @@ object SpUtils {
 
     // ---- 液态玻璃视频背景刷新率 ----
     // 抓帧节流档位；值即目标 fps。30 为默认（观感流畅且开销可控）。
+    const val GLASS_FPS_MIN = 1
     const val GLASS_FPS_10 = 10
     const val GLASS_FPS_30 = 30
     const val GLASS_FPS_60 = 60
