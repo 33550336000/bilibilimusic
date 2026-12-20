@@ -490,7 +490,7 @@ object DebugBridge {
             "liquid_glass_cards" -> SpUtils.setLiquidGlassCardsEnabled(context, parseBool(value))
             "glass_refresh_fps" -> SpUtils.setGlassRefreshFps(
                 context,
-                parseInt(value, 1..120, "glass_refresh_fps")
+                parseInt(value, 1..144, "glass_refresh_fps")
             )
             "main_add_button" -> SpUtils.setMainAddButtonVisible(context, parseBool(value))
             "main_delete_button" -> SpUtils.setMainDeleteButtonVisible(context, parseBool(value))

@@ -432,8 +432,8 @@ class SettingsPage(base: Context) : BasePage(base) {
             this@SettingsPage,
             R.string.btn_glass_refresh_fps,
             SpUtils.getGlassRefreshFps(this).coerceIn(
-                SpUtils.GLASS_FPS_25,
-                SpUtils.GLASS_FPS_60
+                SpUtils.GLASS_FPS_10,
+                SpUtils.GLASS_FPS_144
             )
         )
         btnGlassFps.setOnClickListener { toggleDialogs.showGlassRefreshFpsDialog(btnGlassFps) }

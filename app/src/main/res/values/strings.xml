@@ -346,9 +346,11 @@
     <string name="toast_liquid_glass_cards_disabled">液态玻璃卡片已关闭</string>
     <string name="btn_glass_refresh_fps">玻璃刷新率:%1$d FPS</string>
     <string name="dialog_title_glass_refresh_fps">玻璃刷新率</string>
-    <string name="glass_fps_25">25 FPS（流畅，推荐）</string>
-    <string name="glass_fps_30">30 FPS（更快）</string>
-    <string name="glass_fps_60">60 FPS（最快，耗电）</string>
+    <string name="glass_fps_10">10 FPS（省电）</string>
+    <string name="glass_fps_30">30 FPS（推荐）</string>
+    <string name="glass_fps_60">60 FPS（流畅）</string>
+    <string name="glass_fps_120">120 FPS（很快，耗电）</string>
+    <string name="glass_fps_144">144 FPS（最快，很耗电）</string>
     <string name="toast_glass_refresh_fps_changed">玻璃刷新率已切换</string>
     <string name="btn_main_add_button">主页面·加入歌单按钮</string>
     <string name="btn_main_add_button_on">主页面·加入歌单按钮-开</string>

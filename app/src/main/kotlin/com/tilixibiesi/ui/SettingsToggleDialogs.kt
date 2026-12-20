@@ -81,14 +81,18 @@ class SettingsToggleDialogs(
     /** 选择液态玻璃视频背景的抓帧/刷新目标帧率。 */
     fun showGlassRefreshFpsDialog(btn: Button) {
         val fpsOptions = intArrayOf(
-            SpUtils.GLASS_FPS_25,
             SpUtils.GLASS_FPS_30,
-            SpUtils.GLASS_FPS_60
+            SpUtils.GLASS_FPS_60,
+            SpUtils.GLASS_FPS_10,
+            SpUtils.GLASS_FPS_120,
+            SpUtils.GLASS_FPS_144
         )
         val labels = arrayOf(
-            str(R.string.glass_fps_25),
             str(R.string.glass_fps_30),
-            str(R.string.glass_fps_60)
+            str(R.string.glass_fps_60),
+            str(R.string.glass_fps_10),
+            str(R.string.glass_fps_120),
+            str(R.string.glass_fps_144)
         )
         val current = SpUtils.getGlassRefreshFps(context)
         val checked = fpsOptions.indexOf(current).coerceAtLeast(0)
