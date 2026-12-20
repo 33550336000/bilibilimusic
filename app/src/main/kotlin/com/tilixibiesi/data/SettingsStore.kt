@@ -94,6 +94,7 @@ object SettingsStore {
             json.put("bottom_nav", SpUtils.getBottomNavEnabled(context))
             json.put("liquid_glass", SpUtils.getLiquidGlassEnabled(context))
             json.put("liquid_glass_cards", SpUtils.getLiquidGlassCardsEnabled(context))
+            json.put("glass_refresh_fps", SpUtils.getGlassRefreshFps(context))
             json.put("main_add_button", SpUtils.isMainAddButtonVisible(context))
             json.put("main_delete_button", SpUtils.isMainDeleteButtonVisible(context))
             json.put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
@@ -164,6 +165,9 @@ object SettingsStore {
             if (json.has("bottom_nav")) SpUtils.setBottomNavEnabled(context, json.getBoolean("bottom_nav"))
             if (json.has("liquid_glass")) SpUtils.setLiquidGlassEnabled(context, json.getBoolean("liquid_glass"))
             if (json.has("liquid_glass_cards")) SpUtils.setLiquidGlassCardsEnabled(context, json.getBoolean("liquid_glass_cards"))
+            if (json.has("glass_refresh_fps")) {
+                SpUtils.setGlassRefreshFps(context, json.getInt("glass_refresh_fps"))
+            }
             if (json.has("main_add_button")) SpUtils.setMainAddButtonVisible(context, json.getBoolean("main_add_button"))
             if (json.has("main_delete_button")) SpUtils.setMainDeleteButtonVisible(context, json.getBoolean("main_delete_button"))
             if (json.has("main_source_bili_zone")) SpUtils.setMainSourceBiliZone(context, json.getBoolean("main_source_bili_zone"))

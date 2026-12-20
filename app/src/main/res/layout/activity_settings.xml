@@ -873,6 +873,15 @@
                 android:padding="12dp"
                 android:layout_marginBottom="12dp" />
             <Button
+                android:id="@+id/btn_glass_refresh_fps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/dialog_title_glass_refresh_fps"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
                 android:id="@+id/btn_main_add_button"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

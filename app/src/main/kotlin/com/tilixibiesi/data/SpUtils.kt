@@ -49,6 +49,7 @@ object SpUtils {
     private const val KEY_BOTTOM_NAV_ENABLED = "bottom_nav_enabled"
     private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
     private const val KEY_LIQUID_GLASS_CARDS_ENABLED = "liquid_glass_cards_enabled"
+    private const val KEY_GLASS_REFRESH_FPS = "glass_refresh_fps"
     private const val KEY_MAIN_ADD_BUTTON_VISIBLE = "main_add_button_visible"
     private const val KEY_MAIN_DELETE_BUTTON_VISIBLE = "main_delete_button_visible"
     private const val KEY_MAIN_SOURCE_BILI_ZONE = "main_source_bili_zone"
@@ -134,6 +135,21 @@ object SpUtils {
         sp.edit()
             .putBoolean(KEY_LIQUID_GLASS_CARDS_ENABLED, getLiquidGlassEnabled(context))
             .apply()
+    }
+
+    // ---- 液态玻璃视频背景刷新率 ----
+    // 抓帧节流档位；值即目标 fps。25 为默认（观感流畅且开销可控）。
+    const val GLASS_FPS_25 = 25
+    const val GLASS_FPS_30 = 30
+    const val GLASS_FPS_60 = 60
+    private const val GLASS_FPS_DEFAULT = GLASS_FPS_25
+
+    /** 目标刷新率（fps）。读到的值不一定是合法档位，调用方自行 coerce。 */
+    fun getGlassRefreshFps(context: Context): Int =
+        getSp(context).getInt(KEY_GLASS_REFRESH_FPS, GLASS_FPS_DEFAULT)
+
+    fun setGlassRefreshFps(context: Context, fps: Int) {
+        getSp(context).edit().putInt(KEY_GLASS_REFRESH_FPS, fps).apply()
     }
 
     fun isMainAddButtonVisible(context: Context): Boolean =

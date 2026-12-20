@@ -78,6 +78,34 @@ class SettingsToggleDialogs(
         )
     }
 
+    /** 选择液态玻璃视频背景的抓帧/刷新目标帧率。 */
+    fun showGlassRefreshFpsDialog(btn: Button) {
+        val fpsOptions = intArrayOf(
+            SpUtils.GLASS_FPS_25,
+            SpUtils.GLASS_FPS_30,
+            SpUtils.GLASS_FPS_60
+        )
+        val labels = arrayOf(
+            str(R.string.glass_fps_25),
+            str(R.string.glass_fps_30),
+            str(R.string.glass_fps_60)
+        )
+        val current = SpUtils.getGlassRefreshFps(context)
+        val checked = fpsOptions.indexOf(current).coerceAtLeast(0)
+        showDialog(
+            AlertDialog.Builder(context)
+                .setTitle(str(R.string.dialog_title_glass_refresh_fps))
+                .setSingleChoiceItems(labels, checked) { listDialog, which ->
+                    listDialog.dismiss()
+                    val target = fpsOptions[which]
+                    SpUtils.setGlassRefreshFps(context, target)
+                    btn.text = str(R.string.btn_glass_refresh_fps, target)
+                    ToastUtils.show(context, str(R.string.toast_glass_refresh_fps_changed))
+                }
+                .setNegativeButton(str(R.string.btn_cancel), null)
+        )
+    }
+
     fun showSearchModeDialog(btn: Button) {
         val current = SpUtils.getSearchMode(context)
         showDialog(

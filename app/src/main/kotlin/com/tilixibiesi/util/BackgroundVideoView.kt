@@ -13,6 +13,7 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 
 /**
@@ -42,8 +43,8 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         /** 首帧尚未就绪时软件绘制用的暗中性底色（与 BackgroundHelper 保持一致）。 */
         private const val PLACEHOLDER_COLOR = 0xFF0B0D12.toInt()
 
-        /** 抓帧节流：约 25fps，避免每帧 getBitmap + 全局通知玻璃造成卡顿。 */
-        private const val CAPTURE_INTERVAL_MS = 40L
+        /** 默认抓帧节流：约 25fps。用户可在设置里调高，见 SpUtils.getGlassRefreshFps。 */
+        private const val DEFAULT_CAPTURE_INTERVAL_MS = 40L
     }
 
     var sourcePath: String = ""
@@ -192,7 +193,10 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         val bmp = frame
         if (bmp == null || bmp.isRecycled || released) return
         val now = System.currentTimeMillis()
-        if (now - lastCaptureMs < CAPTURE_INTERVAL_MS) return
+        // 每次读取设置，改档后下一帧立即生效，无需重启视频或通知。
+        val fps = SpUtils.getGlassRefreshFps(context).coerceIn(1, 120)
+        val intervalMs = (1000L / fps).coerceAtLeast(DEFAULT_CAPTURE_INTERVAL_MS / 3)
+        if (now - lastCaptureMs < intervalMs) return
         lastCaptureMs = now
         // TextureView.getBitmap(Bitmap) 返回写入的 Bitmap（失败为 null）；
         // 当传入 bitmap 尺寸不足时它会另建一张返回，这里同步更新引用。

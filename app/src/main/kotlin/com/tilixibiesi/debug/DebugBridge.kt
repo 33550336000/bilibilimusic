@@ -161,6 +161,7 @@ object DebugBridge {
                 .put("bottom_nav", SpUtils.getBottomNavEnabled(context))
                 .put("liquid_glass", SpUtils.getLiquidGlassEnabled(context))
                 .put("liquid_glass_cards", SpUtils.getLiquidGlassCardsEnabled(context))
+                .put("glass_refresh_fps", SpUtils.getGlassRefreshFps(context))
                 .put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
                 .put("auto_cache", SpUtils.isAutoCacheEnabled(context))
                 .put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
@@ -442,6 +443,7 @@ object DebugBridge {
         "bottom_nav" -> SpUtils.getBottomNavEnabled(context)
         "liquid_glass" -> SpUtils.getLiquidGlassEnabled(context)
         "liquid_glass_cards" -> SpUtils.getLiquidGlassCardsEnabled(context)
+        "glass_refresh_fps" -> SpUtils.getGlassRefreshFps(context)
         "main_add_button" -> SpUtils.isMainAddButtonVisible(context)
         "main_delete_button" -> SpUtils.isMainDeleteButtonVisible(context)
         "main_source_bili_zone" -> SpUtils.isMainSourceBiliZone(context)
@@ -486,6 +488,10 @@ object DebugBridge {
             "bottom_nav" -> SpUtils.setBottomNavEnabled(context, parseBool(value))
             "liquid_glass" -> SpUtils.setLiquidGlassEnabled(context, parseBool(value))
             "liquid_glass_cards" -> SpUtils.setLiquidGlassCardsEnabled(context, parseBool(value))
+            "glass_refresh_fps" -> SpUtils.setGlassRefreshFps(
+                context,
+                parseInt(value, 1..120, "glass_refresh_fps")
+            )
             "main_add_button" -> SpUtils.setMainAddButtonVisible(context, parseBool(value))
             "main_delete_button" -> SpUtils.setMainDeleteButtonVisible(context, parseBool(value))
             "main_source_bili_zone" -> SpUtils.setMainSourceBiliZone(context, parseBool(value))
