@@ -806,17 +806,6 @@
 
     <issue
         id="SyntheticAccessor"
-        message="Access to `private` method `applyPickedFontColor` of class `SettingsPage` requires synthetic accessor"
-        errorLine1="                    applyPickedFontColor(color, syncInput = false)"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/page/SettingsPage.kt"
-            line="202"
-            column="21"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
         message="Access to `private` method `resolveCurrentBean` of class `SongsPage` requires synthetic accessor"
         errorLine1="        override fun resolveCurrentBean(): MusicBean? = this@SongsPage.resolveCurrentBean()"
         errorLine2="                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
