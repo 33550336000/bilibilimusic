@@ -35,8 +35,10 @@ import kotlin.math.roundToInt
  * - [markTemporaryVisible] 让一个本来不可用的页**临时**进入序列，典型用途是
  *   「从别处跳进搜索页」——跳过去时它需要存在，离开后应当自动收回。
  * - [requestClearTemporaryVisible] 负责收回。它**不会立刻收**：若当前正停在该页，
- *   先取消收回；若正在滑动中（非 IDLE），把请求挂到 [pendingClearTemporary]，
+ *   先取消收回；若正在滑动中（非 IDLE），把请求挂到 [pendingClearTemporaryPages]，
  *   等滚动停下来再处理，否则滑动过程中页面突然消失会错位。
+ *   多个临时页可同时挂起（如 settings → more_settings 链），按请求顺序依次收回；
+ *   `currentPage` 切到某一页时只撤销该页自己的待收回请求，不会误清其它页。
  *
  * 因此 `isEnabled()` 的判定是「临时可见 或 pageAvailability 认可」，
  * 见 `page in temporaryVisible || ...` 那一行；新增可用性逻辑时要同时改这里。
@@ -86,8 +88,19 @@ class HorizontalPager @JvmOverloads constructor(
             requestLayout()
         }
 
+    /**
+     * 待收回的临时页，按请求顺序清理。
+     * 用有序集合而非单个 Int：settings → more_settings 这类页面链可能同时在途。
+     */
+    private val pendingClearTemporaryPages = LinkedHashSet<Int>()
+    private var pendingClearRunnable: Runnable? = null
+
     var currentPage: Int = 0
-        private set
+        private set(value) {
+            field = value
+            // 切到某一页时，该页的待收回请求作废；其它页的仍保留。
+            pendingClearTemporaryPages.remove(value)
+        }
 
     var pageAvailability: ((page: Int) -> Boolean)? = null
         set(value) {
@@ -138,36 +151,43 @@ class HorizontalPager @JvmOverloads constructor(
     fun requestClearTemporaryVisible(page: Int) {
         if (page !in temporaryVisible) return
         if (page == currentPage) {
-            cancelPendingClear()
+            // 当前页不可收回；仅撤销它自己的排队请求，不影响其它待清理页。
+            pendingClearTemporaryPages.remove(page)
             return
         }
-        if (scrollState == SCROLL_STATE_IDLE) {
-            postClearTemporary(page)
-        } else {
-            pendingClearTemporary = page
-        }
+        pendingClearTemporaryPages.add(page)
+        if (scrollState == SCROLL_STATE_IDLE) schedulePendingClear()
     }
 
-    private fun postClearTemporary(page: Int) {
-        cancelPendingClear()
+    private fun schedulePendingClear() {
+        if (pendingClearTemporaryPages.isEmpty()) return
+        if (scrollState != SCROLL_STATE_IDLE) return
+        if (pendingClearRunnable != null) return
         val r = Runnable {
             pendingClearRunnable = null
-            if (page !in temporaryVisible) return@Runnable
-            if (scrollState != SCROLL_STATE_IDLE) {
-                pendingClearTemporary = page
-                return@Runnable
-            }
-            if (page == currentPage) return@Runnable
-            clearTemporaryVisible(page)
+            drainPendingClear()
         }
         pendingClearRunnable = r
         post(r)
     }
 
+    private fun drainPendingClear() {
+        while (pendingClearTemporaryPages.isNotEmpty()) {
+            // 入队后可能又开始滚动了：保留剩余 pending，等 settle 完成后补清。
+            if (scrollState != SCROLL_STATE_IDLE) return
+            val page = pendingClearTemporaryPages.first()
+            pendingClearTemporaryPages.remove(page)
+            // 期间可能切到了该页，或它已被手动清掉，都不能再清。
+            if (page == currentPage) continue
+            if (page !in temporaryVisible) continue
+            clearTemporaryVisible(page)
+        }
+    }
+
     private fun cancelPendingClear() {
         pendingClearRunnable?.let { removeCallbacks(it) }
         pendingClearRunnable = null
-        pendingClearTemporary = null
+        pendingClearTemporaryPages.clear()
     }
 
     fun clearPendingTemporaryClear() = cancelPendingClear()
@@ -186,6 +206,7 @@ class HorizontalPager @JvmOverloads constructor(
 
     fun clearTemporaryVisible(page: Int): Boolean {
         if (page !in temporaryVisible) return false
+        pendingClearTemporaryPages.remove(page)
         temporaryVisible.remove(page)
         rebuildVisibleOrder()
         applyViewVisibility()
@@ -228,7 +249,6 @@ class HorizontalPager @JvmOverloads constructor(
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var scrollState = SCROLL_STATE_IDLE
     private var pendingPage: Int? = null
-    private var pendingClearTemporary: Int? = null
 
     private val frameStartWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         if (needsFrameAdvance()) advanceScrollForFrame()
@@ -239,7 +259,6 @@ class HorizontalPager @JvmOverloads constructor(
         !scroller.isFinished || scrollState == SCROLL_STATE_SETTLING
 
     private var previewing = false
-    private var pendingClearRunnable: Runnable? = null
     private val hitRect = Rect()
 
     init {
@@ -333,9 +352,7 @@ class HorizontalPager @JvmOverloads constructor(
         super.onDetachedFromWindow()
         val observer = viewTreeObserver
         if (observer.isAlive) observer.removeOnPreDrawListener(frameStartWatcher)
-        pendingClearRunnable?.let { removeCallbacks(it) }
-        pendingClearRunnable = null
-        pendingClearTemporary = null
+        cancelPendingClear()
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -419,23 +436,14 @@ class HorizontalPager @JvmOverloads constructor(
             if (aligned != scrollX) scrollTo(aligned, scrollY)
         }
         ensurePages(currentPage)
-        val pendingPage = pendingClearTemporary
-        if (pendingPage != null) {
-            pendingClearTemporary = null
-            if (pendingPage != currentPage) postClearTemporary(pendingPage)
-        }
+        schedulePendingClear()
     }
 
     private fun setScrollState(state: Int) {
         if (scrollState == state) return
         scrollState = state
         onScrollStateChanged?.invoke(state)
-        if (state == SCROLL_STATE_IDLE) {
-            pendingClearTemporary?.let { page ->
-                pendingClearTemporary = null
-                if (page != currentPage) postClearTemporary(page)
-            }
-        }
+        if (state == SCROLL_STATE_IDLE) schedulePendingClear()
     }
 
     fun setCurrentPage(position: Int, smooth: Boolean = true) {

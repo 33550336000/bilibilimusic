@@ -16,9 +16,6 @@ import android.widget.TextView
 import java.util.Locale
 
 internal fun SettingsPage.applySettingsToUI() {
-    applyFontControlsFromSettings()
-    applyDialogStyleFromSettings()
-
     findViewById<Button>(R.id.btn_volume_key_switch)?.text =
         if (SpUtils.getVolumeKeySwitch(this))
             LanguageUtils.getString(this, R.string.btn_volume_key_switch_on)
@@ -44,7 +41,6 @@ internal fun SettingsPage.applySettingsToUI() {
     findViewById<Button>(R.id.btn_switch_play_mode)?.text =
         LanguageUtils.getString(this, R.string.btn_play_mode_format, modeText)
 
-    updateAutoCacheButtonText()
     updateBottomNavButtonText()
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
@@ -53,7 +49,15 @@ internal fun SettingsPage.applySettingsToUI() {
     LiquidGlassLayout.notifyContentChanged()
 }
 
-private fun SettingsPage.applyFontControlsFromSettings() {
+/** [MoreSettingsPage] 自己的刷新入口：字体、背景透明度、弹窗样式、自动缓存按钮。 */
+internal fun MoreSettingsPage.applyMoreSettingsToUI() {
+    applyFontControlsFromSettings()
+    applyDialogStyleFromSettings()
+    updateAutoCacheButtonText()
+    LiquidGlassLayout.notifyContentChanged()
+}
+
+internal fun SettingsPage.applyFontControlsFromSettings() {
     val savedColor = SpUtils.getFontColor(this)
     val parsedColor = runCatching { Color.parseColor(savedColor) }
         .getOrElse { Color.parseColor(SpUtils.DEFAULT_FONT_COLOR) }
@@ -88,7 +92,7 @@ private fun SettingsPage.applyFontControlsFromSettings() {
         LanguageUtils.getString(this, R.string.current_brightness, alpha)
 }
 
-private fun SettingsPage.applyDialogStyleFromSettings() {
+internal fun SettingsPage.applyDialogStyleFromSettings() {
     val dialogBgColor = SpUtils.getDialogBgColor(this)
     runCatching { Color.parseColor(dialogBgColor) }.getOrNull()?.let { color ->
         applyDialogBgColorToPicker(color)

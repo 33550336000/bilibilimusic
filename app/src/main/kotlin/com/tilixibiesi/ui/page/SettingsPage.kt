@@ -1,6 +1,5 @@
 package com.tilixibiesi.ui.page
 import com.tilixibiesi.R
-import com.tilixibiesi.data.FootprintUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
@@ -9,29 +8,23 @@ import com.tilixibiesi.ui.SettingsToggleDialogs
 import com.tilixibiesi.ui.StorageDialogs
 import com.tilixibiesi.ui.widget.HsvColorPicker
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
-import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.ToastUtils
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
-import java.util.Locale
-
 /**
- * 主页面 5「设置」。功能按主题拆到同包的几个扩展文件里，本文件只剩装配与状态：
+ * 主页面 5「设置」。功能按主题拆到同包的几个扩展文件里，本文件只剩装配与状态。
+ *
+ * 「显示 / 背景 / 数据工具」三张卡片在 [MoreSettingsPage] 里，本类作为共同基类
+ * 提供布局 inflate、卡片玻璃、折叠区块与弹窗等两页都要用的能力。
  *
  * | 文件 | 负责 |
  * |---|---|
@@ -45,10 +38,11 @@ import java.util.Locale
  * 设置项的**真实存储**在 [SpUtils]（立即写文件），本页面只负责展示和触发修改。
  * 需要"导出/恢复默认"的项还要同步登记到 [SettingsStore]，否则不会生效。
  */
-class SettingsPage(base: Context) : BasePage(base) {
+open class SettingsPage(
+    base: Context,
+    private val layoutRes: Int = R.layout.activity_settings
+) : BasePage(base) {
     companion object {
-        private const val TAG = "SettingsPage"
-
         private const val CARD_CORNER_DP = 32f
         private const val CARD_BLUR_DP = 12f
         private const val CARD_TILT_ENABLED = true
@@ -64,23 +58,18 @@ class SettingsPage(base: Context) : BasePage(base) {
         )
     }
 
-    private lateinit var btnAutoCache: Button
-    private lateinit var etFontColor: EditText
-    private lateinit var sbFontSize: SeekBar
-    private lateinit var tvFontSizePreview: TextView
-    private lateinit var etFontSizeInput: EditText
-    private lateinit var sbBackgroundAlpha: SeekBar
-    private lateinit var tvAlphaValue: TextView
-    private lateinit var btnRestoreDefault: Button
-    private lateinit var rootView: View
-    private lateinit var tvFontColorPreview: TextView
-    private lateinit var fontColorPicker: HsvColorPicker
-    private lateinit var dialogBgColorPicker: HsvColorPicker
-    private lateinit var dialogFontColorPicker: HsvColorPicker
-    private var etFontColorSyncing = false
-    private lateinit var btnAdjustSearchButton: Button
-    private lateinit var btnSaveAsDefault: Button
-    private lateinit var btnAutoLoadDefault: Button
+    internal lateinit var etFontColor: EditText
+    internal lateinit var sbFontSize: SeekBar
+    internal lateinit var tvFontSizePreview: TextView
+    internal lateinit var etFontSizeInput: EditText
+    internal lateinit var sbBackgroundAlpha: SeekBar
+    internal lateinit var tvAlphaValue: TextView
+    protected lateinit var rootView: View
+    internal lateinit var tvFontColorPreview: TextView
+    internal lateinit var fontColorPicker: HsvColorPicker
+    internal lateinit var dialogBgColorPicker: HsvColorPicker
+    internal lateinit var dialogFontColorPicker: HsvColorPicker
+    internal var etFontColorSyncing = false
 
     /**
      * 取一个"布局里必然存在"的视图。
@@ -89,12 +78,12 @@ class SettingsPage(base: Context) : BasePage(base) {
      * 崩的就是唯一的主界面，而且堆栈只显示 NPE、看不出是哪个 id。
      * 统一走这里后，异常信息里带 id 名，成本也只有一行。
      */
-    private fun <T : View> view(id: Int): T =
-        findViewById<T>(id) ?: error("activity_settings 缺少视图: ${resources.getResourceName(id)}")
+    protected fun <T : View> view(id: Int): T =
+        findViewById<T>(id) ?: error("设置页布局缺少视图: ${resources.getResourceName(id)}")
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
-        setContentView(R.layout.activity_settings)
+        setContentView(layoutRes)
         findViewById<TextView>(R.id.title_settings_page)?.text = LanguageUtils.getString(this@SettingsPage, R.string.settings_title)
         rootView = view<View>(R.id.settings_root)
         rootView.setOnTouchListener { _, event ->
@@ -122,7 +111,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         setupCollapsibleSections()
     }
 
-    private fun applyCardGlass() {
+    internal fun applyCardGlass() {
         val host = activity as? MainPagerActivity ?: return
         val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
         for (id in CARD_IDS) {
@@ -154,7 +143,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         LiquidGlassLayout.notifyContentChanged()
     }
 
-    private fun refreshBottomNav() {
+    internal fun refreshBottomNav() {
         (activity as? MainPagerActivity)?.refreshBottomNav()
     }
 
@@ -164,71 +153,20 @@ class SettingsPage(base: Context) : BasePage(base) {
         return x in loc[0] until loc[0] + view.width && y in loc[1] until loc[1] + view.height
     }
 
-    private fun initView() {
-        initFontSection()
+    protected open fun initView() {
         initDefaultSettingsSection()
-        initDialogStyleSection()
         initSwitchSection()
-        initSliderSection()
-    }
-
-    private fun initFontSection() {
-        val containerFontColor = view<FrameLayout>(R.id.container_font_color)
-        etFontColor = view<EditText>(R.id.et_font_color)
-        val labelFontColor = view<TextView>(R.id.label_font_color)
-        setupFloatingLabel(containerFontColor, labelFontColor, etFontColor)
-        val containerFontSize = view<FrameLayout>(R.id.container_font_size)
-        etFontSizeInput = view<EditText>(R.id.et_font_size_input)
-        val labelFontSize = view<TextView>(R.id.label_font_size)
-        setupFloatingLabel(containerFontSize, labelFontSize, etFontSizeInput)
-
-        val sbFontColorHue = view<SeekBar>(R.id.sb_font_color_hue)
-        tvFontColorPreview = view<TextView>(R.id.tv_font_color_preview)
-        fontColorPicker = HsvColorPicker(
-            sbFontColorHue,
-            view(R.id.sb_font_color_saturation),
-            view(R.id.sb_font_color_value),
-            resources.displayMetrics.density * 18f
-        )
-        fontColorPicker.onColorChanged = { color ->
-            applyPickedFontColor(color)
-        }
-
-        etFontColor.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                if (etFontColorSyncing) return
-                val text = s.toString().trim()
-                if (text.isEmpty()) return
-                try {
-                    val color = Color.parseColor(text)
-                    etFontColorSyncing = true
-                    fontColorPicker.setColor(color)
-                    etFontColorSyncing = false
-                    applyPickedFontColor(color, syncInput = false)
-                } catch (_: Exception) {
-                    AppLog.d(TAG, "解析字体颜色失败")
-                    etFontColorSyncing = false
-                }
-            }
-        })
-
-        sbFontSize = view<SeekBar>(R.id.sb_font_size)
-        tvFontSizePreview = view<TextView>(R.id.tv_font_size_preview)
-        sbBackgroundAlpha = view<SeekBar>(R.id.sb_background_alpha)
-        tvAlphaValue = view<TextView>(R.id.tv_alpha_value)
-        view<Button>(R.id.btn_select_default_background).setOnClickListener { showDefaultBackgroundDialog() }
-        btnRestoreDefault = view<Button>(R.id.btn_restore_default)
-        btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
-        view<Button>(R.id.btn_blocked_words).setOnClickListener { storageDialogs.showBlockedWordsManager() }
+        initOtherSection()
     }
 
     private fun initDefaultSettingsSection() {
-        btnSaveAsDefault = view<Button>(R.id.btn_save_default)
-        btnSaveAsDefault.setOnClickListener { toggleDialogs.showSaveAsDefaultDialog() }
+        view<Button>(R.id.btn_save_default).setOnClickListener {
+            toggleDialogs.showSaveAsDefaultDialog()
+        }
 
-        btnAutoLoadDefault = view<Button>(R.id.btn_auto_load_default)
+        view<Button>(R.id.btn_more_settings).setOnClickListener {
+            (activity as? MainPagerActivity)?.openMoreSettingsPage()
+        }
 
         setupToggleButton(
             buttonId = R.id.btn_auto_load_default,
@@ -256,78 +194,6 @@ class SettingsPage(base: Context) : BasePage(base) {
         )
     }
 
-    private fun initDialogStyleSection() {
-        val sbDialogBgHue = view<SeekBar>(R.id.sb_dialog_bg_hue)
-        val tvDialogBgPreview = view<TextView>(R.id.tv_dialog_bg_preview)
-        val viewDialogBgSample = view<View>(R.id.view_dialog_bg_sample)
-
-        val sbDialogFontHue = view<SeekBar>(R.id.sb_dialog_font_hue)
-        val tvDialogFontPreview = view<TextView>(R.id.tv_dialog_font_preview)
-        val viewDialogFontSample = view<View>(R.id.view_dialog_font_sample)
-        val btnDialogFontFollowGlobal = view<Button>(R.id.btn_dialog_font_follow_global)
-
-        val sbDialogAlpha = view<SeekBar>(R.id.sb_dialog_alpha)
-        val tvDialogAlphaPreview = view<TextView>(R.id.tv_dialog_alpha_preview)
-
-        dialogBgColorPicker = HsvColorPicker(
-            sbDialogBgHue,
-            view(R.id.sb_dialog_bg_saturation),
-            view(R.id.sb_dialog_bg_value),
-            resources.displayMetrics.density * 18f
-        )
-        dialogBgColorPicker.onColorChanged = { color ->
-            val hex = String.format("#%06X", 0xFFFFFF and color)
-            tvDialogBgPreview.text = LanguageUtils.getString(this@SettingsPage, R.string.current_color, hex)
-            viewDialogBgSample.setBackgroundColor(color)
-            SpUtils.saveDialogBgColor(this@SettingsPage, hex)
-        }
-
-        dialogFontColorPicker = HsvColorPicker(
-            sbDialogFontHue,
-            view(R.id.sb_dialog_font_saturation),
-            view(R.id.sb_dialog_font_value),
-            resources.displayMetrics.density * 18f
-        )
-        dialogFontColorPicker.onColorChanged = { color ->
-            val hex = String.format("#%06X", 0xFFFFFF and color)
-            tvDialogFontPreview.text = LanguageUtils.getString(this@SettingsPage, R.string.current_color, hex)
-            viewDialogFontSample.setBackgroundColor(color)
-            SpUtils.saveDialogFontColor(this@SettingsPage, hex)
-        }
-
-        btnDialogFontFollowGlobal.setOnClickListener {
-            SpUtils.saveDialogFontColor(this@SettingsPage, "")
-            val globalColor = FontUtils.color(this@SettingsPage)
-            dialogFontColorPicker.setColor(globalColor)
-            tvDialogFontPreview.text = getString(
-                R.string.current_dialog_font_global_format,
-                SpUtils.getFontColor(this@SettingsPage)
-            )
-            viewDialogFontSample.setBackgroundColor(globalColor)
-        }
-
-        sbDialogAlpha.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                tvDialogAlphaPreview.text = LanguageUtils.getString(this@SettingsPage, R.string.current_alpha, progress)
-                SpUtils.saveDialogAlpha(this@SettingsPage, progress)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar) {}
-        })
-
-        view<Button>(R.id.btn_playlist_footprint).setOnClickListener {
-            storageDialogs.showFootprintDialog(
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_title_footprint_playlist),
-                FootprintUtils.readPlaylistFootprints(this@SettingsPage)
-            ) {
-                FootprintUtils.clearPlaylistFootprints()
-                ToastUtils.show(this@SettingsPage, LanguageUtils.getString(this@SettingsPage, R.string.toast_playlist_footprint_cleared))
-            }
-        }
-    }
-
     /**
      * 初始化「开关类」设置项：音质、音量键切歌、底部导航、液态玻璃等等。
      *
@@ -347,6 +213,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         else
             LanguageUtils.getString(this@SettingsPage, R.string.btn_volume_key_switch_off)
         btnVolumeKeySwitch.setOnClickListener { toggleDialogs.showVolumeKeySwitchDialog(btnVolumeKeySwitch) }
+        view<Button>(R.id.btn_blocked_words).setOnClickListener { storageDialogs.showBlockedWordsManager() }
 
         setupToggleButton(
             buttonId = R.id.btn_bottom_nav,
@@ -421,8 +288,6 @@ class SettingsPage(base: Context) : BasePage(base) {
             setEnabled = { SpUtils.setMainDeleteButtonVisible(this, it) }
         )
 
-        view<Button>(R.id.btn_clear_cache).setOnClickListener { storageDialogs.showCacheManager() }
-
         view<Button>(R.id.btn_app_orientation).setOnClickListener {
             toggleDialogs.showAppOrientationDialog()
         }
@@ -438,34 +303,7 @@ class SettingsPage(base: Context) : BasePage(base) {
             LanguageUtils.getString(this@SettingsPage, R.string.btn_toggle_search_button)
         btnToggleSearchMode.setOnClickListener { toggleDialogs.showSearchModeDialog(btnToggleSearchMode) }
 
-        // 唯一没有接入 setupToggleButton 的二态开关：它的两个提示串叫
-        // dialog_msg_confirm_disable_auto_cache / _enable_auto_cache，
-        // 既不是 _on/_off 也不是问句，套进 helper 会看不出该传哪个参数，
-        // 所以保留手写。想统一的话需要先改这两个资源名。
-        btnAutoCache = view<Button>(R.id.btn_auto_cache)
-        updateAutoCacheButtonText()
-        btnAutoCache.setOnClickListener {
-            val current = SpUtils.isAutoCacheEnabled(this)
-            val message = if (current)
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_confirm_disable_auto_cache)
-            else
-                LanguageUtils.getString(this@SettingsPage, R.string.dialog_msg_confirm_enable_auto_cache)
-            showMaterialDialog(
-                AlertDialog.Builder(this)
-                    .setTitle(LanguageUtils.getString(this@SettingsPage, R.string.btn_auto_cache))
-                    .setMessage(message)
-                    .setPositiveButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_ok)) { _, _ ->
-                        SpUtils.setAutoCacheEnabled(this, !current)
-                        updateAutoCacheButtonText()
-                        ToastUtils.show(this@SettingsPage,
-                            if (!current) LanguageUtils.getString(this@SettingsPage, R.string.toast_auto_cache_enabled)
-                            else LanguageUtils.getString(this@SettingsPage, R.string.toast_auto_cache_disabled)
-                        )
-                    }
-                    .setNegativeButton(LanguageUtils.getString(this@SettingsPage, R.string.btn_cancel), null)
-            )
-        }
-
+        val btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
         btnAdjustSearchButton.setOnClickListener {
             SongsPage.pendingAdjustMode = true
             gotoPage(MainPagerActivity.PAGE_SONGS, true)
@@ -473,71 +311,13 @@ class SettingsPage(base: Context) : BasePage(base) {
         btnAdjustSearchButton.visibility =
             if (SpUtils.getSearchMode(this)) View.GONE else View.VISIBLE
 
-        view<Button>(R.id.btn_send_notification).setOnClickListener { showSendNotificationDialog() }
-
-        view<Button>(R.id.btn_export_log).setOnClickListener { showExportLogDialog() }
-
         val btnSwitchPlayMode = view<Button>(R.id.btn_switch_play_mode)
         btnSwitchPlayMode.setOnClickListener { toggleDialogs.showSwitchPlayModeDialog(btnSwitchPlayMode) }
     }
 
-    /**
-     * 初始化「滑块类」设置项：字号、背景透明度、弹窗透明度等。
-     *
-     * 滑块的特点是拖动过程中要实时预览（改字号要立刻看到效果），但频繁落盘没有意义，
-     * 所以这里是"拖动只更新界面，松手才保存"，保存动作在 onStopTrackingTouch 里。
-     */
-    private fun initSliderSection() {
-        sbFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                tvFontSizePreview.text = LanguageUtils.getString(this@SettingsPage, R.string.current_font_size, progress)
-                tvFontSizePreview.textSize = progress.toFloat()
-                if (fromUser) {
-                    etFontSizeInput.setText(String.format(Locale.getDefault(), "%d", progress))
-                    SpUtils.saveFontSize(this@SettingsPage, progress)
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar) {}
-        })
-
-        etFontSizeInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val str = s.toString().trim()
-                if (TextUtils.isEmpty(str)) return
-                try {
-                    val size = str.toInt()
-                    if (size <= 0) etFontSizeInput.error = LanguageUtils.getString(this@SettingsPage, R.string.error_font_size_positive)
-                    else {
-                        sbFontSize.progress = minOf(size, sbFontSize.max)
-                        tvFontSizePreview.text = LanguageUtils.getString(this@SettingsPage, R.string.current_font_size, size)
-                        tvFontSizePreview.textSize = size.toFloat()
-                        SpUtils.saveFontSize(this@SettingsPage, size)
-                    }
-                } catch (e: NumberFormatException) {
-                    AppLog.d(TAG, "字体大小输入非法: ${e.message}")
-                    etFontSizeInput.error = LanguageUtils.getString(this@SettingsPage, R.string.error_invalid_number)
-                }
-            }
-        })
-
-        sbBackgroundAlpha.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                tvAlphaValue.text = LanguageUtils.getString(this@SettingsPage, R.string.current_brightness, progress)
-                if (fromUser) {
-                    SpUtils.saveBackgroundAlpha(this@SettingsPage, progress)
-                    applyBackground()
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar) {}
-        })
-
-        btnRestoreDefault.setOnClickListener { restoreDefaultSettings() }
+    /** 初始化「其他设置」卡片里不属于开关的项：恢复默认、语言选择、今日时长显示。 */
+    private fun initOtherSection() {
+        view<Button>(R.id.btn_restore_default).setOnClickListener { restoreDefaultSettings() }
         view<Button>(R.id.btn_switch_language).setOnClickListener {
             showLanguageDialog()
         }
@@ -569,7 +349,7 @@ class SettingsPage(base: Context) : BasePage(base) {
         etFontColorSyncing = false
     }
 
-    private fun applyPickedFontColor(color: Int, syncInput: Boolean = true) {
+    internal fun applyPickedFontColor(color: Int, syncInput: Boolean = true) {
         val hex = String.format("#%06X", 0xFFFFFF and color)
         tvFontColorPreview.text =
             LanguageUtils.getString(this@SettingsPage, R.string.current_color, hex)
@@ -583,16 +363,27 @@ class SettingsPage(base: Context) : BasePage(base) {
         onGlassContentChanged()
     }
 
-    private fun loadCurrentSettings() {
+    /**
+     * 首次创建时把已保存的设置刷到界面。
+     * [MoreSettingsPage] 覆写它来刷新自己那套控件。
+     */
+    protected open fun loadCurrentSettings() {
+        loadInitialSettings { applySettingsToUI() }
+    }
+
+    /**
+     * 开启「自动加载默认设置」时先异步读配置文件，再由调用方把结果刷到界面。
+     * 回调时页面可能已经销毁，碰 UI 会崩，所以保留与按钮回调一致的判空。
+     */
+    protected fun loadInitialSettings(apply: () -> Unit) {
         if (SpUtils.isAutoLoadDefaultEnabled(this)) {
             SettingsStore.loadFromFileAsync(this) {
-                // 与按钮回调里的写法一致：页面可能已经销毁，此时碰 UI 会崩
                 if (activity.isDestroyed || pageView == null) return@loadFromFileAsync
-                applySettingsToUI()
+                apply()
                 reapplyCollapsedSections()
             }
         } else {
-            applySettingsToUI()
+            apply()
         }
     }
 
@@ -601,22 +392,22 @@ class SettingsPage(base: Context) : BasePage(base) {
     }
 
     internal fun applyFontColorToPicker(color: Int) {
-        fontColorPicker.setColor(color)
+        if (::fontColorPicker.isInitialized) fontColorPicker.setColor(color)
     }
 
     internal fun applyDialogBgColorToPicker(color: Int) {
-        dialogBgColorPicker.setColor(color)
+        if (::dialogBgColorPicker.isInitialized) dialogBgColorPicker.setColor(color)
     }
 
     internal fun applyDialogFontColorToPicker(color: Int) {
-        dialogFontColorPicker.setColor(color)
+        if (::dialogFontColorPicker.isInitialized) dialogFontColorPicker.setColor(color)
     }
 
     internal fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog {
         return DialogHelper.createStyledDialog(activity, builder, boldItalicAllViews = true)
     }
 
-    private val toggleDialogs by lazy {
+    internal val toggleDialogs by lazy {
         SettingsToggleDialogs(
             this,
             { showMaterialDialog(it) },
@@ -624,21 +415,21 @@ class SettingsPage(base: Context) : BasePage(base) {
         )
     }
 
-    private val storageDialogs by lazy {
+    internal val storageDialogs by lazy {
         StorageDialogs(this, layoutInflater, userFontColor) { showMaterialDialog(it) }
     }
 
     internal val userFontColor: Int
         get() = FontUtils.color(this)
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (handlePickDefaultBackgroundResult(requestCode, resultCode, data)) return
-        if (handleExportLogResult(requestCode, resultCode, data)) return
-    }
-
     private fun applyBoldItalicGlobally() {
         val typeface = Typeface.defaultFromStyle(Typeface.BOLD_ITALIC)
         val root = pageView ?: return
         DialogHelper.setTypefaceRecursive(root, typeface)
+    }
+
+    /** 从更多设置页返回时，视频背景可能刚自动改过玻璃刷新率，同步按钮文案。 */
+    override fun onPageShow() {
+        refreshGlassFpsLabel()
     }
     override fun onBackPressed(): Boolean = false
 }

@@ -6,6 +6,7 @@ import com.tilixibiesi.data.AppPermissionsBridge
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.page.BasePage
 import com.tilixibiesi.ui.page.MePage
+import com.tilixibiesi.ui.page.MoreSettingsPage
 import com.tilixibiesi.ui.page.PageHost
 import com.tilixibiesi.ui.page.PlaylistPage
 import com.tilixibiesi.ui.page.SearchPage
@@ -33,10 +34,10 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 
 /**
- * 应用主界面：一个横向翻页容器，装着五个 [BasePage]（歌单 / 歌曲 / 搜索 / 我的 / 设置）。
+ * 应用主界面：一个横向翻页容器，装着六个 [BasePage]（歌单 / 歌曲 / 搜索 / 我的 / 设置 / 更多设置）。
  *
  * 这个 Activity 只负责"框架"：
- * - 创建并持有五个页面实例，通过 [PageHost] 把切页、请求权限、startActivityForResult
+ * - 创建并持有六个页面实例，通过 [PageHost] 把切页、请求权限、startActivityForResult
  *   等能力转交给页面
  * - 维护背景层（[backgroundLayer]）、悬浮播放条等跨页面共用的视图
  * - 处理 VideoPlayer 全屏时的返回键拦截
@@ -54,6 +55,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         const val PAGE_SEARCH = 2
         const val PAGE_ME = 3
         const val PAGE_SETTINGS = 4
+        const val PAGE_MORE_SETTINGS = 5
 
         const val EXTRA_TARGET_PAGE = "target_page"
         const val EXTRA_ADJUST_SEARCH_BUTTON = "adjust_search_button"
@@ -84,7 +86,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
             SongsPage(this),
             SearchPage(this),
             MePage(this),
-            SettingsPage(this)
+            SettingsPage(this),
+            MoreSettingsPage(this)
         )
 
         val root = FrameLayout(this).apply {
@@ -155,6 +158,14 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val safeTarget =
             if (target == PAGE_SEARCH && !SpUtils.getSearchMode(this)) PAGE_SONGS else target
         currentPosition = safeTarget
+        // 设置页与更多设置页都不在底部导航里，指定跳到它们时要先把临时可见标上，
+        // 否则 setCurrentPage 会因页面不可用而直接返回，界面停在别的页。
+        if (safeTarget == PAGE_SETTINGS || safeTarget == PAGE_MORE_SETTINGS) {
+            pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
+        }
+        if (safeTarget == PAGE_MORE_SETTINGS) {
+            pager.markTemporaryVisible(PAGE_MORE_SETTINGS, takeFocus = false)
+        }
         pager.setCurrentPage(safeTarget, false)
 
         AppPermissionsBridge.request(this)
@@ -299,8 +310,13 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (position != PAGE_SEARCH && !isPageAvailable(PAGE_SEARCH)) {
             pager.requestClearTemporaryVisible(PAGE_SEARCH)
         }
-        if (position != PAGE_SETTINGS) {
+        // 设置页与更多设置页互相切换时要保留设置页（更多设置页的返回目标），
+        // 只有离开这两页时才清理设置页；离开更多设置页就清理更多设置页。
+        if (position != PAGE_SETTINGS && position != PAGE_MORE_SETTINGS) {
             pager.requestClearTemporaryVisible(PAGE_SETTINGS)
+        }
+        if (position != PAGE_MORE_SETTINGS) {
+            pager.requestClearTemporaryVisible(PAGE_MORE_SETTINGS)
         }
     }
 
@@ -314,7 +330,11 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val dark = glass?.let { if (it.hasSampledBackdrop) it.isBackdropDark else true } ?: true
         val highlight = Color.parseColor("#00A0FF")
         val idleColor = if (dark) Color.WHITE else 0xFF16181D.toInt()
-        val activeNavPage = if (currentPosition == PAGE_SETTINGS) PAGE_ME else currentPosition
+        // 设置页与更多设置页都不在底部导航里，高亮它们所属的“我的”。
+        val activeNavPage = when (currentPosition) {
+            PAGE_SETTINGS, PAGE_MORE_SETTINGS -> PAGE_ME
+            else -> currentPosition
+        }
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i) as? ViewGroup ?: continue
             val highlighted = (item.tag as? Int) == activeNavPage
@@ -372,7 +392,12 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (currentPosition == PAGE_SONGS) return
         val from = pager.pageScrollX(currentPosition) ?: return
 
-        val backTarget = if (currentPosition == PAGE_SETTINGS) PAGE_ME else PAGE_SONGS
+        // 设置页从“我的”进入、更多设置页从设置页进入；预览要朝对应的返回目标滑。
+        val backTarget = when (currentPosition) {
+            PAGE_MORE_SETTINGS -> PAGE_SETTINGS
+            PAGE_SETTINGS -> PAGE_ME
+            else -> PAGE_SONGS
+        }
         val to = pager.pageScrollX(backTarget) ?: return
         invalidateGlassBackdrop()
         pager.previewScrollTo((from + (to - from) * progress).toInt())
@@ -461,6 +486,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (pageAt<SongsPage>(PAGE_SONGS)?.handleNowPlayingBack() == true) return true
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onBackPressed()) return true
+        if (currentPosition == PAGE_MORE_SETTINGS) {
+            setPage(PAGE_SETTINGS, true)
+            return true
+        }
         if (currentPosition == PAGE_SETTINGS) {
             setPage(PAGE_ME, true)
             return true
@@ -511,15 +540,24 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (target == PAGE_SEARCH && !isPageAvailable(PAGE_SEARCH)) {
             pager.markTemporaryVisible(PAGE_SEARCH, takeFocus = false)
         }
-        if (target == PAGE_SETTINGS) {
+        if (target == PAGE_SETTINGS || target == PAGE_MORE_SETTINGS) {
             pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
+        }
+        if (target == PAGE_MORE_SETTINGS) {
+            pager.markTemporaryVisible(PAGE_MORE_SETTINGS, takeFocus = false)
         }
         pager.setCurrentPage(target, smooth)
         if (target != currentPosition) handlePageChanged(target)
     }
 
+    /** 设置页不在底部导航里，只能从“我的”页进入。 */
     fun openSettingsPage() {
         setPage(PAGE_SETTINGS, true)
+    }
+
+    /** 更多设置页不在底部导航里，只能从设置页进入；返回键回到设置页。 */
+    fun openMoreSettingsPage() {
+        setPage(PAGE_MORE_SETTINGS, true)
     }
 
     fun onMainSourceChanged() {
@@ -539,8 +577,21 @@ class MainPagerActivity : BaseActivity(), PageHost {
         pager.clearPendingTemporaryClear()
         applySearchPageAvailability()
 
-        if (currentPosition == PAGE_SETTINGS) {
-            pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
+        // 重新对齐设置页链的临时可见状态：它们不参与常规翻页，
+        // 但当前页必须留在可见顺序里，否则 refreshPages 会把它踢到别的页。
+        when (currentPosition) {
+            PAGE_MORE_SETTINGS -> {
+                pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
+                pager.markTemporaryVisible(PAGE_MORE_SETTINGS, takeFocus = false)
+            }
+            PAGE_SETTINGS -> {
+                pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
+                pager.clearTemporaryVisible(PAGE_MORE_SETTINGS)
+            }
+            else -> {
+                pager.clearTemporaryVisible(PAGE_SETTINGS)
+                pager.clearTemporaryVisible(PAGE_MORE_SETTINGS)
+            }
         }
         pager.refreshPages()
         removeExistingBottomNav()
@@ -567,7 +618,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
     private fun isPageAvailable(page: Int): Boolean = when (page) {
         PAGE_SEARCH -> SpUtils.getSearchMode(this)
 
-        PAGE_SETTINGS -> false
+        PAGE_SETTINGS, PAGE_MORE_SETTINGS -> false
         else -> true
     }
 

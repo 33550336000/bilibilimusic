@@ -12,7 +12,7 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.PlaylistDetailActivity
 import com.tilixibiesi.ui.SelectMusicActivity
-import com.tilixibiesi.ui.page.SettingsPage
+import com.tilixibiesi.ui.page.MoreSettingsPage
 import com.tilixibiesi.ui.page.showDefaultBackgroundDialog
 import com.tilixibiesi.ui.page.showUnifyDefaultBackgroundDialog
 import com.tilixibiesi.ui.page.SongsPage
@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicReference
  * - `ping`
  * - `state`
  * - `logs [clear] [--tag <tag>] [--keyword <文字>] [--limit <n>]`
- * - `page <playlist|songs|search|me|settings|0..4>`
+ * - `page <playlist|songs|search|me|settings|more_settings|0..5>`
  * - `music <play|pause|toggle|next|prev|stop|seek <ms>|mode <sequence|single_loop|random|0..2>>`（`play` 后可跟下标）
  * - `pref <get|set> <key> [value]`
  * - `bg <state|set <portrait|landscape> <file>|unify <portrait|landscape>>`
@@ -323,7 +323,8 @@ object DebugBridge {
         "search" -> MainPagerActivity.PAGE_SEARCH
         "me" -> MainPagerActivity.PAGE_ME
         "settings" -> MainPagerActivity.PAGE_SETTINGS
-        else -> key.toIntOrNull()?.takeIf { it in 0..MainPagerActivity.PAGE_SETTINGS }
+        "more_settings" -> MainPagerActivity.PAGE_MORE_SETTINGS
+        else -> key.toIntOrNull()?.takeIf { it in 0..MainPagerActivity.PAGE_MORE_SETTINGS }
             ?: throw IllegalArgumentException("unknown page: $arg")
     }
 
@@ -333,6 +334,7 @@ object DebugBridge {
         MainPagerActivity.PAGE_SEARCH -> "search"
         MainPagerActivity.PAGE_ME -> "me"
         MainPagerActivity.PAGE_SETTINGS -> "settings"
+        MainPagerActivity.PAGE_MORE_SETTINGS -> "more_settings"
         else -> index.toString()
     }
 
@@ -589,10 +591,11 @@ object DebugBridge {
         val name = arg.trim().lowercase()
         val activity = ActivityTracker.current() as? MainPagerActivity
             ?: throw IllegalStateException("MainPagerActivity not in foreground")
-        activity.setPage(MainPagerActivity.PAGE_SETTINGS, false)
-        val page = activity.debugPageOrNull(MainPagerActivity.PAGE_SETTINGS) as? SettingsPage
-            ?: throw IllegalStateException("settings page not available")
-        if (page.pageView == null) throw IllegalStateException("settings page not created")
+        // 默认背景/统一背景的入口已迁到“更多设置”页，这里直接跳到更多设置页。
+        activity.setPage(MainPagerActivity.PAGE_MORE_SETTINGS, false)
+        val page = activity.debugPageOrNull(MainPagerActivity.PAGE_MORE_SETTINGS) as? MoreSettingsPage
+            ?: throw IllegalStateException("more settings page not available")
+        if (page.pageView == null) throw IllegalStateException("more settings page not created")
         when (name) {
             "default-bg" -> page.showDefaultBackgroundDialog()
             "unify-bg" -> page.showUnifyDefaultBackgroundDialog()

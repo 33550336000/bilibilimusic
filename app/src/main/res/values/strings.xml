@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_title">设置</string>
+    <string name="btn_more_settings">更多设置</string>
 
     <string name="section_display">显示</string>
     <string name="section_background">背景</string>
