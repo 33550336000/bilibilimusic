@@ -107,7 +107,7 @@ internal object BiliAudioProbe {
             }
         }
         // 有总时限：个别请求卡住时不能把这次优化变成新的等待来源。
-        runCatching { latch.await(PROBE_TOTAL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        bestEffort { latch.await(PROBE_TOTAL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
         val available = targets.filterIndexed { i, _ -> results[i] == Verdict.AUDIO }
         if (available.isNotEmpty()) {
             AppLog.d(TAG, "探针：${targets.size} 条中 ${available.size} 条确认可用")

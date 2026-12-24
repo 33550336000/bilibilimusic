@@ -156,7 +156,7 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
             mp.setOnErrorListener { _, _, _ -> true }
             mp.prepareAsync()
         } catch (t: Throwable) {
-            runCatching { mp.release() }
+            bestEffort { mp.release() }
             AppLog.d(TAG, "背景视频准备失败: ${t.message}")
         }
     }
@@ -164,8 +164,8 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
     internal fun releasePlayer() {
         prepared = false
         val mp = player
-        runCatching { mp?.stop() }
-        runCatching { mp?.release() }
+        bestEffort { mp?.stop() }
+        bestEffort { mp?.release() }
         player = null
     }
 
@@ -197,7 +197,9 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         lastCaptureMs = now
         // TextureView.getBitmap(Bitmap) 返回写入的 Bitmap（失败为 null）；
         // 当传入 bitmap 尺寸不足时它会另建一张返回，这里同步更新引用。
-        val captured = textureView.getBitmap(bmp)
+        // SDK 37 的注解是 @NonNull，但运行时仍可能失败返回 null，
+        // 显式按可空类型接收以保留判空（否则 SENSELESS_COMPARISON）。
+        val captured: Bitmap? = textureView.getBitmap(bmp)
         if (captured != null) {
             if (captured !== bmp) frame = captured
             mainHandler.post {

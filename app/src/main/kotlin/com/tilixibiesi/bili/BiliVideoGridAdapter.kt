@@ -107,11 +107,11 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
         // 被挪到尾部"的混合顺序。对这个用途足够——目的是给 key 数量一个确定上界，
         // 而不是精确命中率；被淘汰的 key 对应的位图仍可能已落在 coverCache，
         // 下次绑定直接命中缓存。
-        val lruTrimmer = pendingHolders.entries.iterator()
-        while (pendingHolders.size > PENDING_HOLDERS_MAX && lruTrimmer.hasNext()) {
-            lruTrimmer.next()
-            lruTrimmer.remove()
-        }
+        // 直接把迭代序最前的 excess 个 key 物化成列表再按 key 删除：
+        // accessOrder 的 LinkedHashMap 头部即最久未访问；先物化避开遍历中改 map 的 CME，
+        // 也避免直接丢弃迭代器 next() 的返回值触发 RETURN_VALUE_NOT_USED。
+        val excess = pendingHolders.size - PENDING_HOLDERS_MAX
+        pendingHolders.keys.take(excess).forEach { pendingHolders.remove(it) }
     }
 
     /**
