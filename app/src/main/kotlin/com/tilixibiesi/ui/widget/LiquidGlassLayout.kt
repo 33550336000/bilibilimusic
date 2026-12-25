@@ -155,8 +155,8 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
-        /** 对所有在屏玻璃实例清空采样缓存并请求重画，跳过不可见实例。 */
-        private fun invalidateLiveInstances() {
+        /** 对所有在屏玻璃实例清空采样缓存并请求重画，跳过不可见实例。companion 内 Runnable 调用，保持 internal 避免 SyntheticAccessor。 */
+        internal fun invalidateLiveInstances() {
             val snapshot = synchronized(liveInstances) { liveInstances.toList() }
             for (glass in snapshot) {
                 // 只对真正在屏幕上的实例重采：HorizontalPager 非当前页、滚出
