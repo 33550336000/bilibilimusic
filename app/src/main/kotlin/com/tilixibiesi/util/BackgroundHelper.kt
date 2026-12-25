@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import com.tilixibiesi.ui.widget.LiquidGlassLayout
 
 import java.io.File
 import java.lang.ref.WeakReference
@@ -121,7 +122,9 @@ object BackgroundHelper {
                 existing.release()
                 rootView.removeView(existing)
             }
-            applyStillBackground(context, rootView, finalBgPath, alphaPercent)
+            if (applyStillBackground(context, rootView, finalBgPath, alphaPercent)) {
+                LiquidGlassLayout.notifyBackgroundChanged()
+            }
             return
         }
 
@@ -132,13 +135,17 @@ object BackgroundHelper {
                 rootView.removeView(existing)
             }
             rootView.background = ColorDrawable(0xFF0B0D12.toInt())
+            LiquidGlassLayout.notifyBackgroundChanged()
             return
         }
 
         host.background = ColorDrawable(0xFF0B0D12.toInt())
 
         if (existing != null && existing.sourcePath == finalBgPath) {
-            existing.alpha = alphaPercent / 100f
+            if (existing.alpha != alphaPercent / 100f) {
+                existing.alpha = alphaPercent / 100f
+                LiquidGlassLayout.notifyBackgroundChanged()
+            }
             return
         }
         if (existing != null) {
@@ -157,6 +164,7 @@ object BackgroundHelper {
             isActive = activeRoots[rootView] == true
         }
         host.addView(videoView, 0)
+        LiquidGlassLayout.notifyBackgroundChanged()
     }
 
     private fun applyStillBackground(
@@ -164,15 +172,25 @@ object BackgroundHelper {
         rootView: View,
         path: String,
         alphaPercent: Int
-    ) {
+    ): Boolean {
         val bmp = if (path.isEmpty() || !File(path).exists()) null else obtainBackgroundBitmap(path)
+        val alpha = (alphaPercent / 100f * 255).toInt().coerceIn(0, 255)
+        // 图片背景是静态的：只有图片本身或透明度真的变了才需要让玻璃重采，
+        // 避免 onResume / 切屏等重复 applyBackground 白白触发全量软件重绘。
+        val previous = rootView.background
+        if (previous is BitmapDrawable && previous.bitmap === bmp && previous.alpha == alpha) {
+            return false
+        }
         if (bmp == null) {
-            rootView.background = ColorDrawable(context.getColor(R.color.activity_bg))
-            return
+            val fallbackColor = context.getColor(R.color.activity_bg)
+            if (previous is ColorDrawable && previous.color == fallbackColor) return false
+            rootView.background = ColorDrawable(fallbackColor)
+            return true
         }
         val drawable = BitmapDrawable(context.resources, bmp)
-        drawable.alpha = (alphaPercent / 100f * 255).toInt()
+        drawable.alpha = alpha
         rootView.background = drawable
+        return true
     }
 
     private fun obtainBackgroundBitmap(path: String): Bitmap? {

@@ -154,26 +154,34 @@ class LiquidGlassLayout @JvmOverloads constructor(
         )
 
         private val mainHandler = Handler(Looper.getMainLooper())
-        internal var pendingNotify = false
-        private val notifyRunnable = Runnable {
-            val snapshot = synchronized(liveInstances) {
-                pendingNotify = false
-                liveInstances.toList()
-            }
+
+        /** 对所有在屏玻璃实例清空采样缓存并请求重画，跳过不可见实例。 */
+        private fun invalidateLiveInstances() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
             for (glass in snapshot) {
                 // 只对真正在屏幕上的实例重采：HorizontalPager 非当前页、滚出
                 // ScrollView 视口的卡片、后台 Activity 里的实例都跳过，避免对
                 // 不可见玻璃做无效的软件重绘与日志输出。
                 if (!glass.isActivelyVisible()) continue
-                glass.invalidateBackdrop()
-                // 通知链路已经对当前 contentVersion 执行过 invalidateBackdrop + invalidate，
-                // 同步 preDraw 签名，避免紧接的 preDrawWatcher 因同一个 contentVersion
-                // 再失效一次。若通知之后又发生滚动/布局变化，签名会再次不同，watcher
-                // 仍能检测到差异。
+                // 先失效再同步 preDraw 签名：invalidateBackdrop 会把签名清成哨兵值，
+                // 若反过来写，下一帧 preDraw 会误判为「又变了」而重复失效一次。
                 val src = glass.backdropSource
-                if (src != null) glass.syncPreDrawSignature(src)
+                glass.invalidateBackdrop()
                 glass.invalidate()
+                if (src != null) glass.syncPreDrawSignature(src)
             }
+        }
+
+        private var pendingNotify = false
+        private val notifyRunnable = Runnable {
+            pendingNotify = false
+            invalidateLiveInstances()
+        }
+
+        private var pendingBackgroundNotify = false
+        private val backgroundNotifyRunnable = Runnable {
+            pendingBackgroundNotify = false
+            invalidateLiveInstances()
         }
 
         private val shaderSupported: Boolean by lazy {
@@ -209,6 +217,25 @@ class LiquidGlassLayout @JvmOverloads constructor(
         }
 
         /**
+         * 背景本身（图片 / 视频）发生变化时通知所有玻璃重采。
+         *
+         * 背景画在 `View.background` 上（或由视频帧承载），既不改变布局与滚动位置，
+         * 也不改变 [contentVersion]，[backdropSignature] 因而不变；若只观察签名，
+         * 已采到的旧背景纹理会被一直复用。这里直接失效所有可见玻璃，强制下一次
+         * 采样重新 `src.draw()`。与 [notifyContentChanged] 分开排队，避免离散
+         * 内容事件被合并丢掉。
+         */
+        fun notifyBackgroundChanged() {
+            val shouldPost = synchronized(liveInstances) {
+                if (pendingBackgroundNotify) false else {
+                    pendingBackgroundNotify = true
+                    true
+                }
+            }
+            if (shouldPost) mainHandler.post(backgroundNotifyRunnable)
+        }
+
+        /**
          * 视频帧驱动的玻璃重采通知——与抓帧**共用** [SpUtils.glassFrameIntervalMs] 节奏。
          *
          * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采；
@@ -223,7 +250,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastVideoNotifyMs < interval) return
             lastVideoNotifyMs = now
-            notifyContentChanged()
+            invalidateLiveInstances()
         }
 
         /**
@@ -710,6 +737,7 @@ half4 main(float2 fragCoord) {
      *
      * 仅用于避免同一 contentVersion 被「通知」与「preDrawWatcher」两条链路各失效一次；
      * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
+     * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
      */
     internal fun syncPreDrawSignature(src: View) {
         lastPreDrawSignature = backdropSignature(src)
@@ -809,11 +837,11 @@ half4 main(float2 fragCoord) {
             if (sig != lastPreDrawSignature) {
                 // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
                 // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                // 先 invalidateBackdrop（会把 lastPreDrawSignature 清成哨兵），
+                // 再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
                 invalidateBackdrop()
-                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
-                lastPreDrawSignature = sig
                 invalidate()
+                lastPreDrawSignature = sig
                 AppLog.d(TAG, "内容签名变化，强制重采 id=$id sig=$sig")
             }
         } else {
