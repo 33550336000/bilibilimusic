@@ -15,6 +15,7 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -160,7 +161,17 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 liveInstances.toList()
             }
             for (glass in snapshot) {
+                // 只对真正在屏幕上的实例重采：HorizontalPager 非当前页、滚出
+                // ScrollView 视口的卡片、后台 Activity 里的实例都跳过，避免对
+                // 不可见玻璃做无效的软件重绘与日志输出。
+                if (!glass.isActivelyVisible()) continue
                 glass.invalidateBackdrop()
+                // 通知链路已经对当前 contentVersion 执行过 invalidateBackdrop + invalidate，
+                // 同步 preDraw 签名，避免紧接的 preDrawWatcher 因同一个 contentVersion
+                // 再失效一次。若通知之后又发生滚动/布局变化，签名会再次不同，watcher
+                // 仍能检测到差异。
+                val src = glass.backdropSource
+                if (src != null) glass.syncPreDrawSignature(src)
                 glass.invalidate()
             }
         }
@@ -574,6 +585,9 @@ half4 main(float2 fragCoord) {
     private val srcLoc = IntArray(2)
     private val overlayLoc = IntArray(2)
 
+    /** 可见性判据复用的矩形，避免每帧 preDraw / 通知时新建对象。 */
+    private val visibleRect = Rect()
+
     private var tiltX = 0f
     private var tiltY = 0f
     private var sensorManager: SensorManager? = null
@@ -672,6 +686,35 @@ half4 main(float2 fragCoord) {
         invalidate()
     }
 
+    /**
+     * 当前实例是否真的显示在屏幕上，供「内容变化通知」与「preDraw 预检」判断
+     * 这次失效 / 重采有没有意义。
+     *
+     * 需同时满足：玻璃已启用且已挂载、自身与祖先可见、所在窗口在前台，并且在
+     * 父链裁剪后仍与屏幕有交集。`windowVisibility` 用来排除后台 Activity 里
+     * 仍挂在窗口树上的实例；`getGlobalVisibleRect` 会沿父链考虑父容器裁剪，
+     * 用来排除 HorizontalPager 的非当前页、滚出 ScrollView 视口的卡片
+     * （只要还有一部分可见就返回 true，不要求完整在视口内）。
+     *
+     * 只在主线程调用（通知、preDraw、绘制都在主线程），不额外加锁。
+     */
+    internal fun isActivelyVisible(): Boolean {
+        if (!glassEnabled || !isAttachedToWindow) return false
+        if (!isShown) return false
+        if (windowVisibility != View.VISIBLE) return false
+        return getGlobalVisibleRect(visibleRect)
+    }
+
+    /**
+     * 通知链路已经对当前内容版本触发过重采后，把 preDraw 签名同步成当前值。
+     *
+     * 仅用于避免同一 contentVersion 被「通知」与「preDrawWatcher」两条链路各失效一次；
+     * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
+     */
+    internal fun syncPreDrawSignature(src: View) {
+        lastPreDrawSignature = backdropSignature(src)
+    }
+
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
     fun refreshContentTint() {
         if (adaptiveContent) {
@@ -761,16 +804,23 @@ half4 main(float2 fragCoord) {
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
-        if (src != null && glassEnabled && isAttachedToWindow) {
+        if (src != null && isActivelyVisible()) {
             val sig = backdropSignature(src)
             if (sig != lastPreDrawSignature) {
-                lastPreDrawSignature = sig
                 // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
                 // 仍会拿旧 lastSignature 比对而复用旧纹理。
                 invalidateBackdrop()
+                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+                lastPreDrawSignature = sig
                 invalidate()
                 AppLog.d(TAG, "内容签名变化，强制重采 id=$id sig=$sig")
             }
+        } else {
+            // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
+            // 或滚回视口后，watcher 一定能检测到差异并立即重采，不会把离屏期间累积的
+            // 旧视频帧显示出来。
+            lastPreDrawSignature = Int.MIN_VALUE
         }
         true
     }
@@ -1077,6 +1127,14 @@ half4 main(float2 fragCoord) {
         val src = backdropSource ?: return backdrop
         if (width <= 0 || height <= 0) return backdrop
         if (capturingBackdrop) return backdrop
+
+        // 绘制阶段的可见性保护：被 HorizontalPager 非当前页 / ScrollView 视口外
+        // 裁剪的实例不必再做软件重绘与 getPixels 亮度采样，直接复用旧 backdrop。
+        // 这里只采信 getGlobalVisibleRect 的否定结果（此时尺寸已确认有效）：
+        // onDraw 能执行本身就说明本 View 正在参与绘制，若此刻再用 isShown /
+        // windowVisibility 等完整判据，首次布局/首帧可能因状态尚未同步而把首次
+        // 采样吞掉；而 getGlobalVisibleRect 明确返回 false 只表示已被父链裁剪在视口外。
+        if (!getGlobalVisibleRect(visibleRect)) return backdrop
 
         val signature = backdropSignature(src)
         if (signature == lastSignature) return backdrop
