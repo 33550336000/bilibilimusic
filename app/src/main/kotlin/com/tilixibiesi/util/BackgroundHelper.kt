@@ -165,7 +165,9 @@ object BackgroundHelper {
     private fun removeExisting(rootView: View, existing: View?) {
         if (existing == null) return
         (existing as? BackgroundVideoView)?.release()
-        rootView.removeView(existing)
+        // existing 只可能来自 `rootView as? ViewGroup` 的查找结果，此时宿主必为 ViewGroup；
+        // 这里显式转换，避免 helper 参数按 View 声明后丢失原调用点的智能转换。
+        (rootView as? ViewGroup)?.removeView(existing)
     }
 
     private fun applyStillBackground(
