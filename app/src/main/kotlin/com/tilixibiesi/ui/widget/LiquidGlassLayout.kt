@@ -29,7 +29,6 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -156,37 +155,12 @@ class LiquidGlassLayout @JvmOverloads constructor(
         internal var backgroundVersion = 0
 
         /**
-         * 背景帧序号：视频帧由 [BackgroundVideoView.captureFrame] 递增，静态图片
-         * 背景由 [LiquidGlassLayout.preDrawWatcher] 按 [SpUtils.glassFrameIntervalMs]
-         * 的同一节奏递增。
-         *
-         * 视频与静态滚动都不改 `backgroundLayer` 自身的布局/滚动，纯靠启发式
-         * 签名会漏检（内层列表滚动是典型场景）。用这一个版本号让两类背景都获得
-         * 逐帧心跳，由 preDrawWatcher 统一驱动重采，一帧恰好一次。
+         * 视频帧序号（[BackgroundVideoView.captureFrame] 抓到新帧时递增）。
+         * 视频帧不改布局、滚动或 [backgroundVersion]，必须靠这个版本号让
+         * [backdropSignature] 与 preDrawWatcher 感知到新帧。
          */
         @Volatile
         internal var videoFrameVersion = 0
-
-        /** 静态背景心跳时钟：与视频抓帧共用 [SpUtils.glassFrameIntervalMs]，懒初始化。 */
-        private var lastStaticHeartbeatMs = 0L
-
-        /** 供 [tickStaticHeartbeat] 读取刷新率：保持 internal 避免新增 SyntheticAccessor。 */
-        internal var appContext: Context? = null
-
-        /**
-         * 静态图片背景的心跳：按玻璃刷新率递增 [videoFrameVersion]，只请求重画，
-         * 由 [LiquidGlassLayout.preDrawWatcher] 统一驱动重采（不清缓存，避免通知与
-         * watcher 把同一帧重采两遍）。
-         */
-        internal fun tickStaticHeartbeat() {
-            val ctx = appContext ?: return
-            val now = SystemClock.uptimeMillis()
-            val interval = SpUtils.glassFrameIntervalMs(ctx)
-            if (now - lastStaticHeartbeatMs < interval) return
-            lastStaticHeartbeatMs = now
-            videoFrameVersion++
-            wakeLiveInstances()
-        }
 
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
@@ -215,13 +189,11 @@ class LiquidGlassLayout @JvmOverloads constructor(
         }
 
         /**
-         * 帧心跳通知（视频帧 / 静态滚动心跳）：只请求重画，不清缓存，由
-         * [LiquidGlassLayout.preDrawWatcher] 比对含 [videoFrameVersion] 的签名
-         * 统一驱动重采。
+         * 视频帧通知：只请求重画，不清缓存，由 [LiquidGlassLayout.preDrawWatcher]
+         * 比对含 [videoFrameVersion] 的签名统一驱动重采。
          *
          * 视频帧本身已由 [BackgroundVideoView.captureFrame] 的单一时钟节流，
-         * 静态心跳与它共用 [SpUtils.glassFrameIntervalMs]，这里不再重复节流，
-         * 否则同一帧会被通知与 watcher 各失效一次，重采翻倍。
+         * 这里不再重复清缓存，否则同一帧会被通知与 watcher 各失效一次，重采翻倍。
          */
         internal fun wakeLiveInstances() {
             val snapshot = synchronized(liveInstances) { liveInstances.toList() }
@@ -305,7 +277,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
          * 而玻璃隔帧跳变。
          *
          * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采。
-         * 静态背景则由 [tickStaticHeartbeat] 走同一节奏，保证滚动时玻璃逐帧同步。
          */
         fun notifyVideoFrameChanged() {
             videoFrameVersion++
@@ -750,7 +721,6 @@ half4 main(float2 fragCoord) {
     }
 
     init {
-        appContext = context.applicationContext
         setWillNotDraw(false)
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -801,7 +771,7 @@ half4 main(float2 fragCoord) {
      * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
      */
     internal fun syncPreDrawSignature(src: View) {
-        lastPreDrawSignature = scrollSignature(src)
+        lastPreDrawSignature = backdropSignature(src)
     }
 
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
@@ -882,41 +852,34 @@ half4 main(float2 fragCoord) {
     }
 
     /**
-     * 绘制前比对采样签名，变化就强制重采；静态背景额外按帧发出心跳。
+     * 绘制前比对采样签名，变化就强制重采。
      *
-     * 设置页/我的页卡片把 overlaySource 设为页面 ScrollView，主界面播放条/底部导航
-     * 的采样源 contentLayer 内部又嵌套了可滚动列表：滚动只改内层 View 的 scrollY，
-     * 采样源自身签名可以长时间不变。启发式签名无法覆盖所有这类内层滚动，因此
-     * 静态图片背景改用 [tickStaticHeartbeat] 按 [SpUtils.glassFrameIntervalMs]
-     * 的节奏递增 [videoFrameVersion]，与视频背景的 [BackgroundVideoView.captureFrame]
-     * 共用同一单一时钟，由本 watcher 逐帧驱动重采，不再依赖签名命中。
+     * 所有背景（图片 / 视频）都走同一判据 [backdropSignature]，视频帧由
+     * [videoFrameVersion] 参与签名，静态滚动由 [scrollSignatureTree] 覆盖内层
+     * 列表/ScrollView 的滚动量，两者都不依赖固定帧率心跳：屏幕 60/120Hz 滚多少帧，
+     * 玻璃就按当帧位置重采多少次，不会出现「先滞后、再加速追上」的量化阶梯。
      *
-     * 轻量滚动签名 [scrollSignature] 只覆盖滚动/位置/尺寸与版本号，不递归整棵
-     * 视图树（[backdropSignature] 仍用于 onDraw 的精确重采判据）。离散通知
-     * （[invalidateLiveInstances]）直接清缓存并同步该轻量签名，避免同版本被
-     * 两条链路各失效一次。
+     * 滚动事件还可能让采样源自身不重画（设置页/我的页的 overlaySource 滚动、
+     * 播放条/底部导航采样源 contentLayer 内层列表滚动），因此同时挂
+     * [scrollChangedWatcher] 主动 invalidate，保证玻璃一定能拿到 onDraw 机会。
+     * 静止时签名不变，不产生任何额外重采（不同于每帧无条件重采）。
      *
-     * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
-     * 先执行的那个会把它更新掉，后执行的永远看不到变化。
+     * 注意**只能有一个 watcher 读写 lastPreDrawSignature**：离散通知
+     * （[invalidateLiveInstances]）直接清缓存并同步该签名，避免同版本被
+     * 通知与 watcher 各失效一次。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
         if (src != null && isActivelyVisible()) {
-            if (BackgroundVideoView.isMounted) {
-                // 视频背景已有 captureFrame 的逐帧心跳，本 watcher 只负责签名变化。
-                val sig = scrollSignature(src)
-                if (sig != lastPreDrawSignature) {
-                    // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                    // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                    // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                    // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
-                    invalidateBackdrop()
-                    lastPreDrawSignature = sig
-                    invalidate()
-                }
-            } else {
-                // 静态图片背景：按玻璃刷新率发心跳，让滚动中的玻璃与画面逐帧同步。
-                tickStaticHeartbeat()
+            val sig = backdropSignature(src)
+            if (sig != lastPreDrawSignature) {
+                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+                invalidateBackdrop()
+                lastPreDrawSignature = sig
+                invalidate()
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
@@ -927,47 +890,34 @@ half4 main(float2 fragCoord) {
         true
     }
 
+    /**
+     * 视图树内任一 View 滚动时的主动重画请求。
+     *
+     * Android 会在 View.scrollTo / scrollBy 后派发 OnScrollChangedListener，
+     * 即使采样源自身没重画、preDrawWatcher 也没变化，也能让玻璃获得重采机会。
+     * 只 invalidate、不在此处清缓存，重采判据仍统一交给 [preDrawWatcher]。
+     */
+    private val scrollChangedWatcher = android.view.ViewTreeObserver.OnScrollChangedListener {
+        if (isActivelyVisible()) invalidate()
+    }
+
     private fun attachWatcher() {
         val observer = backdropSource?.viewTreeObserver ?: return
         if (!observer.isAlive) return
         observer.removeOnPreDrawListener(preDrawWatcher)
+        observer.removeOnScrollChangedListener(scrollChangedWatcher)
         observer.addOnPreDrawListener(preDrawWatcher)
+        observer.addOnScrollChangedListener(scrollChangedWatcher)
     }
 
     private fun detachWatcher() {
         val observer = backdropSource?.viewTreeObserver ?: return
         if (!observer.isAlive) return
         observer.removeOnPreDrawListener(preDrawWatcher)
+        observer.removeOnScrollChangedListener(scrollChangedWatcher)
     }
 
-    /**
-     * 轻量签名：只取采样源/自身/overlay 的位置、滚动与版本号，不递归整棵视图树。
-     *
-     * 供 preDrawWatcher 每帧比对与离散通知后的签名同步使用；滚动时 scrollY /
-     * selfLoc / overlay 的 scrollY 必然变化，既不会漏掉滚动帧，也不会把静止帧
-     * 压成每帧整树递归。onDraw 仍用 [backdropSignature] 做精确重采判据。
-     */
-    private fun scrollSignature(src: View): Int {
-        getLocationInWindow(selfLoc)
-        var h = selfLoc[0] * 31 + selfLoc[1]
-        h = h * 31 + src.width * 31 + src.height
-        h = h * 31 + src.scrollX
-        h = h * 31 + src.scrollY
-        val overlay = overlaySource
-        if (overlay != null && overlay !== src) {
-            overlay.getLocationInWindow(overlayLoc)
-            h = h * 31 + overlayLoc[0] * 31 + overlayLoc[1]
-            h = h * 31 + overlay.scrollX
-            h = h * 31 + overlay.scrollY
-        }
-        h = h * 31 + contentVersion
-        h = h * 31 + backgroundVersion
-        h = h * 31 + videoFrameVersion
-        h = h * 31 + padPx.toInt()
-        return h
-    }
-
-    /** 绘制阶段的精确签名：额外包含源/overlay 子树布局摘要。 */
+    /** 绘制阶段的精确签名：源/overlay 子树滚动与布局摘要 + 版本号。 */
     private fun backdropSignature(src: View): Int {
         getLocationInWindow(selfLoc)
         var h = scrollSignatureTree(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
