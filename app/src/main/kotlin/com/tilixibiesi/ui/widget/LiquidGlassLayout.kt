@@ -149,6 +149,10 @@ class LiquidGlassLayout @JvmOverloads constructor(
         @Volatile
         internal var contentVersion = 0
 
+        /** 背景（图片 / 视频）变化版本号，参与 [backdropSignature] 以驱动重采。 */
+        @Volatile
+        internal var backgroundVersion = 0
+
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
         )
@@ -163,12 +167,11 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 // ScrollView 视口的卡片、后台 Activity 里的实例都跳过，避免对
                 // 不可见玻璃做无效的软件重绘与日志输出。
                 if (!glass.isActivelyVisible()) continue
-                // 先失效再同步 preDraw 签名：invalidateBackdrop 会把签名清成哨兵值，
-                // 若反过来写，下一帧 preDraw 会误判为「又变了」而重复失效一次。
-                val src = glass.backdropSource
+                // 不回写 lastPreDrawSignature：保持它处于哨兵值，让 preDrawWatcher
+                // 检测到差异并统一写回当前签名（历史基线行为），避免通知与 watcher
+                // 两条链路各自维护签名导致漏采或重复失效。
                 glass.invalidateBackdrop()
                 glass.invalidate()
-                if (src != null) glass.syncPreDrawSignature(src)
             }
         }
 
@@ -220,12 +223,13 @@ class LiquidGlassLayout @JvmOverloads constructor(
          * 背景本身（图片 / 视频）发生变化时通知所有玻璃重采。
          *
          * 背景画在 `View.background` 上（或由视频帧承载），既不改变布局与滚动位置，
-         * 也不改变 [contentVersion]，[backdropSignature] 因而不变；若只观察签名，
-         * 已采到的旧背景纹理会被一直复用。这里直接失效所有可见玻璃，强制下一次
-         * 采样重新 `src.draw()`。与 [notifyContentChanged] 分开排队，避免离散
+         * 也不改变 [contentVersion]，所以必须递增 [backgroundVersion] 让
+         * [backdropSignature] 变化，preDrawWatcher 与 refreshBackdropIfNeeded 才会
+         * 强制重新 `src.draw()`。与 [notifyContentChanged] 分开排队，避免离散
          * 内容事件被合并丢掉。
          */
         fun notifyBackgroundChanged() {
+            backgroundVersion++
             val shouldPost = synchronized(liveInstances) {
                 if (pendingBackgroundNotify) false else {
                     pendingBackgroundNotify = true
@@ -732,17 +736,6 @@ half4 main(float2 fragCoord) {
         return getGlobalVisibleRect(visibleRect)
     }
 
-    /**
-     * 通知链路已经对当前内容版本触发过重采后，把 preDraw 签名同步成当前值。
-     *
-     * 仅用于避免同一 contentVersion 被「通知」与「preDrawWatcher」两条链路各失效一次；
-     * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
-     * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
-     */
-    internal fun syncPreDrawSignature(src: View) {
-        lastPreDrawSignature = backdropSignature(src)
-    }
-
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
     fun refreshContentTint() {
         if (adaptiveContent) {
@@ -839,10 +832,10 @@ half4 main(float2 fragCoord) {
                 // 仍会拿旧 lastSignature 比对而复用旧纹理。
                 // 先 invalidateBackdrop（会把 lastPreDrawSignature 清成哨兵），
                 // 再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+                // 此处不打日志：视频背景按帧率高频触发，日志本身会成为主线程开销。
                 invalidateBackdrop()
                 invalidate()
                 lastPreDrawSignature = sig
-                AppLog.d(TAG, "内容签名变化，强制重采 id=$id sig=$sig")
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
@@ -870,6 +863,7 @@ half4 main(float2 fragCoord) {
         getLocationInWindow(selfLoc)
         var h = scrollSignature(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
         h = h * 31 + contentVersion
+        h = h * 31 + backgroundVersion
         h = h * 31 + (padPx.toInt())
         val overlay = overlaySource
         if (overlay != null && overlay !== src) {
