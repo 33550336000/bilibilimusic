@@ -161,16 +161,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         @Volatile
         internal var videoFrameVersion = 0
 
-        /**
-         * 当前是否存在已挂载的视频背景层。
-         *
-         * 由 [com.tilixibiesi.util.BackgroundVideoView] 挂载/卸载时维护。
-         * 视频背景每帧有 [videoFrameVersion] 心跳驱动重采；静态图片背景没有，
-         * 必须靠 preDrawWatcher 每帧无条件清缓存才能保证滚动同步。
-         */
-        @Volatile
-        internal var videoBackgroundActive = false
-
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
         )
@@ -781,7 +771,7 @@ half4 main(float2 fragCoord) {
      * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
      */
     internal fun syncPreDrawSignature(src: View) {
-        lastPreDrawSignature = backdropSignature(src)
+        lastPreDrawSignature = scrollSignature(src)
     }
 
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
@@ -871,32 +861,23 @@ half4 main(float2 fragCoord) {
      * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
      * 先执行的那个会把它更新掉，后执行的永远看不到变化。
      *
-     * 静态图片背景没有每帧心跳，滚动/布局变化又未必都能被启发式 [backdropSignature]
-     * 覆盖，签名一旦漏检就会复用旧纹理、玻璃滞后于列表滚动；因此静态下每帧无条件
-     * 清缓存重采（无 getBitmap 读回，成本低于视频每帧重采）。
-     *
-     * 视频背景则由 [videoFrameVersion] 每帧心跳驱动，仍按签名比对，一帧恰好重采一次。
-     * 离散通知（[invalidateLiveInstances]）直接清缓存并同步本签名，避免同版本被
-     * 两条链路各失效一次。
+     * 轻量滚动签名 [scrollSignature] 只覆盖滚动/位置/尺寸与版本号，不递归整棵
+     * 视图树（[backdropSignature] 仍用于 onDraw 的精确重采判据）。离散通知
+     * （[invalidateLiveInstances]）直接清缓存并同步该轻量签名，避免同版本被
+     * 两条链路各失效一次；视频帧由 [videoFrameVersion] 参与该签名逐帧驱动。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
         if (src != null && isActivelyVisible()) {
-            if (!videoBackgroundActive) {
-                // 静态背景下每帧都按当帧最新滚动位置重采，不依赖签名复用。
+            val sig = scrollSignature(src)
+            if (sig != lastPreDrawSignature) {
+                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
                 invalidateBackdrop()
+                lastPreDrawSignature = sig
                 invalidate()
-            } else {
-                val sig = backdropSignature(src)
-                if (sig != lastPreDrawSignature) {
-                    // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                    // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                    // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                    // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
-                    invalidateBackdrop()
-                    lastPreDrawSignature = sig
-                    invalidate()
-                }
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
@@ -920,9 +901,37 @@ half4 main(float2 fragCoord) {
         observer.removeOnPreDrawListener(preDrawWatcher)
     }
 
+    /**
+     * 轻量签名：只取采样源/自身/overlay 的位置、滚动与版本号，不递归整棵视图树。
+     *
+     * 供 preDrawWatcher 每帧比对与离散通知后的签名同步使用；滚动时 scrollY /
+     * selfLoc / overlay 的 scrollY 必然变化，既不会漏掉滚动帧，也不会把静止帧
+     * 压成每帧整树递归。onDraw 仍用 [backdropSignature] 做精确重采判据。
+     */
+    private fun scrollSignature(src: View): Int {
+        getLocationInWindow(selfLoc)
+        var h = selfLoc[0] * 31 + selfLoc[1]
+        h = h * 31 + src.width * 31 + src.height
+        h = h * 31 + src.scrollX
+        h = h * 31 + src.scrollY
+        val overlay = overlaySource
+        if (overlay != null && overlay !== src) {
+            overlay.getLocationInWindow(overlayLoc)
+            h = h * 31 + overlayLoc[0] * 31 + overlayLoc[1]
+            h = h * 31 + overlay.scrollX
+            h = h * 31 + overlay.scrollY
+        }
+        h = h * 31 + contentVersion
+        h = h * 31 + backgroundVersion
+        h = h * 31 + videoFrameVersion
+        h = h * 31 + padPx.toInt()
+        return h
+    }
+
+    /** 绘制阶段的精确签名：额外包含源/overlay 子树布局摘要。 */
     private fun backdropSignature(src: View): Int {
         getLocationInWindow(selfLoc)
-        var h = scrollSignature(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
+        var h = scrollSignatureTree(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
         h = h * 31 + contentVersion
         h = h * 31 + backgroundVersion
         h = h * 31 + videoFrameVersion
@@ -930,13 +939,13 @@ half4 main(float2 fragCoord) {
         val overlay = overlaySource
         if (overlay != null && overlay !== src) {
             overlay.getLocationInWindow(overlayLoc)
-            h = h * 31 + scrollSignature(overlay, 96)
+            h = h * 31 + scrollSignatureTree(overlay, 96)
             h = h * 31 + overlayLoc[0] * 31 + overlayLoc[1]
         }
         return h
     }
 
-    private fun scrollSignature(v: View, budget: Int): Int {
+    private fun scrollSignatureTree(v: View, budget: Int): Int {
         var h = v.width * 31 + v.height
         h = h * 31 + v.scrollX
         h = h * 31 + v.scrollY
@@ -951,7 +960,7 @@ half4 main(float2 fragCoord) {
                 if (child.visibility != View.VISIBLE) continue
                 h = h * 31 + child.left
                 h = h * 31 + child.top
-                h = h * 31 + scrollSignature(child, budget - 1)
+                h = h * 31 + scrollSignatureTree(child, budget - 1)
             }
         }
         return h
