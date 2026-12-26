@@ -28,9 +28,9 @@ class MusicAdapter(
     }
 
     var showMoveButton: Boolean = false
-    var onMoveClickListener: OnMoveClickListener? = null
-    var onAddToPlaylistClickListener: OnAddToPlaylistClickListener? = null
-    var onDeleteClickListener: OnDeleteClickListener? = null
+    var onMoveClick: RowAction? = null
+    var onAddToPlaylistClick: RowAction? = null
+    var onDeleteClick: RowAction? = null
     var showAddButton: Boolean = true
     var showDeleteButton: Boolean = false
     var showCoverInsteadOfIndex: Boolean = false
@@ -133,22 +133,22 @@ class MusicAdapter(
         holder.tvAuthor.textSize = (themeFontSize - 3).coerceAtLeast(1).toFloat()
 
         holder.btnAddToPlaylist.visibility =
-            if (showAddButton && onAddToPlaylistClickListener != null) View.VISIBLE else View.GONE
+            if (showAddButton && onAddToPlaylistClick != null) View.VISIBLE else View.GONE
 
-        if (showDeleteButton && onDeleteClickListener != null) {
+        if (showDeleteButton && onDeleteClick != null) {
             holder.btnDelete.visibility = View.VISIBLE
             holder.btnDelete.setOnClickListener {
-                onDeleteClickListener?.onDeleteClick(position, musicBean)
+                onDeleteClick?.onRow(position, musicBean)
             }
         } else {
             holder.btnDelete.visibility = View.GONE
             holder.btnDelete.setOnClickListener(null)
         }
 
-        if (showMoveButton && onMoveClickListener != null) {
+        if (showMoveButton && onMoveClick != null) {
             holder.btnMove.visibility = View.VISIBLE
             holder.btnMove.setOnClickListener {
-                onMoveClickListener?.onMoveClick(position, musicBean)
+                onMoveClick?.onRow(position, musicBean)
             }
         } else {
             holder.btnMove.visibility = View.GONE
@@ -156,7 +156,7 @@ class MusicAdapter(
         }
 
         holder.btnAddToPlaylist.setOnClickListener {
-            onAddToPlaylistClickListener?.onAddToPlaylistClick(position, musicBean)
+            onAddToPlaylistClick?.onRow(position, musicBean)
         }
 
         return view
@@ -171,15 +171,13 @@ class MusicAdapter(
         val btnMove: TextView
     )
 
-    interface OnMoveClickListener {
-        fun onMoveClick(position: Int, musicBean: MusicBean)
-    }
-
-    interface OnAddToPlaylistClickListener {
-        fun onAddToPlaylistClick(position: Int, musicBean: MusicBean)
-    }
-
-    interface OnDeleteClickListener {
-        fun onDeleteClick(position: Int, musicBean: MusicBean)
+    /**
+     * 行内按钮（加入歌单 / 删除 / 移动）共用的点击回调。
+     *
+     * 三个原本独立的监听接口签名完全相同，合为一个；[position] 与 [bean]
+     * 仍是当前行在适配器数据列表里的下标与对应条目。
+     */
+    fun interface RowAction {
+        fun onRow(position: Int, bean: MusicBean)
     }
 }

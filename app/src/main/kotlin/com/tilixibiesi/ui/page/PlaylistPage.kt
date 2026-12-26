@@ -5,10 +5,10 @@ import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.PlaylistManager
 import com.tilixibiesi.data.SpUtils
-import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.model.PlaylistBean
 import com.tilixibiesi.ui.PlaylistDetailActivity
 import com.tilixibiesi.ui.SelectMusicActivity
+import com.tilixibiesi.ui.adapter.PlaylistAdapter
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ShareHelper
@@ -18,10 +18,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ListView
@@ -57,7 +53,13 @@ class PlaylistPage(base: Context) : BasePage(base) {
         applyTitleStyle()
         loadPlaylists()
 
-        adapter = PlaylistAdapter(this, playlistList)
+        adapter = PlaylistAdapter(
+            context = this,
+            list = playlistList,
+            onOpen = ::openPlaylist,
+            onLongClick = ::showPlaylistOptionsDialog,
+            onAdd = ::pickSongsForPlaylist
+        )
         lvPlaylists.adapter = adapter
 
         btnAddPlaylist.setOnClickListener { showCreatePlaylistDialog() }
@@ -71,6 +73,19 @@ class PlaylistPage(base: Context) : BasePage(base) {
 
     private fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog =
         DialogHelper.createStyledDialog(this, builder)
+
+    private fun openPlaylist(playlist: PlaylistBean) {
+        val intent = Intent(this, PlaylistDetailActivity::class.java)
+        intent.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_ID, playlist.id)
+        startActivity(intent)
+    }
+
+    private fun pickSongsForPlaylist(playlist: PlaylistBean) {
+        pendingPlaylistId = playlist.id
+        val intent = Intent(this, SelectMusicActivity::class.java)
+        intent.putExtra(SelectMusicActivity.EXTRA_PLAYLIST_ID, playlist.id)
+        startActivityForResult(intent, REQUEST_SELECT_MUSIC)
+    }
 
     private fun applyTitleStyle() {
         val fontColor = FontUtils.color(this)
@@ -222,64 +237,4 @@ class PlaylistPage(base: Context) : BasePage(base) {
         }
     }
 
-    private inner class PlaylistAdapter(
-        private val ctx: Context,
-        private val list: MutableList<PlaylistBean>
-    ) : BaseAdapter() {
-
-        private val inflater = LayoutInflater.from(ctx)
-
-        override fun getCount(): Int = list.size
-        override fun getItem(pos: Int): Any = list[pos]
-        override fun getItemId(pos: Int): Long = pos.toLong()
-
-        override fun getView(pos: Int, convertView: View?, parent: ViewGroup): View {
-            var view = convertView
-            val holder: ViewHolder
-            if (view == null) {
-                view = inflater.inflate(R.layout.item_playlist, parent, false)
-                holder = ViewHolder(
-                    tvName = view.findViewById(R.id.tv_playlist_name),
-                    btnAdd = view.findViewById(R.id.btn_add_to_playlist)
-                )
-                view.tag = holder
-            } else {
-                holder = view.tag as ViewHolder
-            }
-
-            val pl = list[pos]
-            holder.tvName.text = LanguageUtils.getString(
-                ctx, R.string.playlist_item_format, pl.name, pl.musicList.size
-            )
-
-            val fontSize = SpUtils.getFontSize(ctx)
-            holder.tvName.setTextColor(FontUtils.color(ctx))
-            holder.tvName.textSize = (fontSize + 2).toFloat()
-
-            view?.setOnClickListener {
-                val intent = Intent(ctx, PlaylistDetailActivity::class.java)
-                intent.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_ID, pl.id)
-                ctx.startActivity(intent)
-            }
-
-            view.setOnLongClickListener {
-                showPlaylistOptionsDialog(pl)
-                true
-            }
-
-            holder.btnAdd.setOnClickListener {
-                pendingPlaylistId = pl.id
-                val intent = Intent(ctx, SelectMusicActivity::class.java)
-                intent.putExtra(SelectMusicActivity.EXTRA_PLAYLIST_ID, pl.id)
-                startActivityForResult(intent, REQUEST_SELECT_MUSIC)
-            }
-
-            return view
-        }
-
-        private inner class ViewHolder(
-            val tvName: TextView,
-            val btnAdd: ImageButton
-        )
-    }
 }

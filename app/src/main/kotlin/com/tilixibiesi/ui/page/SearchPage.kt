@@ -406,10 +406,8 @@ class SearchPage(base: Context) : BasePage(base) {
                 deliverPlayRequest(pos, allMusicList)
             }
         }
-        musicAdapter.onAddToPlaylistClickListener = object : MusicAdapter.OnAddToPlaylistClickListener {
-            override fun onAddToPlaylistClick(position: Int, musicBean: MusicBean) {
-                PlaylistDialogHelper.showAddToPlaylistDialog(this@SearchPage, musicBean)
-            }
+        musicAdapter.onAddToPlaylistClick = MusicAdapter.RowAction { _, musicBean ->
+            PlaylistDialogHelper.showAddToPlaylistDialog(this@SearchPage, musicBean)
         }
     }
 
@@ -587,21 +585,13 @@ class SearchPage(base: Context) : BasePage(base) {
         val glass = findViewById<LiquidGlassLayout>(R.id.glass_search_history) ?: return
         val list = findViewById<ListView>(R.id.lv_search_history) ?: return
 
-        glass.solidWhenDisabled = false
-        glass.cornerRadiusDp = 28f
-        glass.blurRadiusDp = 12f
-        glass.tiltEnabled = true
-        glass.pressEnabled = true
+        applySearchHistoryGlassStyle(glass)
 
         val host = activity as? MainPagerActivity
         glass.backdropSource = host?.backgroundLayer
         glass.overlaySource = findViewById<View>(R.id.layout_search_root)
         // 初始 overlay 是 GONE，玻璃先按当前开关配好；show 时会再按开关同步一次。
-        val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
-        glass.background = if (enabled) null
-        else resources.getDrawable(R.drawable.card_background_semi, null)
-        glass.adaptiveContent = enabled
-        glass.glassEnabled = enabled
+        applySearchHistoryGlassEnabled(glass)
         val adapter = ArrayAdapter<String>(this, R.layout.item_search_history)
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ ->
@@ -662,20 +652,37 @@ class SearchPage(base: Context) : BasePage(base) {
         val left = anchor[0] - origin[0]
         overlay.setPadding(left, anchor[1] - origin[1] + etSearch.height, parent.width - left - etSearch.width, 0)
 
-        val glassEnabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
-        glass.background = if (glassEnabled) null
-        else resources.getDrawable(R.drawable.card_background_semi, null)
-        glass.adaptiveContent = glassEnabled
-        glass.glassEnabled = glassEnabled
+        applySearchHistoryGlassEnabled(glass)
         // 配置值可能在设置页被改过，show 时保持玻璃参数一致。
+        applySearchHistoryGlassStyle(glass)
+        overlay.visibility = View.VISIBLE
+        glass.post { glass.refreshContentTint() }
+        LiquidGlassLayout.notifyContentChanged()
+    }
+
+    /**
+     * 搜索历史浮层玻璃的外观参数。
+     *
+     * 位置固定在 `initSearchHistory`（首次按开关配置）与 `showSearchHistory`
+     * （每次显示前按最新开关与参数同步）两处调用，避免两处字面量漂移。
+     */
+    private fun applySearchHistoryGlassStyle(glass: LiquidGlassLayout) {
         glass.solidWhenDisabled = false
         glass.cornerRadiusDp = 28f
         glass.blurRadiusDp = 12f
         glass.tiltEnabled = true
         glass.pressEnabled = true
-        overlay.visibility = View.VISIBLE
-        glass.post { glass.refreshContentTint() }
-        LiquidGlassLayout.notifyContentChanged()
+    }
+
+    /**
+     * 按当前「液态玻璃卡片」开关与设备能力，同步搜索历史浮层的启停与降级背景。
+     */
+    private fun applySearchHistoryGlassEnabled(glass: LiquidGlassLayout) {
+        val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
+        glass.background = if (enabled) null
+        else resources.getDrawable(R.drawable.card_background_semi, null)
+        glass.adaptiveContent = enabled
+        glass.glassEnabled = enabled
     }
 
     private fun dismissSearchHistory() {

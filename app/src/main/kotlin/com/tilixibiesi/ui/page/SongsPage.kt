@@ -18,7 +18,7 @@ import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.AccessibleTextView
 import com.tilixibiesi.ui.MainPagerActivity
-import com.tilixibiesi.ui.NowPlayingPage
+import com.tilixibiesi.ui.SongRenameDialogs
 import com.tilixibiesi.ui.adapter.MusicAdapter
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.ui.widget.PlaybackBar
@@ -46,7 +46,6 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
 
@@ -115,7 +114,7 @@ class SongsPage(base: Context) : BasePage(base) {
 
         override fun onPlaybackStopped() {
             currentPlayPosition = -1
-            musicList.forEach { it.isPlaying = false }
+            markPlaying(-1)
             musicAdapter.notifyDataSetChanged()
         }
     }
@@ -364,16 +363,11 @@ class SongsPage(base: Context) : BasePage(base) {
         pullRefresh.refreshEnabled = SpUtils.isMainSourceBiliZone(this)
         pullRefresh.onRefresh = { refreshZoneFromTop() }
 
-        musicAdapter.onAddToPlaylistClickListener =
-            object : MusicAdapter.OnAddToPlaylistClickListener {
-                override fun onAddToPlaylistClick(position: Int, musicBean: MusicBean) {
-                    PlaylistDialogHelper.showAddToPlaylistDialog(this@SongsPage, musicBean)
-                }
-            }
-        musicAdapter.onDeleteClickListener = object : MusicAdapter.OnDeleteClickListener {
-            override fun onDeleteClick(position: Int, musicBean: MusicBean) {
-                showDeleteSongDialog(musicBean)
-            }
+        musicAdapter.onAddToPlaylistClick = MusicAdapter.RowAction { _, musicBean ->
+            PlaylistDialogHelper.showAddToPlaylistDialog(this@SongsPage, musicBean)
+        }
+        musicAdapter.onDeleteClick = MusicAdapter.RowAction { _, musicBean ->
+            showDeleteSongDialog(musicBean)
         }
 
         updateSearchFloatVisibility()
@@ -597,14 +591,8 @@ class SongsPage(base: Context) : BasePage(base) {
         MusicPlayerService.syncQueue(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
-            if (newPos != -1) {
-                currentPlayPosition = newPos
-                musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == newPos) }
-            } else {
-
-                currentPlayPosition = -1
-                musicList.forEach { it.isPlaying = false }
-            }
+            currentPlayPosition = newPos
+            markPlaying(newPos)
         }
         LiquidGlassLayout.notifyContentChanged()
     }
@@ -698,9 +686,11 @@ class SongsPage(base: Context) : BasePage(base) {
         MusicPlayerService.syncQueue(musicList)
         if (anchorName != null) {
             val newPos = musicList.indexOfFirst { it.musicName == anchorName }
+            // 这里与 applyZoneListUpdate 不同：丢失锚点时不能先把 currentPlayPosition
+            // 置 -1，紧接着的 restorePlayingHighlight 还要按正在播放名重新定位。
             if (newPos != -1) {
                 currentPlayPosition = newPos
-                musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == newPos) }
+                markPlaying(newPos)
             }
         }
         restorePlayingHighlight()
@@ -713,8 +703,16 @@ class SongsPage(base: Context) : BasePage(base) {
         val pos = musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, playingName) }
         if (pos != -1) {
             currentPlayPosition = pos
-            musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == pos) }
+            markPlaying(pos)
         }
+    }
+
+    /**
+     * 刷新列表的"正在播放"高亮：仅 [index] 对应条目为 true，其余为 false；
+     * 传入 `-1` 表示当前没有正在播放的条目（全部清除高亮）。
+     */
+    private fun markPlaying(index: Int) {
+        musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == index) }
     }
 
     private fun playAtPosition(position: Int, list: List<MusicBean>, toggleIfCurrent: Boolean = false) {
@@ -772,7 +770,7 @@ class SongsPage(base: Context) : BasePage(base) {
     ) {
         if (position != null && position != -1) {
             currentPlayPosition = position
-            for (i in musicList.indices) musicList[i].isPlaying = (i == position)
+            markPlaying(position)
             if (notifyList) musicAdapter.notifyDataSetChanged()
             lvMusic.smoothScrollToPosition(position)
         }
@@ -803,7 +801,7 @@ class SongsPage(base: Context) : BasePage(base) {
             currentPlayPosition =
                 musicList.indexOfFirst { DataFileUtils.matchesName(it.musicName, playingName) }
             playbackBar.refreshState()
-            musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == currentPlayPosition) }
+            markPlaying(currentPlayPosition)
             if (notifyList) musicAdapter.notifyDataSetChanged()
         } else {
             refreshPlayerUIForStop()
@@ -1003,54 +1001,17 @@ class SongsPage(base: Context) : BasePage(base) {
     }
 
     private fun showRenameDialog(bean: MusicBean) {
-        showMaterialDialog(
-            AlertDialog.Builder(this, R.style.TransparentDialog)
-                .setTitle(LanguageUtils.getString(this@SongsPage, R.string.rename_song_title))
-                .setMessage(
-                    LanguageUtils.getString(
-                        this@SongsPage, R.string.rename_current_name,
-                        DataFileUtils.getDisplayName(bean.musicName)
-                    )
-                )
-                .setPositiveButton(LanguageUtils.getString(this@SongsPage, R.string.rename_button)) { _, _ ->
-                    showRenameInputDialog(bean.musicName)
-                }
-                .setNegativeButton(LanguageUtils.getString(this@SongsPage, R.string.btn_cancel), null)
-        )
-    }
-
-    private fun showRenameInputDialog(originalName: String) {
-        val fontColor = FontUtils.color(this)
-        val input = EditText(this).apply {
-            setText(DataFileUtils.getDisplayName(originalName))
-            setSelection(text.length)
-            background = resources.getDrawable(R.drawable.edittext_bg, null)
-            setTextColor(fontColor)
-            setHintTextColor(Color.GRAY)
-            setPadding(12, 12, 12, 12)
-        }
-        showMaterialDialog(
-            AlertDialog.Builder(this, R.style.TransparentDialog)
-                .setTitle(LanguageUtils.getString(this@SongsPage, R.string.rename_input_title))
-                .setView(input)
-                .setPositiveButton(LanguageUtils.getString(this@SongsPage, R.string.btn_ok)) { _, _ ->
-                    val newName = input.text.toString().trim()
-                    if (newName.isEmpty()) {
-                        ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.rename_empty_error))
-                        return@setPositiveButton
-                    }
-                    if (ProtectedWords.KEYWORDS.any { originalName.contains(it) }) {
-                        showSimpleDialog(
-                            LanguageUtils.getString(this@SongsPage, R.string.delete_restricted_title),
-                            LanguageUtils.getString(this@SongsPage, R.string.rename_restricted)
-                        )
-                        return@setPositiveButton
-                    }
-                    DataFileUtils.saveRenameEntry(originalName, newName)
-                    onRenameMapChanged()
-                    ToastUtils.show(this@SongsPage, LanguageUtils.getString(this@SongsPage, R.string.rename_success))
-                }
-                .setNegativeButton(LanguageUtils.getString(this@SongsPage, R.string.btn_cancel), null)
+        SongRenameDialogs.showSongRenameDialog(
+            context = this,
+            builderThemeResId = R.style.TransparentDialog,
+            showDialog = ::showMaterialDialog,
+            bean = bean,
+            restrictedMessage = {
+                LanguageUtils.getString(this@SongsPage, R.string.rename_restricted)
+            },
+            inputHintColor = Color.GRAY,
+            inputPaddingPx = 12,
+            onRenamed = ::onRenameMapChanged
         )
     }
 
