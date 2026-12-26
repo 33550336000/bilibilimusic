@@ -711,7 +711,7 @@ class SongsPage(base: Context) : BasePage(base) {
      * 刷新列表的"正在播放"高亮：仅 [index] 对应条目为 true，其余为 false；
      * 传入 `-1` 表示当前没有正在播放的条目（全部清除高亮）。
      */
-    private fun markPlaying(index: Int) {
+    internal fun markPlaying(index: Int) {
         musicList.forEachIndexed { i, bean -> bean.isPlaying = (i == index) }
     }
 
@@ -1004,7 +1004,7 @@ class SongsPage(base: Context) : BasePage(base) {
         SongRenameDialogs.showSongRenameDialog(
             context = this,
             builderThemeResId = R.style.TransparentDialog,
-            showDialog = ::showMaterialDialog,
+            showDialog = { showMaterialDialog(it) },
             bean = bean,
             restrictedMessage = {
                 LanguageUtils.getString(this@SongsPage, R.string.rename_restricted)

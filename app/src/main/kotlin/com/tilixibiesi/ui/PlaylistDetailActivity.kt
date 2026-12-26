@@ -553,7 +553,7 @@ class PlaylistDetailActivity : BaseActivity() {
                     DataFileUtils.getDisplayName(musicBean.musicName)
                 )
             },
-            showDialog = ::showMaterialDialog,
+            showDialog = { showMaterialDialog(it) },
             onRenamed = {
                 // 本页列表 + 播放条标题，以及**服务侧**的通知栏/锁屏元数据。
                 // 后者只能由服务重新推送：界面这边怎么刷都刷不到系统通知栏。
