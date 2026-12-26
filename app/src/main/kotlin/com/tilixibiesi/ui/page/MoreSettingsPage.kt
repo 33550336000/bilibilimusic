@@ -35,6 +35,15 @@ import java.util.Locale
  */
 class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_more_settings) {
 
+    /**
+     * 本页布局 [R.layout.activity_more_settings] 里的三张卡片。
+     *
+     * 不能沿用父类的 `SETTINGS_CARD_IDS`：`title_section_music / ui_nav / other`
+     * 只存在于 `activity_settings.xml`，在本页会全部查找不到，卡片玻璃就不会生效。
+     */
+    override val cardIds: IntArray
+        get() = MORE_SETTINGS_CARD_IDS
+
     override fun initView() {
         initFontSection()
         initMoreSliders()
@@ -276,5 +285,11 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
 
     private companion object {
         private const val TAG = "MoreSettingsPage"
+
+        private val MORE_SETTINGS_CARD_IDS = intArrayOf(
+            R.id.title_section_display,
+            R.id.title_section_background,
+            R.id.title_section_tools
+        )
     }
 }

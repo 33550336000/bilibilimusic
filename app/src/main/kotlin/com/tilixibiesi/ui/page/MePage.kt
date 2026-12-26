@@ -56,9 +56,6 @@ class MePage(base: Context) : BasePage(base) {
             R.id.card_me_status,
             R.id.card_me_actions
         )
-
-        private const val CARD_CORNER_DP = 32f
-        private const val CARD_BLUR_DP = 12f
     }
 
     private var tvName: TextView? = null
@@ -759,27 +756,12 @@ class MePage(base: Context) : BasePage(base) {
     private fun applyCardGlass() {
         val host = activity as? MainPagerActivity ?: return
         val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
-        for (id in CARD_IDS) {
-            val card = findViewById<LiquidGlassLayout>(id) ?: continue
-            if (!enabled) {
-                card.solidWhenDisabled = false
-                card.background = resources.getDrawable(R.drawable.card_background_semi, null)
-                card.glassEnabled = false
-                card.adaptiveContent = false
-                continue
-            }
-            card.background = null
-            card.solidWhenDisabled = false
-            card.tiltEnabled = true
-            card.pressEnabled = true
-            card.cornerRadiusDp = CARD_CORNER_DP
-            card.blurRadiusDp = CARD_BLUR_DP
-            card.backdropSource = host.backgroundLayer
-            card.overlaySource = rootView
-            card.adaptiveContent = true
-            card.glassEnabled = true
-        }
-        host.invalidateGlassBackdrop()
-        LiquidGlassLayout.notifyContentChanged()
+        applyCardsGlass(
+            host = host,
+            ids = CARD_IDS,
+            overlay = rootView,
+            enabled = enabled,
+            findCard = { id -> findViewById<LiquidGlassLayout>(id) }
+        )
     }
 }

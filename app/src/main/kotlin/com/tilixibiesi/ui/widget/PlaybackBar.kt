@@ -104,23 +104,21 @@ class PlaybackBar(
             val enabled =
                 SpUtils.getLiquidGlassEnabled(view.context) && LiquidGlassLayout.isAvailable()
             view.backdropSource = backdrop ?: view.backdropSource
-            view.tiltEnabled = true
-            view.pressEnabled = true
-            view.cornerRadiusDp = 999f
-            view.blurRadiusDp = 12f
-            view.solidWhenDisabled = false
-            if (enabled) {
-                view.background = null
-                view.adaptiveContent = true
-                view.glassEnabled = true
-            } else {
-                view.background =
-                    view.resources.getDrawable(R.drawable.card_background_semi, null)
-                view.adaptiveContent = false
-                view.glassEnabled = false
-            }
+            view.applyGlassStyle(
+                enabled = enabled,
+                backdrop = null,
+                overlay = null,
+                style = GLASS_STYLE
+            )
             view.refreshContentTint()
         }
+
+        /** 播放条统一的玻璃外观：胶囊圆角、默认模糊、按背景明暗映射文字/图标。 */
+        private val GLASS_STYLE = GlassStyle(
+            cornerDp = 999f,
+            blurDp = 12f,
+            adaptiveContent = true
+        )
     }
 
     /**
@@ -611,7 +609,11 @@ class PlaybackBar(
     private fun updateSeekBarTint(luma: Float) {
         if (!::seekBar.isInitialized) return
         val glass = if (::root.isInitialized) root as? LiquidGlassLayout else null
-        val dark = if (glass != null && !glass.hasSampledBackdrop) true else luma < 0.48f
+        val dark = if (glass != null && !glass.hasSampledBackdrop) {
+            true
+        } else {
+            luma < GlassContentTint.DARK_LUMA_THRESHOLD
+        }
         val progressColor = if (dark) 0xE6FFFFFF.toInt() else 0xCC16181D.toInt()
         val backgroundColors = if (dark) 0x40FFFFFF else 0x33000000
         val thumbColor = if (dark) 0xFFFFFFFF.toInt() else 0xFF16181D.toInt()

@@ -6,8 +6,10 @@ import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.SettingsToggleDialogs
 import com.tilixibiesi.ui.StorageDialogs
+import com.tilixibiesi.ui.widget.GlassStyle
 import com.tilixibiesi.ui.widget.HsvColorPicker
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
+import com.tilixibiesi.ui.widget.applyGlassStyle
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 
@@ -19,6 +21,56 @@ import android.os.Bundle
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+
+/**
+ * 卡片类液态玻璃（设置页 / 更多设置页 / 我的页）的统一外观。
+ *
+ * 三处卡片站点原先手写的是同一组参数：32dp 圆角、12dp 模糊、按背景明暗映射
+ * 文字/图标、启用视差与按压；关闭玻璃时只切回半透明卡片底。
+ */
+private val CARD_GLASS_STYLE = GlassStyle(
+    cornerDp = 32f,
+    blurDp = 12f,
+    adaptiveContent = true,
+    tiltEnabled = true,
+    pressEnabled = true,
+    solidWhenDisabled = false
+)
+
+/**
+ * 给 [ids] 指定的卡片统一应用液态玻璃外观，供设置页 / 更多设置页 / 我的页共用。
+ *
+ * 关闭玻璃时保持原行为：只把卡片切回半透明卡片底（不碰 tilt/press/corner/blur/
+ * backdrop/overlay），因此传 `styleWhenDisabled = false`。结束后由宿主强制重采背景
+ * 并通知所有玻璃内容变化。
+ *
+ * @param host 主界面宿主，提供卡片采样源 [MainPagerActivity.backgroundLayer] 与背景失效
+ * @param ids 该页真实存在的卡片 id
+ * @param overlay 叠加层采样源（设置页是 `settings_root`，我的页是页面根 ScrollView）
+ * @param enabled 该页卡片的玻璃总开关（含设备能力判断），由调用方按自身设置项计算
+ * @param findCard 在当前页面内按 id 查找卡片；页面创建时自身视图可能尚未挂到主界面，
+ *   不能用 Activity 级 `findViewById` 代替
+ */
+internal fun applyCardsGlass(
+    host: MainPagerActivity,
+    ids: IntArray,
+    overlay: View?,
+    enabled: Boolean,
+    findCard: (Int) -> LiquidGlassLayout?
+) {
+    for (id in ids) {
+        val card = findCard(id) ?: continue
+        card.applyGlassStyle(
+            enabled = enabled,
+            backdrop = host.backgroundLayer,
+            overlay = overlay,
+            style = CARD_GLASS_STYLE,
+            styleWhenDisabled = false
+        )
+    }
+    host.invalidateGlassBackdrop()
+    LiquidGlassLayout.notifyContentChanged()
+}
 
 /**
  * 主页面 5「设置」。功能按主题拆到同包的几个扩展文件里，本文件只剩装配与状态。
@@ -43,20 +95,20 @@ open class SettingsPage(
     private val layoutRes: Int = R.layout.activity_settings
 ) : BasePage(base) {
     companion object {
-        private const val CARD_CORNER_DP = 32f
-        private const val CARD_BLUR_DP = 12f
-        private const val CARD_TILT_ENABLED = true
-        private const val CARD_PRESS_ENABLED = true
-
-        private val CARD_IDS = intArrayOf(
-            R.id.title_section_display,
-            R.id.title_section_background,
+        /**
+         * 本页布局 [R.layout.activity_settings] 里真实存在的液态玻璃卡片。
+         * 子类 [MoreSettingsPage] 覆写为自己的三张卡片。
+         */
+        private val SETTINGS_CARD_IDS = intArrayOf(
             R.id.title_section_music,
             R.id.title_section_ui_nav,
-            R.id.title_section_tools,
             R.id.title_section_other
         )
     }
+
+    /** 本页需要应用液态玻璃外观的卡片 id；[MoreSettingsPage] 覆写为它自己的三张卡片。 */
+    protected open val cardIds: IntArray
+        get() = SETTINGS_CARD_IDS
 
     internal lateinit var etFontColor: EditText
     internal lateinit var sbFontSize: SeekBar
@@ -124,28 +176,13 @@ open class SettingsPage(
     internal fun applyCardGlass() {
         val host = activity as? MainPagerActivity ?: return
         val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
-        for (id in CARD_IDS) {
-            val card = findViewById<LiquidGlassLayout>(id) ?: continue
-            if (!enabled) {
-                card.solidWhenDisabled = false
-                card.background = resources.getDrawable(R.drawable.card_background_semi, null)
-                card.glassEnabled = false
-                card.adaptiveContent = false
-                continue
-            }
-            card.background = null
-            card.solidWhenDisabled = false
-            card.tiltEnabled = CARD_TILT_ENABLED
-            card.pressEnabled = CARD_PRESS_ENABLED
-            card.cornerRadiusDp = CARD_CORNER_DP
-            card.blurRadiusDp = CARD_BLUR_DP
-            card.backdropSource = host.backgroundLayer
-            card.overlaySource = rootView
-            card.adaptiveContent = true
-            card.glassEnabled = true
-        }
-        host.invalidateGlassBackdrop()
-        LiquidGlassLayout.notifyContentChanged()
+        applyCardsGlass(
+            host = host,
+            ids = cardIds,
+            overlay = rootView,
+            enabled = enabled,
+            findCard = { id -> findViewById<LiquidGlassLayout>(id) }
+        )
     }
 
     /** 折叠/展开卡片或切换字体颜色后，玻璃后面的内容变了，通知所有玻璃重采。 */
