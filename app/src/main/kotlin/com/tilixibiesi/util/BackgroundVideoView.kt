@@ -2,13 +2,13 @@ package com.tilixibiesi.util
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -61,6 +61,7 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
 
     /** 与 TextureView 同尺寸的软件兜底帧，getBitmap 复用它，避免每帧分配。 */
     internal var frame: Bitmap? = null
+    /** 单一节流时钟（uptimeMillis），抓帧与玻璃通知共用，杜绝相位漂移。 */
     private var lastCaptureMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -185,12 +186,17 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** 从 TextureView 当前帧抓图更新 [frame]，并通知玻璃重采背景。 */
+    /**
+     * 从 TextureView 当前帧抓图更新 [frame]，并通知玻璃重采背景。
+     *
+     * 抓帧与玻璃通知由这一个方法、这一个 [SystemClock.uptimeMillis] 时钟节流：
+     * 之前玻璃侧还有第二重独立节流，两次 post 之间的相位漂移会周期性吞掉整次
+     * 重采，导致视频在动而玻璃隔帧跳变。
+     */
     internal fun captureFrame() {
         val bmp = frame
         if (bmp == null || bmp.isRecycled || released) return
-        val now = System.currentTimeMillis()
-        // 抓帧与玻璃重采共用同一节奏（SpUtils.glassFrameIntervalMs）。
+        val now = SystemClock.uptimeMillis()
         // 每次读取设置，改档后下一帧立即生效，无需重启视频或通知。
         val intervalMs = SpUtils.glassFrameIntervalMs(context)
         if (now - lastCaptureMs < intervalMs) return
@@ -205,8 +211,8 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
             mainHandler.post {
                 if (released) return@post
                 fallbackView.invalidate()
-                // 用与抓帧共用的节流路径，避免每个视频帧都触发全量重采。
-                LiquidGlassLayout.notifyVideoFrameChanged(context)
+                // 一次抓帧对应一次玻璃重采通知，不再有第二重节流。
+                LiquidGlassLayout.notifyVideoFrameChanged()
             }
         }
     }

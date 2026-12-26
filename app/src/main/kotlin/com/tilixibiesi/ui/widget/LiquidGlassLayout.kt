@@ -153,6 +153,14 @@ class LiquidGlassLayout @JvmOverloads constructor(
         @Volatile
         internal var backgroundVersion = 0
 
+        /**
+         * 视频帧序号（[com.tilixibiesi.util.BackgroundVideoView.captureFrame] 抓到
+         * 新帧时递增）。视频帧不改布局、滚动或 [backgroundVersion]，必须靠这个
+         * 版本号让 [backdropSignature] 与 preDrawWatcher 感知到新帧。
+         */
+        @Volatile
+        internal var videoFrameVersion = 0
+
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
         )
@@ -242,20 +250,18 @@ class LiquidGlassLayout @JvmOverloads constructor(
         }
 
         /**
-         * 视频帧驱动的玻璃重采通知——与抓帧**共用** [SpUtils.glassFrameIntervalMs] 节奏。
+         * 视频帧驱动的玻璃重采通知。
          *
-         * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采；
-         * 视频背景是连续高频源，若每抓一帧都重采所有玻璃，主线程负担 = fps × 卡片数，
-         * 这正是把设置档位调到 120/144 反而卡顿的根因。这里按同一间隔节流，
-         * 让"玻璃刷新率"这个设置对两条链路同时生效。
+         * 节奏由 [com.tilixibiesi.util.BackgroundVideoView.captureFrame] 的单一
+         * `SystemClock.uptimeMillis` 时钟控制，这里**不再做第二重节流**：原先抓帧
+         * （`System.currentTimeMillis`）与通知各按自己的上次时间节流，中间还隔了
+         * 一次主线程 post，导致相位漂移周期性地把某次玻璃更新整个丢掉，视频在动
+         * 而玻璃隔帧跳变。
+         *
+         * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采。
          */
-        private var lastVideoNotifyMs = 0L
-
-        fun notifyVideoFrameChanged(context: Context) {
-            val interval = SpUtils.glassFrameIntervalMs(context)
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastVideoNotifyMs < interval) return
-            lastVideoNotifyMs = now
+        fun notifyVideoFrameChanged() {
+            videoFrameVersion++
             invalidateLiveInstances()
         }
 
@@ -877,6 +883,7 @@ half4 main(float2 fragCoord) {
         var h = scrollSignature(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
         h = h * 31 + contentVersion
         h = h * 31 + backgroundVersion
+        h = h * 31 + videoFrameVersion
         h = h * 31 + (padPx.toInt())
         val overlay = overlaySource
         if (overlay != null && overlay !== src) {
@@ -896,13 +903,13 @@ half4 main(float2 fragCoord) {
             h = h * 31 + v.firstVisiblePosition
             h = h * 31 + (v.getChildAt(0)?.top ?: 0)
         }
-        if (v is ViewGroup) {
+        if (v is ViewGroup && budget > 0) {
             for (i in 0 until v.childCount) {
                 val child = v.getChildAt(i)
                 if (child.visibility != View.VISIBLE) continue
                 h = h * 31 + child.left
                 h = h * 31 + child.top
-                if (budget > 0) h = h * 31 + scrollSignature(child, budget - 1)
+                h = h * 31 + scrollSignature(child, budget - 1)
             }
         }
         return h
