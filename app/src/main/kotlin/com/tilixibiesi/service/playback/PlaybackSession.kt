@@ -22,8 +22,8 @@ import com.tilixibiesi.model.MusicBean
  * 并用 [isCurrent] 校验代际号后才能动这些字段。违反这条约定不会立刻出错，
  * 但会在"切歌瞬间旧请求返回"时把状态写串——这正是重构前 `onError` 重解析路径的 bug。
  *
- * `@Volatile` 字段是给 UI 线程 / 其它组件读的展示状态（[isPlaying]、[displayName] 等），
- * 写入仍只在主线程。
+ * `@Volatile` 字段是给 UI 线程 / 其它组件读的展示状态（[state] 及其派生 [isPlaying]、
+ * [displayName] 等），写入仍只在主线程。
  */
 class PlaybackSession {
 
@@ -57,11 +57,47 @@ class PlaybackSession {
      */
     fun isCurrent(gen: Int): Boolean = gen == generation
 
-    // ---- 展示状态：UI 直接读（写入仍只在主线程）----
+    // ---- 播放态（三布尔收敛成的唯一真源）----
 
-    /** 当前是否正在播放。UI 用它恢复播放按钮状态。 */
+    /**
+     * 播放态。原实现用 `isPlaying` / `isPaused` / `isUserPaused` 三个独立布尔表示，
+     * 合法组合只有四种，但写入点各自只改其中一两个字段（换歌时漏改、焦点暂停时
+     * 不写用户标记等），随时可能拼出 `isPlaying && isPaused` 这种没有读取点能正确
+     * 解释的组合——这正是"新歌播了但 isPaused 还是 true"这类幽灵状态的来源。
+     *
+     * 四态与原三元组 `(isPlaying, isPaused, isUserPaused)` 的对应关系：
+     * - [PLAYING]      = (true,  false, false) 真正在出声；
+     * - [PAUSED_USER]  = (false, true,  true)  用户主动暂停（焦点恢复也不自动续播）；
+     * - [PAUSED_FOCUS] = (false, true,  false) 非用户暂停（焦点被打断/续播未获焦点）；
+     * - [IDLE]         = (false, false, false) 无播放态（出错、停止、恢复记录、重配置中）。
+     */
+    enum class PlayState { PLAYING, PAUSED_USER, PAUSED_FOCUS, IDLE }
+
+    /**
+     * 当前播放态（唯一真源）。`@Volatile` 是为了让 UI 线程/其它组件直接读到最新值，
+     * 写入仍只在主线程。
+     */
     @Volatile
-    var isPlaying: Boolean = false
+    var state: PlayState = PlayState.IDLE
+
+    /** 兼容派生：当前是否正在播放（原 `isPlaying`）。UI 用它恢复播放按钮状态。 */
+    val isPlaying: Boolean
+        get() = state == PlayState.PLAYING
+
+    /** 兼容派生：当前是否处于暂停态，含被焦点打断的暂停（原 `isPaused`）。 */
+    val isPaused: Boolean
+        get() = state == PlayState.PAUSED_USER || state == PlayState.PAUSED_FOCUS
+
+    /**
+     * 兼容派生：是否用户主动暂停（原 `isUserPaused`）。
+     *
+     * 只有 [PlayState.PAUSED_USER] 才算：焦点打断导致的暂停绝不能记成用户暂停，
+     * 否则 onFocusGainResume 的闸门会直接 return，系统稍后授予焦点也永远不续播。
+     */
+    val isUserPaused: Boolean
+        get() = state == PlayState.PAUSED_USER
+
+    // ---- 展示状态：UI 直接读（写入仍只在主线程）----
 
     /**
      * 当前曲目的展示名（可能是重命名后的名字）。**直接给 UI 用。**
@@ -101,9 +137,6 @@ class PlaybackSession {
         private set
 
     // ---- 播放机状态：仅主线程 ----
-
-    /** 用户主动暂停（区别于被系统/焦点暂停）。只有它为 true 时才不该自动续播。 */
-    var isUserPaused: Boolean = false
 
     /**
      * 用户是否真的发起过播放。
@@ -156,9 +189,6 @@ class PlaybackSession {
     /** 连续放弃的曲目数（跨曲目累计）。收藏上千条时靠它兜底，不指望"全部标记完"才停。 */
     private var streakFailures: Int = 0
 
-    /** 当前曲目是否处于暂停态（含被焦点打断的暂停）。 */
-    var isPaused: Boolean = false
-
     /**
      * 当前曲目对应的 B 站 bean（用于歌词、封面、缓存质量判断）。
      *
@@ -168,6 +198,79 @@ class PlaybackSession {
     var currentBean: MusicBean? = null
 
     // ---- 状态迁移 ----
+
+    /** 真正开始出声 / 开始准备一首新曲目：原 (isPlaying, isPaused, isUserPaused) = (true, false, false)。 */
+    fun markPlaying() {
+        state = PlayState.PLAYING
+    }
+
+    /** 用户主动暂停：原 (false, true, true)。只有它会让 onFocusGainResume 不自动续播。 */
+    fun markPausedByUser() {
+        state = PlayState.PAUSED_USER
+    }
+
+    /**
+     * 非用户主动的暂停：原 (false, true, false)。
+     *
+     * 用于焦点被打断（onFocusLossPause）、续播/单曲重播未获焦点（resumePlay/restartFromStart）、
+     * 改设置后先停声（applyFocusModeChange）等"想播但不能播"的场景。
+     */
+    fun markPausedByFocus() {
+        state = PlayState.PAUSED_FOCUS
+    }
+
+    /** 无播放态：原 (false, false, false)。停止、onError、恢复上次记录、重配置期间使用。 */
+    fun markIdle() {
+        state = PlayState.IDLE
+    }
+
+    /**
+     * prepare 完成后的落地（尚未 start）。
+     *
+     * 原实现是连续三行写入：`isPlaying = startPlaying`、`isPaused = !startPlaying`、
+     * `isUserPaused = !startPlaying && !pendingFocusResume`。逐组合映射：
+     * - `startPlaying = true` → (T,F,F) = [PlayState.PLAYING]；
+     * - `startPlaying = false, pendingFocusResume = true` → (F,T,F) = [PlayState.PAUSED_FOCUS]
+     *   （用户想听、只是暂时没焦点，不能算作用户主动暂停）；
+     * - `startPlaying = false, pendingFocusResume = false` → (F,T,T) = [PlayState.PAUSED_USER]。
+     */
+    fun onPlayerPrepared(startPlaying: Boolean, pendingFocusResume: Boolean) {
+        state = when {
+            startPlaying -> PlayState.PLAYING
+            pendingFocusResume -> PlayState.PAUSED_FOCUS
+            else -> PlayState.PAUSED_USER
+        }
+    }
+
+    /**
+     * 用户按了暂停按钮：原实现先单独写 `isUserPaused = true` 再走 pausePlay。
+     * - 已处于暂停态（[PlayState.PAUSED_FOCUS]）→ 改记为 [PlayState.PAUSED_USER]，
+     *   这样焦点恢复时不会自动续播；
+     * - [PlayState.PLAYING] / [PlayState.IDLE] 下单独置位会拼出 (T,F,T)/(F,F,T) 非法组合，
+     *   4 态模型里保持原状态；随后 onPrepared 会按真实出声结果重新落地。
+     */
+    fun markUserPauseRequested() {
+        if (isPaused) state = PlayState.PAUSED_USER
+    }
+
+    /**
+     * 清除"用户主动暂停"标记：原实现只写 `isUserPaused = false`（用户切歌/重新发起播放时）。
+     *
+     * 暂停态下即 [PlayState.PAUSED_USER] → [PlayState.PAUSED_FOCUS]（仍是暂停，但允许
+     * 焦点恢复时自动续播）；其余状态本来就没有这个标记，保持不变。
+     */
+    fun clearUserPaused() {
+        if (state == PlayState.PAUSED_USER) state = PlayState.PAUSED_FOCUS
+    }
+
+    /**
+     * 重新 prepare 失败后的暂停落地：原实现只写 `isPaused = true`、`isPlaying = false`，
+     * **不动** `isUserPaused`——所以用户主动暂停的会话保持 [PlayState.PAUSED_USER]，
+     * 其余一律落 [PlayState.PAUSED_FOCUS]。
+     */
+    fun markPausedKeepingUserPause() {
+        if (state != PlayState.PAUSED_USER) state = PlayState.PAUSED_FOCUS
+    }
 
     /**
      * 换歌的唯一入口：把上一首的全部残留状态一次清干净，并写入新曲目。
@@ -181,9 +284,7 @@ class PlaybackSession {
      * 就等于把无限重试装回去了。见 [resetForNextTrack] 与 [onTrackPrepared]。
      */
     fun resetForNewTrack(bean: MusicBean?, rawName: String?) {
-        isPaused = false
-        isUserPaused = false
-        isPlaying = true
+        markPlaying()
         userInitiatedPlayback = true
         pendingResumePosition = -1
         pendingResumePlaying = false
@@ -239,9 +340,7 @@ class PlaybackSession {
 
     /** 停止播放：清空所有展示状态。 */
     fun resetForStop() {
-        isPlaying = false
-        isPaused = false
-        isUserPaused = false
+        markIdle()
         userInitiatedPlayback = false
         rawName = null
         bean = null

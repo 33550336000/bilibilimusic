@@ -135,10 +135,15 @@ class MusicPlayerService : Service(),
 
         // ---- 对 UI 暴露的只读状态（服务维护，UI 只读）----
 
-        /** 当前是否正在播放。UI 用它恢复播放按钮状态。 */
-        @Volatile
-        var isPlaying: Boolean = false
-            private set
+        /**
+         * 当前是否正在播放。UI 用它恢复播放按钮状态。
+         *
+         * 派生自 [serviceSession] 的 [PlaybackSession.state]（真实在播），不再是靠各处
+         * "记得调一次同步"维护的静态快照：服务销毁后 [serviceSession] 置空，这里如实
+         * 返回 false，不会再残留上一次的 true。
+         */
+        val isPlaying: Boolean
+            get() = serviceSession?.isPlaying == true
 
         /** 当前歌曲的展示名（UI 显示用，可能带重命名后的名字）。 */
         val currentPlayingName: String?
@@ -149,9 +154,8 @@ class MusicPlayerService : Service(),
             get() = serviceSession?.rawName
 
         /** 当前歌曲在主队列中的下标；-1 表示没有正在播放的歌曲。 */
-        @Volatile
-        var currentPlayingIndex: Int = -1
-            private set
+        val currentPlayingIndex: Int
+            get() = PlayQueue.currentQueueIndex()
 
         /** 服务进程是否已经启动（决定静态辅助方法要不要发 Intent）。 */
         @Volatile
@@ -365,15 +369,15 @@ class MusicPlayerService : Service(),
 
             ACTION_PLAY -> handlePlayCommand(intent)
             ACTION_PAUSE -> {
-                session.isUserPaused = true
+                session.markUserPauseRequested()
                 pausePlay()
             }
             ACTION_PREV -> {
-                session.isUserPaused = false
+                session.clearUserPaused()
                 queue.playPrev()
             }
             ACTION_NEXT -> {
-                session.isUserPaused = false
+                session.clearUserPaused()
                 queue.playNext()
             }
             ACTION_STOP -> stopPlay()
@@ -408,7 +412,7 @@ class MusicPlayerService : Service(),
     private fun handlePlayCommand(intent: Intent) {
         val position = intent.getIntExtra(EXTRA_POSITION, -1)
         val toggleIfCurrent = intent.getBooleanExtra(EXTRA_TOGGLE_IF_CURRENT, false)
-        session.isUserPaused = false
+        session.clearUserPaused()
 
         if (toggleIfCurrent && position != -1 &&
             session.queueMode != PlaybackSession.QueueMode.FILE &&
@@ -538,9 +542,7 @@ class MusicPlayerService : Service(),
             session.queueMode = PlaybackSession.QueueMode.FILE
         } else {
             session.resetForNextTrack(bean, bean.musicName)
-            session.isPlaying = true
         }
-        syncStatics()
         ticker.stop()
         holder.reset()
         clearLyricState()
@@ -623,13 +625,11 @@ class MusicPlayerService : Service(),
         // 无条件 start() 再按 pendingResumePlaying 回退。现在 start() 本身就有条件，
         // "恢复成暂停态"这条路径从未 start 过，不需要 pause()，也就少一次状态切换。
 
-        session.isPlaying = startPlaying
-        session.isPaused = !startPlaying
         // pendingFocusResume 时**不能**记成 isUserPaused：那个标记的含义是"用户主动暂停"，
         // 而这里恰恰是"用户想听、只是暂时没焦点"。记错会让 onFocusGainResume 直接 return，
         // 导致延迟授予后永远不续播。
-        session.isUserPaused = !startPlaying && !pendingFocusResume
-        syncStatics()
+        // （以上四种组合到 PlayState 的逐行映射见 PlaybackSession.onPlayerPrepared。）
+        session.onPlayerPrepared(startPlaying, pendingFocusResume)
 
         val name = session.displayName ?: ""
         if (startPlaying) {
@@ -683,10 +683,7 @@ class MusicPlayerService : Service(),
     override fun onError(what: Int, extra: Int): Boolean {
         flushStatsIfReady()
         ticker.stop()
-        session.isPaused = false
-        session.isUserPaused = false
-        session.isPlaying = false
-        syncStatics()
+        session.markIdle()
         // MediaPlayer 进入 Error 态后不再接受 setDataSource，只能重建
         holder.recreate()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_ERROR, 0)
@@ -750,9 +747,9 @@ class MusicPlayerService : Service(),
     override fun onFocusLossPause() {
         if (!holder.playing()) return
         holder.pause()
-        session.isPaused = true
-        session.isPlaying = false
-        syncStatics()
+        // 原实现只置 isPaused=true / isPlaying=false，不动 isUserPaused（保留用户主动暂停标记），
+        // 因此用"保留用户暂停标记"的暂停迁移。
+        session.markPausedKeepingUserPause()
         ticker.stop()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, holder.positionMs(), 0f)
         sendPlayStateBroadcast(false, session.displayName ?: "")
@@ -825,17 +822,15 @@ class MusicPlayerService : Service(),
                     AppLog.d(TAG, "刷新音频属性后重新准备失败，当前曲目无法续播")
                     session.pendingResumePosition = -1
                     session.pendingResumePlaying = false
-                    session.isPlaying = false
-                    session.isPaused = true
-                    syncStatics()
+                    session.markPausedKeepingUserPause()
                     ticker.stop()
                     notifications.update(session.displayName ?: "", false)
                 } else {
                     // 重新 prepare 期间通知栏/广播要如实反映"没在出声"，否则用户会看到
                     // 一个"显示播放中但没声音"的假状态。
-                    session.isPlaying = false
-                    session.isPaused = false
-                    syncStatics()
+                    // 原实现只清 isPlaying/isPaused（不动 isUserPaused），即"无播放态"；
+                    // 随后 onPrepared 会按 pendingResumePlaying 重新落地。
+                    session.markIdle()
                     notifications.update(session.displayName ?: "", false)
                 }
             }
@@ -851,11 +846,8 @@ class MusicPlayerService : Service(),
                         // 不这么做的话，"通话中改设置"会变成"通话中突然外放"。
                         AppLog.d(TAG, "改设置后申请焦点未授予($result)，先暂停等待")
                         holder.pause()
-                        session.isPaused = true
                         // 不能记成用户主动暂停：onFocusGainResume 用它做闸门。
-                        session.isUserPaused = false
-                        session.isPlaying = false
-                        syncStatics()
+                        session.markPausedByFocus()
                         ticker.stop()
                         mediaSessionManager.updatePlaybackState(
                             PlaybackState.STATE_PAUSED, holder.positionMs(), 0f
@@ -911,10 +903,7 @@ class MusicPlayerService : Service(),
             // 不出声：只把"想播但没授权"的状态落地，并让通知栏如实显示暂停。
             // 这里不释放 WiFi 锁（本来就是没播的暂停态），也不 ticker.start()。
             AppLog.d(TAG, "续播申请焦点未授予($focusResult)，保持暂停等待系统回调")
-            session.isPaused = true
-            session.isUserPaused = false
-            session.isPlaying = false
-            syncStatics()
+            session.markPausedByFocus()
             ticker.stop()
             mediaSessionManager.updatePlaybackState(
                 PlaybackState.STATE_PAUSED, holder.positionMs(), 0f
@@ -924,10 +913,7 @@ class MusicPlayerService : Service(),
             return
         }
         if (!holder.start()) return
-        session.isPaused = false
-        session.isUserPaused = false
-        session.isPlaying = true
-        syncStatics()
+        session.markPlaying()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, holder.positionMs(), 1.0f)
         val name = session.displayName ?: ""
         sendPlayStateBroadcast(true, name)
@@ -947,10 +933,7 @@ class MusicPlayerService : Service(),
     private fun pausePlay() {
         if (!holder.playing()) return
         holder.pause()
-        session.isPaused = true
-        session.isUserPaused = true
-        session.isPlaying = false
-        syncStatics()
+        session.markPausedByUser()
         ticker.stop()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, holder.positionMs(), 0f)
         val name = session.displayName ?: ""
@@ -968,7 +951,6 @@ class MusicPlayerService : Service(),
         biliUrls.clear()
         clearLyricState()
         session.resetForStop()
-        syncStatics()
         queue.clearHistory()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -999,10 +981,7 @@ class MusicPlayerService : Service(),
             // 位置回到曲首但仍保持暂停：用户看到的是"从头开始但暂停"，
             // 而不是"循环卡住不动"。
             holder.seekTo(0)
-            session.isPaused = true
-            session.isUserPaused = false
-            session.isPlaying = false
-            syncStatics()
+            session.markPausedByFocus()
             ticker.stop()
             mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
             sendPlayStateBroadcast(false, session.displayName ?: "")
@@ -1096,10 +1075,11 @@ class MusicPlayerService : Service(),
             // 传入的是**原始名**：展示名由会话现算，因此"上次退出后用户改过名"这种情况
             // 恢复出来的就是新名字，不必等下一次起播才自愈。
             session.resetForNewTrack(list[index], list[index].musicName)
-            session.isPlaying = false
+            // 恢复只摆好曲目与进度、绝不出声：原实现只清 isPlaying，isPaused 保持 false，
+            // 所以这里是"无播放态"（不是暂停态：setActive 不经过 prepare，resumePlay 起不来）。
+            session.markIdle()
             session.userInitiatedPlayback = false
             queue.enterMainMode()
-            syncStatics()
             publishRestoredState()
             return
         }
@@ -1116,9 +1096,8 @@ class MusicPlayerService : Service(),
                 if (biliBean != null) {
                     queue.enterHistoryMode(history, biliBean)
                     session.resetForNewTrack(biliBean, biliBean.musicName)
-                    session.isPlaying = false
+                    session.markIdle()
                     session.userInitiatedPlayback = false
-                    syncStatics()
                     publishRestoredState()
                 } else {
                     SpUtils.savePlayState(this, null, false)
@@ -1197,17 +1176,6 @@ class MusicPlayerService : Service(),
         // 下标随时可能指向别的歌。
         val bean = session.bean ?: PlayQueue.currentQueue()?.getOrNull(PlayQueue.currentQueueIndex()) ?: return 0L
         return if (bean.duration > 0) bean.duration * 1000L else 0L
-    }
-
-    /**
-     * 同步会话状态到 companion 的静态字段。
-     *
-     * 现在只剩 [isPlaying] 与 [currentPlayingIndex] 需要同步：曲名两个字段改成从
-     * [serviceSession] 派生，重命名后立刻就是新值，不依赖任何一次"记得调它"的推送。
-     */
-    private fun syncStatics() {
-        isPlaying = session.isPlaying
-        currentPlayingIndex = PlayQueue.currentQueueIndex()
     }
 
     /**
@@ -1419,8 +1387,6 @@ class MusicPlayerService : Service(),
         }
 
         override fun userWantsPlayback(): Boolean = session.userInitiatedPlayback
-
-        override fun onTrackRestarting() = syncStatics()
     }
 
     /** 每秒 tick 需要读的状态与要做的副作用。 */

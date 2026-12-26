@@ -53,9 +53,6 @@ class PlaybackResolver(
         /** 当前是否还有用户发起的播放意图；没有就不该自动挑歌。 */
         fun userWantsPlayback(): Boolean
 
-        /** 重试同一首时被调用：宿主负责同步展示状态与队列副作用。 */
-        fun onTrackRestarting()
-
         /**
          * 宿主是否仍然存活（服务未销毁）。
          *
@@ -399,10 +396,9 @@ class PlaybackResolver(
      */
     private fun retry(bean: MusicBean) {
         val gen = session.nextGeneration()
+        // 重试同一首也走 resetForNewTrack：状态落成 PLAYING（isPlaying=true / isPaused=false /
+        // isUserPaused=false）。对外静态状态已是派生 getter，不再需要宿主同步。
         session.resetForNewTrack(bean, bean.musicName)
-        // 状态落地（含把 isPlaying 同步到 UI 读的静态字段）由宿主统一负责：
-        // 解析器不持有那份静态状态，自己改 session 会漏掉同步。
-        source.onTrackRestarting()
         resolveAndPlay(bean, gen, autoCache = false)
     }
 }
