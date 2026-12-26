@@ -43,6 +43,16 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
 
         /** 首帧尚未就绪时软件绘制用的暗中性底色（与 BackgroundHelper 保持一致）。 */
         private const val PLACEHOLDER_COLOR = 0xFF0B0D12.toInt()
+
+        /**
+         * 当前是否存在已挂载的视频背景层（静态心跳与视频逐帧心跳互斥）。
+         *
+         * 由 [onAttachedToWindow] / [onDetachedFromWindow] 维护；卸载时归 false，
+         * 确保换回静态图片背景后 [LiquidGlassLayout] 立即恢复静态心跳。
+         */
+        @Volatile
+        var isMounted: Boolean = false
+            private set
     }
 
     var sourcePath: String = ""
@@ -127,6 +137,16 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
     fun bind(path: String) {
         sourcePath = path
         if (surface != null) preparePlayer()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        isMounted = true
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        isMounted = false
     }
 
     /** getBitmap(Bitmap) 要求目标不小于 TextureView 尺寸，这里按 View 实际尺寸建帧。 */
