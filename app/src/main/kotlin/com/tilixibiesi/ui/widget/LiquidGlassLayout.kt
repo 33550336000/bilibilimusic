@@ -167,11 +167,13 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 // ScrollView 视口的卡片、后台 Activity 里的实例都跳过，避免对
                 // 不可见玻璃做无效的软件重绘与日志输出。
                 if (!glass.isActivelyVisible()) continue
-                // 不回写 lastPreDrawSignature：保持它处于哨兵值，让 preDrawWatcher
-                // 检测到差异并统一写回当前签名（历史基线行为），避免通知与 watcher
-                // 两条链路各自维护签名导致漏采或重复失效。
+                // 通知链路已经把 lastSignature 清成哨兵，onDraw 必然重采；
+                // 同步 preDraw 签名，避免紧接的 preDrawWatcher 在下一帧重复失效。
+                // 背景变化由 backgroundVersion 参与签名保证不被这次同步吞掉。
+                val src = glass.backdropSource
                 glass.invalidateBackdrop()
                 glass.invalidate()
+                if (src != null) glass.syncPreDrawSignature(src)
             }
         }
 
@@ -736,6 +738,18 @@ half4 main(float2 fragCoord) {
         return getGlobalVisibleRect(visibleRect)
     }
 
+    /**
+     * 通知链路已经对当前内容/背景版本触发过重采后，把 preDraw 签名同步成当前值。
+     *
+     * 仅用于避免同一版本被「通知」与「preDrawWatcher」两条链路各失效一次；
+     * 调用前 [invalidateBackdrop] 已把 lastSignature 清成哨兵，onDraw 仍会重采。
+     * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
+     * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
+     */
+    internal fun syncPreDrawSignature(src: View) {
+        lastPreDrawSignature = backdropSignature(src)
+    }
+
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
     fun refreshContentTint() {
         if (adaptiveContent) {
@@ -830,12 +844,11 @@ half4 main(float2 fragCoord) {
             if (sig != lastPreDrawSignature) {
                 // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
                 // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                // 先 invalidateBackdrop（会把 lastPreDrawSignature 清成哨兵），
-                // 再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
-                // 此处不打日志：视频背景按帧率高频触发，日志本身会成为主线程开销。
+                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
                 invalidateBackdrop()
-                invalidate()
                 lastPreDrawSignature = sig
+                invalidate()
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
