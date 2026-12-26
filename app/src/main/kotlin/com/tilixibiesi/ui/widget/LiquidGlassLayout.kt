@@ -1230,13 +1230,11 @@ half4 main(float2 fragCoord) {
         }
         lastSignature = signature
         backdropGeneration++
-        // 视频帧连续更新时才需要低通平滑；静态背景（图片/滚动/内容变化）
-        // 直接对齐真实亮度，避免玻璃明暗拖尾跳变。
-        sampleAdaptiveLuma(bmp, signature, lowPass = videoFrameVersion > 0)
+        sampleAdaptiveLuma(bmp, signature)
         return bmp
     }
 
-    private fun sampleAdaptiveLuma(bmp: Bitmap, signature: Int, lowPass: Boolean) {
+    private fun sampleAdaptiveLuma(bmp: Bitmap, signature: Int) {
         if (signature == adaptSampledSignature) return
         adaptSampledSignature = signature
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
@@ -1277,10 +1275,7 @@ half4 main(float2 fragCoord) {
         }
         if (weight <= 0f) return
         val measured = (sum / weight).coerceIn(0f, 1f)
-        if (!adaptInitialized || !lowPass) {
-            // 静态背景直接对齐测量值：签名每次变化都是一次真实采样，若仍套
-            // ADAPT_LOWPASS 拖尾，玻璃明暗会滞后几帧才稳定，看起来像「不是
-            // 平常那种液态玻璃」。视频高频帧仍走低通，避免画面闪烁。
+        if (!adaptInitialized) {
             adaptLuma = measured
             adaptInitialized = true
         } else {
