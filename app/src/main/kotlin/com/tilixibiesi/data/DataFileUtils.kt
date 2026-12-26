@@ -41,8 +41,11 @@ object DataFileUtils {
 
     private fun relRead(rel: String): File = StoragePaths.resolveRead(rel)
 
-    private fun relWrite(rel: String): File =
-        StoragePaths.resolveWrite(rel).apply { parentFile?.mkdirs() }
+    /**
+     * 写入路径只做拼接，不再顺手 `mkdirs()`：走 [AtomicFileWriter] 的写入由它按需创建父目录；
+     * 唯一不经它的追加写（[saveDeletedMusicName]）会在写入前自己确保目录存在。
+     */
+    private fun relWrite(rel: String): File = StoragePaths.resolveWrite(rel)
 
     /*
      * 重命名表的索引，是**不可变快照**，靠整表换引用来保证可见性。
@@ -174,8 +177,6 @@ object DataFileUtils {
             )
         }
         try {
-            val dir = relWrite(APPDATA_REL)
-            if (!dir.exists()) dir.mkdirs()
             writeRenameFile()
         } catch (e: Exception) {
             AppLog.d(TAG, "保存重命名映射失败: ${e.message}")
@@ -198,8 +199,6 @@ object DataFileUtils {
         }
         if (removed) {
             try {
-                val dir = relWrite(APPDATA_REL)
-                if (!dir.exists()) dir.mkdirs()
                 writeRenameFile()
             } catch (e: Exception) {
                 AppLog.d(TAG, "删除重命名映射失败: ${e.message}")
@@ -241,6 +240,7 @@ object DataFileUtils {
 
     fun saveDeletedMusicName(musicName: String) {
         try {
+            // 这里是 append 而不是 AtomicFileWriter：不会自动创建目录，必须显式建好。
             val dir = relWrite(APPDATA_REL)
             if (!dir.exists()) dir.mkdirs()
             OutputStreamWriter(FileOutputStream(relWrite(DELETE_FILE_REL), true), Charsets.UTF_8).use { writer ->
@@ -296,8 +296,6 @@ object DataFileUtils {
             return true
         }
         return try {
-            val dir = relWrite(APPDATA_REL)
-            if (!dir.exists()) dir.mkdirs()
             val arr = JSONArray()
             for (bean in list) {
                 arr.put(musicBeanToJson(bean))
@@ -323,8 +321,8 @@ object DataFileUtils {
             if (file.isFile) {
                 val jsonStr = BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).readText()
                 val arr = JSONArray(jsonStr)
-                for (i in 0 until arr.length()) {
-                    list.add(jsonToMusicBean(arr.getJSONObject(i)))
+                for (obj in arr.requireObjects()) {
+                    list.add(jsonToMusicBean(obj))
                 }
             }
         } catch (e: Exception) {
@@ -346,8 +344,6 @@ object DataFileUtils {
 
     fun savePlaylists(playlists: List<PlaylistBean>) {
         try {
-            val dir = relWrite(APPDATA_REL)
-            if (!dir.exists()) dir.mkdirs()
             val arr = JSONArray()
             for (pl in playlists) {
                 arr.put(playlistToJson(pl))
@@ -392,8 +388,7 @@ object DataFileUtils {
             if (!file.exists()) return list
             val jsonStr = BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).readText()
             val arr = JSONArray(jsonStr)
-            for (i in 0 until arr.length()) {
-                val plObj = arr.getJSONObject(i)
+            for (plObj in arr.requireObjects()) {
                 list.add(jsonToPlaylist(plObj))
             }
         } catch (e: Exception) {
@@ -405,14 +400,11 @@ object DataFileUtils {
 
     private fun jsonToPlaylist(obj: JSONObject): PlaylistBean {
         val pl = PlaylistBean(obj.getString("id"), obj.getString("name"))
-        val musicArr = obj.getJSONArray("musicList")
-        for (j in 0 until musicArr.length()) {
-            pl.musicList.add(jsonToMusicBean(musicArr.getJSONObject(j)))
+        for (m in obj.getJSONArray("musicList").requireObjects()) {
+            pl.musicList.add(jsonToMusicBean(m))
         }
         if (obj.has("subPlaylists")) {
-            val subArr = obj.getJSONArray("subPlaylists")
-            for (k in 0 until subArr.length()) {
-                val subObj = subArr.getJSONObject(k)
+            for (subObj in obj.getJSONArray("subPlaylists").requireObjects()) {
                 pl.subPlaylists.add(jsonToPlaylist(subObj))
             }
         }
@@ -435,13 +427,13 @@ object DataFileUtils {
 
     private fun jsonToMusicBean(obj: JSONObject): MusicBean =
         MusicBean(obj.getString("musicName"), obj.getString("musicUrl")).apply {
-            localPath = obj.optString("localPath", "").ifEmpty { null }
+            localPath = obj.strOrNull("localPath")
             isDownloaded = obj.optBoolean("isDownloaded", false)
             isBilibili = obj.optBoolean("isBilibili", false)
-            bvid = obj.optString("bvid", "").ifEmpty { null }
-            author = obj.optString("author", "").ifEmpty { null }
+            bvid = obj.strOrNull("bvid")
+            author = obj.strOrNull("author")
             duration = obj.optInt("duration", 0)
-            coverUrl = obj.optString("coverUrl", "").ifEmpty { null }
+            coverUrl = obj.strOrNull("coverUrl")
         }
 
     /*
@@ -520,8 +512,6 @@ object DataFileUtils {
     fun saveBlockedWords(words: Collection<String>) {
         val snapshot = words.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val written = try {
-            val dir = relWrite(APPDATA_REL)
-            if (!dir.exists()) dir.mkdirs()
             val sb = StringBuilder()
             snapshot.forEach { sb.append(it).append('\n') }
             AtomicFileWriter.writeText(relWrite(BLOCKED_WORDS_FILE_REL), sb.toString())

@@ -207,12 +207,8 @@ object PlaybackStatsWriter {
     }
 
     private fun writeShard(date: String, values: Map<String, Long>): Boolean {
-        val dir = detailDir()
-        if (!dir.exists() && !dir.mkdirs()) {
-            AppLog.d(TAG, "统计目录创建失败: ${dir.absolutePath}")
-            return false
-        }
         val target = fileOf(date)
+        // 目录由 AtomicFileWriter.write 按需创建；这里只关心最终是否写成功。
         val ok = AtomicFileWriter.writeText(target, PlaybackDetails.toJson(values))
         if (ok) {
             synchronized(lock) { shardCache.remove(target.name) }

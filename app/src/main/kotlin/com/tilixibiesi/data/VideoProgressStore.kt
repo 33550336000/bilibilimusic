@@ -32,9 +32,8 @@ object VideoProgressStore {
     private fun resolveFile(context: Context): File {
         val root = StoragePaths.root()
         file?.let { if (fileRoot == root) return it }
-        val dir = AppPaths.progressDir()
-        if (!dir.exists()) dir.mkdirs()
-        return File(dir, FILE_NAME).also {
+        // 目录由 AtomicFileWriter 在落盘时按需创建；读取方对不存在的目录/文件本来就容错。
+        return File(AppPaths.progressDir(), FILE_NAME).also {
             file = it
             fileRoot = root
         }
