@@ -72,6 +72,15 @@ open class SettingsPage(
     internal var etFontColorSyncing = false
 
     /**
+     * 所有二态开关按钮的文案刷新闭包。
+     *
+     * [setupToggleButton] 在绑定按钮时注册，[refreshSettingsControls] 在首次创建、
+     * 自动加载/恢复默认设置、页面重新显示等入口统一调用，避免各处手写同一份文案逻辑。
+     * 在 [onCreate] 调用 `initView()` 之前清空，防止页面重复初始化时积累重复闭包。
+     */
+    internal val toggleRefreshers: MutableList<() -> Unit> = mutableListOf()
+
+    /**
      * 取一个"布局里必然存在"的视图。
      *
      * 之前这里全用 `findViewById<T>(id)!!`（本文件 47 处）：布局改一行、删一个 id，
@@ -104,6 +113,7 @@ open class SettingsPage(
             false
         }
         applyBoldItalicGlobally()
+        toggleRefreshers.clear()
         initView()
         loadCurrentSettings()
         applyBackground()
@@ -157,6 +167,9 @@ open class SettingsPage(
         initDefaultSettingsSection()
         initSwitchSection()
         initOtherSection()
+        // 所有开关都已在上面注册好 refreshLabel，这里同步刷一次作为首屏初始态；
+        // loadCurrentSettings 拿到（或异步加载完）偏好后还会再统一刷一遍。
+        refreshSettingsControls()
     }
 
     private fun initDefaultSettingsSection() {
@@ -197,21 +210,17 @@ open class SettingsPage(
     /**
      * 初始化「开关类」设置项：音质、音量键切歌、底部导航、液态玻璃等等。
      *
-     * 每个开关都是同一个套路：取控件 → 按当前偏好设置文案 → 挂点击弹选择框。
-     * 真正的持久化在 [SettingsToggleDialogs] 里，这里只负责装配。
+     * 每个开关都是同一个套路：取控件 → 挂点击弹选择框。按钮文案统一交给
+     * [setupToggleButton] 注册的刷新闭包与 [refreshSettingsControls] 按偏好刷新，
+     * 这里不再手写初始文案。真正的持久化在 [SettingsToggleDialogs] 里。
      */
     private fun initSwitchSection() {
         val btnBiliAudioQuality = view<Button>(R.id.btn_bili_audio_quality)
-        toggleDialogs.updateBiliAudioQualityButtonText(btnBiliAudioQuality)
         btnBiliAudioQuality.setOnClickListener {
             toggleDialogs.showBiliAudioQualityDialog(btnBiliAudioQuality)
         }
 
         val btnVolumeKeySwitch = view<Button>(R.id.btn_volume_key_switch)
-        btnVolumeKeySwitch.text = if (SpUtils.getVolumeKeySwitch(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_volume_key_switch_on)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_volume_key_switch_off)
         btnVolumeKeySwitch.setOnClickListener { toggleDialogs.showVolumeKeySwitchDialog(btnVolumeKeySwitch) }
         view<Button>(R.id.btn_blocked_words).setOnClickListener { storageDialogs.showBlockedWordsManager() }
 
@@ -293,14 +302,9 @@ open class SettingsPage(
         }
 
         val btnGlassFps = view<Button>(R.id.btn_glass_refresh_fps)
-        refreshGlassFpsLabel(btnGlassFps)
         btnGlassFps.setOnClickListener { toggleDialogs.showGlassRefreshFpsDialog(btnGlassFps) }
 
         val btnToggleSearchMode = view<Button>(R.id.btn_toggle_search_mode)
-        btnToggleSearchMode.text = if (SpUtils.getSearchMode(this))
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_toggle_search_page)
-        else
-            LanguageUtils.getString(this@SettingsPage, R.string.btn_toggle_search_button)
         btnToggleSearchMode.setOnClickListener { toggleDialogs.showSearchModeDialog(btnToggleSearchMode) }
 
         val btnAdjustSearchButton = view<Button>(R.id.btn_adjust_search_button)
@@ -308,8 +312,6 @@ open class SettingsPage(
             SongsPage.pendingAdjustMode = true
             gotoPage(MainPagerActivity.PAGE_SONGS, true)
         }
-        btnAdjustSearchButton.visibility =
-            if (SpUtils.getSearchMode(this)) View.GONE else View.VISIBLE
 
         val btnSwitchPlayMode = view<Button>(R.id.btn_switch_play_mode)
         btnSwitchPlayMode.setOnClickListener { toggleDialogs.showSwitchPlayModeDialog(btnSwitchPlayMode) }
@@ -427,9 +429,12 @@ open class SettingsPage(
         DialogHelper.setTypefaceRecursive(root, typeface)
     }
 
-    /** 从更多设置页返回时，视频背景可能刚自动改过玻璃刷新率，同步按钮文案。 */
+    /** 从更多设置页返回等场景重新显示时，按偏好重刷所有控件文案与可见性。 */
     override fun onPageShow() {
-        refreshGlassFpsLabel()
+        refreshSettingsControls()
+        // 统一刷新会按搜索模式重设「调整搜索按钮位置」可见性；若卡片当前收起，
+        // 需要重新收起，否则收起的卡片里会冒出该按钮。
+        reapplyCollapsedSections()
     }
     override fun onBackPressed(): Boolean = false
 }

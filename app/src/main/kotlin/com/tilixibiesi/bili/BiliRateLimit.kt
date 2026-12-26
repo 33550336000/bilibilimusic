@@ -55,10 +55,9 @@ import java.util.concurrent.atomic.AtomicReference
  *   延长以"当前时刻 + 当前档位窗口"为界，并整体封顶在 `now + MAX_TTL_MS`。
  * - **窗口自然到期**：[isLimited] 用 CAS 清窗口并**放行**（[guard] 不再拦）。
  *   档位**不在到期时归零**：到期后放行、下一次请求若再失败，才说明"风控仍在"，
- *   这时升档是有证据的。归零只发生在"确认恢复"（见下一条）或 [reset]。
+ *   这时升档是有证据的。归零只发生在"确认恢复"（见下一条）。
  * - **连续 [OK_STREAK_TO_CLEAR] 次成功**（[markOk]）：确认风控已缓解 ⇒
  *   清窗口、档位归零，下次再从 1 分钟开始。
- * - **[reset]**（用户手动重试 / 换账号）：清窗口、档位归零，并立即落盘 `"0"`。
  *
  * ## 为什么 markOk 要"连续 3 次成功才清"
  * 多路并发时会出现"一边 412、一边 200"：旧实现任意一次成功就写 `"0"`，
@@ -220,7 +219,7 @@ object BiliRateLimit {
      * 后一个会覆盖前一个，只要保证**最终有一次**落到磁盘即可。
      *
      * 补写时重新读一次 [limitedUntilMs] 而不是用调用时的快照：排队期间窗口可能
-     * 又被延长了，写最新的那个才有意义。窗口已清（markOk/reset）时不再补写。
+     * 又被延长了，写最新的那个才有意义。窗口已清（markOk）时不再补写。
      */
     private fun scheduleDeferredPersist(fallbackUntil: Long) {
         if (!persistScheduled.compareAndSet(false, true)) return
@@ -301,7 +300,7 @@ object BiliRateLimit {
      * 的临界区里有落盘）。
      *
      * 退避档位 [nextStep] **不在这里归零**——到期只说明"风控窗口过去了"，还要看放行后
-     * 的请求是否真的成功；归零只发生在连续成功 [OK_STREAK_TO_CLEAR] 次或 [reset] 之后。
+     * 的请求是否真的成功；归零只发生在连续成功 [OK_STREAK_TO_CLEAR] 次之后。
      */
     fun isLimited(): Boolean {
         ensureLoaded()
@@ -464,23 +463,6 @@ object BiliRateLimit {
         if (wasLimited || diskLimited) persistOk()
     }
 
-    /** 用户手动重试或换了账号时清掉限流状态。 */
-    @Synchronized
-    fun reset() {
-        okStreak.set(0L)
-        // 换账号/手动重试同样是"给这个 Cookie 一次新机会"，降级窗口一并清掉，
-        // 否则用户点了重试还要白等一个退避窗口才能重新带上 Cookie。
-        BiliCookieStore.resume()
-        ensureLoaded()
-        nextStep.set(0L)
-        windowStep.set(NO_WINDOW)
-        escalatedInWindow.set(false)
-        limitedUntilMs.set(0L)
-        lastPersistMs.set(0L)
-        persistScheduled.set(false)
-        persistOk()
-    }
-
     fun isRateLimitCode(code: Int): Boolean = code == -412 || code == -799 || code == -352
 
     /**
@@ -541,13 +523,4 @@ object BiliRateLimit {
     /** 这次请求用的是不是登录身份。降级窗口内一定是游客/匿名，不必读盘。 */
     private fun requestUsesLoginIdentity(): Boolean =
         !BiliCookieStore.isSuspended() && BiliCookieStore.hasLogin()
-
-    /**
-     * 兜底判定：只在拿不到状态码时使用（旧调用点保留）。
-     * 新代码请优先用 [HttpUtils.HttpStatusException.isRateLimited]。
-     */
-    fun isRateLimitMessage(message: String?): Boolean {
-        if (message.isNullOrEmpty()) return false
-        return message.contains("412") || message.contains("-412") || message.contains("-799")
-    }
 }

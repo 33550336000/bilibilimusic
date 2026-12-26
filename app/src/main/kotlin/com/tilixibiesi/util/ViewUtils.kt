@@ -52,18 +52,10 @@ object ViewUtils {
         view.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate()
-                        .scaleX(scaleDown)
-                        .scaleY(scaleDown)
-                        .setDuration(durationDown)
-                        .start()
+                    animateScale(v, scaleDown, durationDown)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(durationUp)
-                        .start()
+                    animateScale(v, 1f, durationUp)
                 }
             }
             v.onTouchEvent(event)
@@ -103,11 +95,7 @@ object ViewUtils {
                     isLongPressed = false
                     v.removeCallbacks(longPressRunnable)
                     v.postDelayed(longPressRunnable, longPressTimeout)
-                    v.animate()
-                        .scaleX(scaleDown)
-                        .scaleY(scaleDown)
-                        .setDuration(duration)
-                        .start()
+                    animateScale(v, scaleDown, duration)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.x - downX
@@ -115,20 +103,12 @@ object ViewUtils {
                     if (dx * dx + dy * dy > touchSlop * touchSlop) {
                         isSwiped = true
                         v.removeCallbacks(longPressRunnable)
-                        v.animate()
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .setDuration(duration)
-                            .start()
+                        animateScale(v, 1f, duration)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(longPressRunnable)
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(duration)
-                        .start()
+                    animateScale(v, 1f, duration)
                     if (!isSwiped && !isLongPressed) {
 
                         val position = positionProvider()
@@ -142,15 +122,24 @@ object ViewUtils {
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPressRunnable)
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(duration)
-                        .start()
+                    animateScale(v, 1f, duration)
                 }
             }
             true
         }
+    }
+
+    /**
+     * 缩放动画的唯一实现：原先 8 处手写的
+     * `animate().scaleX(x).scaleY(x).setDuration(d).start()` 链完全相同，统一收在这里。
+     * 只负责发动画，触摸事件的转发与返回值仍由各自的 listener 决定，不合并 listener。
+     */
+    private fun animateScale(v: View, scale: Float, duration: Long) {
+        v.animate()
+            .scaleX(scale)
+            .scaleY(scale)
+            .setDuration(duration)
+            .start()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -163,22 +152,14 @@ object ViewUtils {
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate()
-                        .scaleX(scaleDown)
-                        .scaleY(scaleDown)
-                        .setDuration(durationDown)
-                        .start()
+                    ViewUtils.animateScale(v, scaleDown, durationDown)
                     v.onTouchEvent(event)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     v.onTouchEvent(event)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(durationUp)
-                        .start()
+                    ViewUtils.animateScale(v, 1f, durationUp)
                     v.onTouchEvent(event)
                 }
             }

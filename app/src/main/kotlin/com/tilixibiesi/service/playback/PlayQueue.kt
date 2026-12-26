@@ -105,10 +105,6 @@ class PlayQueue(
             if (queueIndex >= copy.size) queueIndex = -1
         }
 
-        private fun setQueueIndex(index: Int) {
-            queueIndex = index
-        }
-
         /** 判断两个条目是不是同一首歌（歌单里存原始名，主列表可能显示重命名后的名字）。 */
         private fun isSameTrack(a: MusicBean, b: MusicBean): Boolean =
             a.musicName == b.musicName ||
@@ -172,22 +168,11 @@ class PlayQueue(
         currentDisplayName = null
     }
 
-    /** 进入文件模式。 */
-    fun enterFileMode(list: List<String>, index: Int, displayName: String?) {
-        session.queueMode = PlaybackSession.QueueMode.FILE
-        fileList = list
-        fileIndex = index
-        currentDisplayName = displayName
-        historyList = emptyList()
-        historyIndex = -1
-    }
-
     /**
      * 直接播某个文件时更新文件模式状态，**保留已加载的 [fileList]**。
      *
-     * 与 [enterFileMode] 的区别：后者用于"整表替换"（首次进入文件模式），
-     * 本方法用于"在这一批文件里换一首"。旧实现每次 `playFile` 都重新
-     * `buildFilePlayList()` 扫一遍目录，既慢、又让 `fileIndex` 依赖扫描结果，
+     * 本方法用于"在这一批文件里换一首"：已加载的列表尽量保留，避免每次 `playFile`
+     * 都重新 `buildFilePlayList()` 扫一遍目录——那既慢、又让 `fileIndex` 依赖扫描结果，
      * 列表在两次"下一首"之间变化时会跳歌。
      */
     fun markFileMode(path: String, displayName: String?) {
@@ -442,6 +427,6 @@ class PlayQueue(
 
     /** 起播时更新"当前在队列里的位置"。下标只在这里维护，不存进会话。 */
     fun publishIndex(index: Int) {
-        setQueueIndex(index)
+        queueIndex = index
     }
 }

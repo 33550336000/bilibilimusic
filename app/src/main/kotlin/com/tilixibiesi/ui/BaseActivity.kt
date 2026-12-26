@@ -6,6 +6,7 @@ import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.BroadcastReceiverCompat
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
@@ -22,7 +23,6 @@ import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -74,13 +74,7 @@ open class BaseActivity : Activity() {
 
     private fun registerLanguageReceiver() {
         val langFilter = IntentFilter(LanguageUtils.ACTION_LANGUAGE_UPDATED)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(languageUpdatedReceiver, langFilter, Context.RECEIVER_EXPORTED)
-        } else {
-
-            @SuppressLint("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(languageUpdatedReceiver, langFilter)
-        }
+        BroadcastReceiverCompat.registerExported(this, languageUpdatedReceiver, langFilter)
     }
 
     override fun onDestroy() {

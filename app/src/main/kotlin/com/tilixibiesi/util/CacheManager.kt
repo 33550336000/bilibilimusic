@@ -434,9 +434,6 @@ class CacheManager {
         }
     }
 
-    fun localCoverFile(baseName: String): File =
-        BiliCoverLoader.localCoverFile(baseName)
-
     fun biliCacheQualityMismatch(musicBean: MusicBean, qualityId: Int): Boolean {
         val file = findAudioFile(baseNameOf(musicBean)) ?: return false
         if (!isBiliAudioFile(file)) return false

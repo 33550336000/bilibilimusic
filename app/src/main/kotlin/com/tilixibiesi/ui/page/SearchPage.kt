@@ -131,7 +131,6 @@ class SearchPage(base: Context) : BasePage(base) {
 
     private lateinit var videoPlayer: BiliVideoPlayer
     private lateinit var danmakuView: DanmakuView
-    private var btnDanmaku: ImageButton? = null
     private val biliVideoList = mutableListOf<BiliVideo>()
     private var currentVideoIndex = -1
 
@@ -338,8 +337,6 @@ class SearchPage(base: Context) : BasePage(base) {
         gvBiliResult = findViewById(R.id.gv_bili_result)!!
         progressBar = findViewById(R.id.progress_bar)!!
         tvSearchingHint = findViewById(R.id.tv_searching_hint)!!
-        val btnSort = findViewById<Button>(R.id.btn_sort)
-        btnSort?.visibility = View.GONE
 
         initSearchHistory()
 
@@ -465,7 +462,6 @@ class SearchPage(base: Context) : BasePage(base) {
             setBackgroundColor(Color.TRANSPARENT)
             visibility = View.VISIBLE
         }
-        btnDanmaku = danmakuBtn
         val videoTopBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -481,7 +477,6 @@ class SearchPage(base: Context) : BasePage(base) {
         })
         videoTopBar.addView(danmakuBtn, LinearLayout.LayoutParams(btnSize, btnSize))
         layout.addView(videoTopBar, barParams)
-        updateDanmakuButton()
 
         val hostActivity = activity as? BaseActivity ?: return
         videoPlayer = BiliVideoPlayer(hostActivity).apply {
@@ -529,7 +524,6 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     fun onDanmakuToggled(enabled: Boolean) {
-        updateDanmakuButton()
         Toast.makeText(
             this@SearchPage,
             LanguageUtils.getString(
@@ -538,13 +532,6 @@ class SearchPage(base: Context) : BasePage(base) {
             ),
             Toast.LENGTH_SHORT
         ).show()
-    }
-
-    private fun updateDanmakuButton() {
-        val on = SpUtils.isDanmakuEnabled(this)
-        btnDanmaku?.setColorFilter(
-            if (on) Color.parseColor("#2196F3") else Color.WHITE
-        )
     }
 
     private fun initBiliToggle() {

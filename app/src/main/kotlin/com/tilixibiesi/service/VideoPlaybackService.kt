@@ -280,7 +280,11 @@ class VideoPlaybackService : Service() {
                     VideoPlaybackController.getPosition().toLong(),
                     VideoPlaybackController.getDuration().toLong()
                 )
-                startForegroundWithType(NOTIFICATION_ID, buildNotification(title, subtitle, playing))
+                NotificationHelper.startForegroundWithMediaPlayback(
+                    this,
+                    NOTIFICATION_ID,
+                    buildNotification(title, subtitle, playing)
+                )
                 if (!active || !VideoPlaybackController.isAttached()) {
                     finishSelf()
                 } else {
@@ -468,9 +472,5 @@ class VideoPlaybackService : Service() {
             piNext
         )
         return builder.build()
-    }
-
-    private fun startForegroundWithType(id: Int, notification: Notification) {
-        NotificationHelper.startForegroundWithMediaPlayback(this, id, notification)
     }
 }

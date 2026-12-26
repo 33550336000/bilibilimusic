@@ -130,7 +130,6 @@ class PullToRefreshLayout @JvmOverloads constructor(
 
                 currentPull = (dy * 0.45f).coerceAtMost(maxPull)
                 header?.visibility = View.VISIBLE
-                header?.translationY = currentPull - (header?.height ?: 0)
                 applyPullVisual()
                 return true
             }

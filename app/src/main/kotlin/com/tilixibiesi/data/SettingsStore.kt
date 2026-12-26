@@ -27,8 +27,10 @@ import java.io.InputStream
  * - [SpUtils] 是设置项的**真实存储**（每改一次立即写 Prefs）
  * - 本类是设置项的**快照**，只读 [SpUtils] 汇总成 JSON，或读 JSON 回写 [SpUtils]
  *
- * 因此新增一个设置项时，除了在 [SpUtils] 加读写方法，还要在 [saveToFile] 和
- * [applyJson] 里各补一行，否则这一项不会被导出/恢复。
+ * 导出/导入不再逐项手写映射：参与导出的项由 [SettingsSchema.exportEntries] 决定
+ * （表项里填了 `exportKey`），新增设置项时只需在 [SettingsSchema] 里补 `exportKey`
+ * 与 [SpUtils] 的读写方法，[saveToFile] / [applyJson] 自动覆盖。`language` 由
+ * [LanguageUtils] 单独存储，在这里显式保留原分支。
  */
 object SettingsStore {
 
@@ -47,64 +49,28 @@ object SettingsStore {
             val file = settingsFile()
             if (file.exists()) {
                 val json = JSONObject(file.readText())
-                json.put("language", langCode)
+                json.put(SettingsSchema.LANGUAGE_EXPORT_KEY, langCode)
                 AtomicFileWriter.writeText(file, json.toString())
             }
         } catch (_: Exception) { AppLog.d(TAG, "保存语言设置失败") }
     }
 
-    private fun putStringSet(json: JSONObject, key: String, values: Set<String>) {
-        val arr = org.json.JSONArray()
-        values.forEach { arr.put(it) }
-        json.put(key, arr)
-    }
-
-    private fun getStringSet(json: JSONObject, key: String): Set<String>? {
-        return runCatching {
-            val arr = json.getJSONArray(key)
-            buildSet {
-                for (i in 0 until arr.length()) {
-                    val v = arr.optString(i, "")
-                    if (v.isNotEmpty()) add(v)
-                }
-            }
-        }.getOrNull()
-    }
-
     fun saveToFile(context: Context) {
         try {
             val json = JSONObject()
-            json.put("font_color", SpUtils.getFontColor(context))
-            json.put("font_size", SpUtils.getFontSize(context))
-            json.put("background_alpha", SpUtils.getBackgroundAlpha(context))
-            json.put("default_background_path", SpUtils.getDefaultBackgroundPath(context))
-            json.put("default_background_portrait_path", SpUtils.getDefaultBackgroundPortraitPath(context))
-            json.put("default_background_landscape_path", SpUtils.getDefaultBackgroundLandscapePath(context))
-            json.put("volume_key_switch", SpUtils.getVolumeKeySwitch(context))
-            json.put("search_mode", SpUtils.getSearchMode(context))
-            json.put("auto_cache", SpUtils.isAutoCacheEnabled(context))
-            json.put("dialog_bg_color", SpUtils.getDialogBgColor(context))
-            json.put("dialog_font_color", SpUtils.getDialogFontColor(context))
-            json.put("dialog_alpha", SpUtils.getDialogAlpha(context))
-            json.put("audio_focus_mode", SpUtils.getAudioFocusMode(context))
-            json.put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
-            json.put("show_today_duration", SpUtils.isShowTodayDurationEnabled(context))
-            json.put("language", LanguageUtils.getLanguage(context))
-
-            json.put("bottom_nav", SpUtils.getBottomNavEnabled(context))
-            json.put("liquid_glass", SpUtils.getLiquidGlassEnabled(context))
-            json.put("liquid_glass_cards", SpUtils.getLiquidGlassCardsEnabled(context))
-            json.put("glass_refresh_fps", SpUtils.getGlassRefreshFps(context))
-            json.put("main_add_button", SpUtils.isMainAddButtonVisible(context))
-            json.put("main_delete_button", SpUtils.isMainDeleteButtonVisible(context))
-            json.put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
-            json.put("auto_check_update", SpUtils.isAutoCheckUpdateEnabled(context))
-            json.put("accept_pre_release_update", SpUtils.isAcceptPreReleaseUpdate(context))
-            json.put("danmaku", SpUtils.isDanmakuEnabled(context))
-            json.put("play_mode", SpUtils.getPlayMode(context))
-            json.put("search_btn_x", SpUtils.getSearchButtonX(context).toDouble())
-            json.put("search_btn_y", SpUtils.getSearchButtonY(context).toDouble())
-            putStringSet(json, "collapsed_sections", SpUtils.getCollapsedSections(context))
+            for (entry in SettingsSchema.exportEntries) {
+                val value = SpUtils.readEntry(context, entry)
+                json.put(entry.exportKey!!, SettingsSchema.encodeExportValue(entry, value))
+                // language 不属于 SpUtils 存储，旧实现就排在 show_today_duration 之后；
+                // 这里按同样的位置单独写入，保持导出 JSON 的字段顺序与旧版一致。
+                if (entry.key == SettingsSchema.KEY_SHOW_TODAY_DURATION) {
+                    json.put(SettingsSchema.LANGUAGE_EXPORT_KEY, LanguageUtils.getLanguage(context))
+                }
+            }
+            // 兜底：万一将来从导出表里移走 show_today_duration，language 也绝不能丢
+            if (!json.has(SettingsSchema.LANGUAGE_EXPORT_KEY)) {
+                json.put(SettingsSchema.LANGUAGE_EXPORT_KEY, LanguageUtils.getLanguage(context))
+            }
 
             val file = settingsFile()
             file.parentFile?.mkdirs()
@@ -146,48 +112,37 @@ object SettingsStore {
 
     private fun applyJson(context: Context, json: JSONObject): Boolean {
         return try {
-            if (json.has("font_color")) SpUtils.saveFontColor(context, json.getString("font_color"))
-            if (json.has("font_size")) SpUtils.saveFontSize(context, json.getInt("font_size"))
-            if (json.has("background_alpha")) SpUtils.saveBackgroundAlpha(context, json.getInt("background_alpha"))
-            if (json.has("default_background_path")) SpUtils.saveDefaultBackgroundPath(context, json.getString("default_background_path"))
-            if (json.has("default_background_portrait_path")) SpUtils.saveDefaultBackgroundPortraitPath(context, json.getString("default_background_portrait_path"))
-            if (json.has("default_background_landscape_path")) SpUtils.saveDefaultBackgroundLandscapePath(context, json.getString("default_background_landscape_path"))
-            if (json.has("volume_key_switch")) SpUtils.saveVolumeKeySwitch(context, json.getBoolean("volume_key_switch"))
-            if (json.has("search_mode")) SpUtils.saveSearchMode(context, json.getBoolean("search_mode"))
-            if (json.has("auto_cache")) SpUtils.setAutoCacheEnabled(context, json.getBoolean("auto_cache"))
-            if (json.has("dialog_bg_color")) SpUtils.saveDialogBgColor(context, json.getString("dialog_bg_color"))
-            if (json.has("dialog_font_color")) SpUtils.saveDialogFontColor(context, json.getString("dialog_font_color"))
-            if (json.has("dialog_alpha")) SpUtils.saveDialogAlpha(context, json.getInt("dialog_alpha"))
-            if (json.has("audio_focus_mode")) SpUtils.saveAudioFocusMode(context, json.getInt("audio_focus_mode"))
-            if (json.has("bili_audio_quality")) SpUtils.saveBiliAudioQuality(context, json.getInt("bili_audio_quality"))
-            if (json.has("show_today_duration")) SpUtils.setShowTodayDurationEnabled(context, json.getBoolean("show_today_duration"))
-
-            if (json.has("bottom_nav")) SpUtils.setBottomNavEnabled(context, json.getBoolean("bottom_nav"))
-            if (json.has("liquid_glass")) SpUtils.setLiquidGlassEnabled(context, json.getBoolean("liquid_glass"))
-            if (json.has("liquid_glass_cards")) SpUtils.setLiquidGlassCardsEnabled(context, json.getBoolean("liquid_glass_cards"))
-            if (json.has("glass_refresh_fps")) {
-                SpUtils.setGlassRefreshFps(context, json.getInt("glass_refresh_fps"))
-            }
-            if (json.has("main_add_button")) SpUtils.setMainAddButtonVisible(context, json.getBoolean("main_add_button"))
-            if (json.has("main_delete_button")) SpUtils.setMainDeleteButtonVisible(context, json.getBoolean("main_delete_button"))
-            if (json.has("main_source_bili_zone")) SpUtils.setMainSourceBiliZone(context, json.getBoolean("main_source_bili_zone"))
-            if (json.has("auto_check_update")) SpUtils.setAutoCheckUpdateEnabled(context, json.getBoolean("auto_check_update"))
-            if (json.has("accept_pre_release_update")) SpUtils.setAcceptPreReleaseUpdate(context, json.getBoolean("accept_pre_release_update"))
-            if (json.has("danmaku")) SpUtils.setDanmakuEnabled(context, json.getBoolean("danmaku"))
-            if (json.has("play_mode")) SpUtils.savePlayMode(context, json.getInt("play_mode"))
-            if (json.has("search_btn_x") && json.has("search_btn_y")) {
-                SpUtils.saveSearchButtonPosition(
-                    context,
-                    json.getDouble("search_btn_x").toFloat(),
-                    json.getDouble("search_btn_y").toFloat()
-                )
-            }
-            getStringSet(json, "collapsed_sections")?.let {
-                SpUtils.setCollapsedSections(context, it)
+            for (entry in SettingsSchema.exportEntries) {
+                val exportKey = entry.exportKey!!
+                if (entry.key == SettingsSchema.KEY_SEARCH_BUTTON_Y) continue
+                if (entry.key == SettingsSchema.KEY_SEARCH_BUTTON_X) {
+                    // 旧实现要求 x/y 成对出现：只写一个时整对跳过，避免按钮落到 (x, -1)
+                    if (json.has(exportKey) && json.has(SettingsSchema.SEARCH_BUTTON_Y.exportKey!!)) {
+                        val x = SettingsSchema.decodeExportValue(entry, json) as Float
+                        val y = SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_Y, json) as Float
+                        SpUtils.saveSearchButtonPosition(context, x, y)
+                    }
+                    continue
+                }
+                if (!json.has(exportKey)) continue
+                val decoded = SettingsSchema.decodeExportValue(entry, json)
+                if (entry.type == SettingsSchema.ValueType.STRING_SET && decoded == null) continue
+                if (entry.key == SettingsSchema.KEY_DEFAULT_BACKGROUND ||
+                    entry.key == SettingsSchema.KEY_DEFAULT_BACKGROUND_PORTRAIT ||
+                    entry.key == SettingsSchema.KEY_DEFAULT_BACKGROUND_LANDSCAPE
+                ) {
+                    // 背景路径只存文件名（旧实现走 saveDefaultBackgroundXxx 的截断逻辑）
+                    SpUtils.writeBackgroundName(context, entry, decoded as String)
+                } else {
+                    SpUtils.writeEntry(context, entry, decoded)
+                }
             }
 
-            if (json.has("language")) {
-                val savedLang = json.getString("language")
+            // language 保留原分支，且仍放在最后处理：前面的字段若类型不对会先抛异常
+            // 整体返回 false，语言不会被改掉（旧实现的顺序语义）。
+            val languageKey = SettingsSchema.LANGUAGE_EXPORT_KEY
+            if (json.has(languageKey)) {
+                val savedLang = json.getString(languageKey)
                 if (savedLang != LanguageUtils.getLanguage(context)) {
                     val activity = ContextUtils.unwrapActivity(context)
                     if (activity != null) {

@@ -81,10 +81,6 @@ object PlaylistManager {
         return newPl
     }
 
-    fun getPlaylistById(context: Context, id: String): PlaylistBean? {
-        return findPlaylistRecursive(getPlaylists(context), id)
-    }
-
     private fun findPlaylistRecursive(list: List<PlaylistBean>, id: String): PlaylistBean? {
         for (pl in list) {
             if (pl.id == id) return pl
@@ -128,11 +124,6 @@ object PlaylistManager {
         val owner = parentName ?: return null
         FootprintUtils.recordPlaylistEvent("在歌单「$owner」中创建了子歌单:$name")
         return newPl
-    }
-
-    fun getSubPlaylists(context: Context, playlistId: String): List<PlaylistBean> {
-        val playlist = getPlaylistById(context, playlistId)
-        return playlist?.subPlaylists ?: emptyList()
     }
 
     fun deletePlaylist(context: Context, playlistId: String) {

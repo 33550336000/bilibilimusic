@@ -2,10 +2,10 @@ package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.ui.LocalizedViewFactory
+import com.tilixibiesi.util.BroadcastReceiverCompat
 import com.tilixibiesi.util.ViewUtils
 import com.tilixibiesi.util.bestEffort
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,7 +14,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.res.Resources
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -91,8 +90,6 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
 
     fun post(action: () -> Unit) = mainHandler.post(action)
 
-    fun postDelayed(delayMs: Long, action: () -> Unit) = mainHandler.postDelayed(action, delayMs)
-
     fun setVolumeControlStream(streamType: Int) {
         activity.volumeControlStream = streamType
     }
@@ -102,13 +99,7 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
     }
 
     fun registerPageReceiver(receiver: BroadcastReceiver, filter: IntentFilter) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            activity.registerReceiver(receiver, filter, android.content.Context.RECEIVER_EXPORTED)
-        } else {
-
-            @SuppressLint("UnspecifiedRegisterReceiverFlag")
-            activity.registerReceiver(receiver, filter)
-        }
+        BroadcastReceiverCompat.registerExported(activity, receiver, filter)
         receivers.add(receiver)
     }
 
@@ -127,7 +118,7 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
     open fun onResume() {}
     open fun onPause() {}
     open fun onDestroy() {
-        // 页面销毁后队列里的 post/postDelayed 回调仍持有本页并操作 View，
+        // 页面销毁后队列里的 post 回调仍持有本页并操作 View，
         // 必须清空。子类在 super.onDestroy() 之前的清理不受影响。
         mainHandler.removeCallbacksAndMessages(null)
         receivers.toList().forEach { unregisterPageReceiver(it) }

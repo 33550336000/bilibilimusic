@@ -182,8 +182,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         /** 长按进入倍速播放的触发时长。 */
         private const val LONG_PRESS_DELAY_MS = 800L
 
-        private const val DANMAKU_SYNC_INTERVAL_MS = 50L
-
         @Volatile
         private var currentPlayingInstance: WeakReference<BiliVideoPlayer>? = null
         private fun getCurrentPlayingInstance(): BiliVideoPlayer? {
@@ -598,10 +596,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     }
 
     fun onVideoSwitched(firstFrameReady: Boolean = false) = switcher.onSwitched(firstFrameReady)
-
-    fun isDanmakuEnabled(): Boolean = danmaku.enabled
-
-    fun setDanmakuEnabled(enabled: Boolean) = danmaku.setEnabled(enabled)
 
     private fun loadDanmaku(cid: Long, cookie: String, requestId: Int) = danmaku.load(cid, cookie, requestId)
 

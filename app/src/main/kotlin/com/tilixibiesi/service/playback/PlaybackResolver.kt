@@ -149,7 +149,7 @@ class PlaybackResolver(
             }
             if (probe != null) {
                 playUrl(biliKey, probe, bean)
-                if (!urls.hasUrls(biliKey)) resolveBackup(bean, biliKey, firstUrl = null)
+                if (!urls.hasUrls(biliKey)) resolveBackup(bean, biliKey)
                 return
             }
             bean.musicUrl = ""
@@ -234,14 +234,14 @@ class PlaybackResolver(
     }
 
     /** 已经在播的情况下补充备选地址（不改变首播地址）。 */
-    fun resolveBackup(bean: MusicBean, bvid: String, firstUrl: String?) {
+    fun resolveBackup(bean: MusicBean, bvid: String) {
         val gen = session.generation
         AppExecutors.io.execute {
             val preferred = audioQuality().id
             val list = audioUrls(bean, preferred)
             mainHandler.post {
                 if (!isCallbackValid(gen)) return@post
-                urls.applyResolvedWithPrimary(bvid, firstUrl, list, preferred)
+                urls.applyResolved(bvid, list, preferred, resetRetry = true)
             }
         }
     }

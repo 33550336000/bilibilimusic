@@ -118,10 +118,7 @@ object BackgroundHelper {
         val finalBgPath = resolveDefaultBackgroundPath(context, landscape ?: isLandscape(context))
 
         if (finalBgPath.isEmpty() || !File(finalBgPath).exists() || !isVideoFile(finalBgPath)) {
-            if (existing != null) {
-                existing.release()
-                rootView.removeView(existing)
-            }
+            removeExisting(rootView, existing)
             if (applyStillBackground(context, rootView, finalBgPath, alphaPercent)) {
                 LiquidGlassLayout.notifyBackgroundChanged()
             }
@@ -130,10 +127,7 @@ object BackgroundHelper {
 
         val host = rootView as? FrameLayout
         if (host == null) {
-            if (existing != null) {
-                existing.release()
-                rootView.removeView(existing)
-            }
+            removeExisting(rootView, existing)
             rootView.background = ColorDrawable(0xFF0B0D12.toInt())
             LiquidGlassLayout.notifyBackgroundChanged()
             return
@@ -148,10 +142,7 @@ object BackgroundHelper {
             }
             return
         }
-        if (existing != null) {
-            existing.release()
-            host.removeView(existing)
-        }
+        removeExisting(host, existing)
 
         val videoView = BackgroundVideoView(context).apply {
             tag = TAG_BG_VIDEO
@@ -165,6 +156,16 @@ object BackgroundHelper {
         }
         host.addView(videoView, 0)
         LiquidGlassLayout.notifyBackgroundChanged()
+    }
+
+    /**
+     * 卸下旧的视频背景：先 release 播放/抓帧资源，再从父容器移除。
+     * 顺序不能反——release 期间仍需要 view 处于挂载状态；existing 为 null 时什么也不做。
+     */
+    private fun removeExisting(rootView: View, existing: View?) {
+        if (existing == null) return
+        (existing as? BackgroundVideoView)?.release()
+        rootView.removeView(existing)
     }
 
     private fun applyStillBackground(

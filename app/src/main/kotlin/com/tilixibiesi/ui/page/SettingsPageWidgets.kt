@@ -179,6 +179,9 @@ internal fun SettingsPage.setupToggleButton(
             if (isEnabled()) enabledLabelRes else disabledLabelRes
         )
     }
+    // 登记到统一刷新列表：首次创建、自动加载/恢复默认设置、切页回来等入口都靠它
+    // 重新套用偏好值，不再由各处手写按钮文案。
+    toggleRefreshers.add { refreshLabel() }
     refreshLabel()
 
     button.setOnClickListener {

@@ -1,10 +1,10 @@
 package com.tilixibiesi.debug
 
-import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliRateLimit
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.BiliCookieStore
 import com.tilixibiesi.data.BiliProfileStore
+import com.tilixibiesi.data.SettingsSchema
 import com.tilixibiesi.data.SettingsStore
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.StoragePaths
@@ -151,28 +151,13 @@ object DebugBridge {
         state.put("bili", biliState(context))
         state.put("stats", statsCommand(""))
         state.put("update", updateState(context))
-        state.put(
-            "prefs",
-            JSONObject()
-                .put("font_size", SpUtils.getFontSize(context))
-                .put("font_color", SpUtils.getFontColor(context))
-                .put("background_alpha", SpUtils.getBackgroundAlpha(context))
-                .put("search_mode", SpUtils.getSearchMode(context))
-                .put("bottom_nav", SpUtils.getBottomNavEnabled(context))
-                .put("liquid_glass", SpUtils.getLiquidGlassEnabled(context))
-                .put("liquid_glass_cards", SpUtils.getLiquidGlassCardsEnabled(context))
-                .put("glass_refresh_fps", SpUtils.getGlassRefreshFps(context))
-                .put("main_source_bili_zone", SpUtils.isMainSourceBiliZone(context))
-                .put("auto_cache", SpUtils.isAutoCacheEnabled(context))
-                .put("bili_audio_quality", SpUtils.getBiliAudioQuality(context))
-                .put("app_orientation", SpUtils.getAppOrientation(context))
-                .put("play_mode", SpUtils.getPlayMode(context))
-                .put("last_update_check_at", SpUtils.getLastUpdateCheckAt(context))
-                .put("collapsed_sections", org.json.JSONArray(SpUtils.getCollapsedSections(context)))
-                .put("current_music_name", SpUtils.getCurrentMusicName(context) ?: JSONObject.NULL)
-                .put("search_button_x", SpUtils.getSearchButtonX(context))
-                .put("search_button_y", SpUtils.getSearchButtonY(context))
-        )
+        // prefs 段由 SettingsSchema.statePrefs 驱动：字段名、顺序与取值类型都来自同一张表。
+        val prefs = JSONObject()
+        for (pref in SettingsSchema.statePrefs) {
+            val value = SpUtils.readEntry(context, pref.entry)
+            prefs.put(pref.jsonKey, SettingsSchema.encodeStateValue(pref.entry, value))
+        }
+        state.put("prefs", prefs)
         return state
     }
 
@@ -428,82 +413,39 @@ object DebugBridge {
         }
     }
 
-    private fun readPref(context: Context, key: String): Any? = when (key) {
-        "font_color" -> SpUtils.getFontColor(context)
-        "font_size" -> SpUtils.getFontSize(context)
-        "background_alpha" -> SpUtils.getBackgroundAlpha(context)
-        "play_mode" -> SpUtils.getPlayMode(context)
-        "dialog_bg_color" -> SpUtils.getDialogBgColor(context)
-        "dialog_font_color" -> SpUtils.getDialogFontColor(context)
-        "dialog_alpha" -> SpUtils.getDialogAlpha(context)
-        "audio_focus_mode" -> SpUtils.getAudioFocusMode(context)
-        "bili_audio_quality" -> SpUtils.getBiliAudioQuality(context)
-        "search_mode" -> SpUtils.getSearchMode(context)
-        "volume_key_switch" -> SpUtils.getVolumeKeySwitch(context)
-        "auto_cache" -> SpUtils.isAutoCacheEnabled(context)
-        "show_today_duration" -> SpUtils.isShowTodayDurationEnabled(context)
-        "bottom_nav" -> SpUtils.getBottomNavEnabled(context)
-        "liquid_glass" -> SpUtils.getLiquidGlassEnabled(context)
-        "liquid_glass_cards" -> SpUtils.getLiquidGlassCardsEnabled(context)
-        "glass_refresh_fps" -> SpUtils.getGlassRefreshFps(context)
-        "main_add_button" -> SpUtils.isMainAddButtonVisible(context)
-        "main_delete_button" -> SpUtils.isMainDeleteButtonVisible(context)
-        "main_source_bili_zone" -> SpUtils.isMainSourceBiliZone(context)
-        "auto_check_update" -> SpUtils.isAutoCheckUpdateEnabled(context)
-        "accept_pre_release_update" -> SpUtils.isAcceptPreReleaseUpdate(context)
-        "app_orientation" -> SpUtils.getAppOrientation(context)
-        "auto_load_default" -> SpUtils.isAutoLoadDefaultEnabled(context)
-        "danmaku_enabled" -> SpUtils.isDanmakuEnabled(context)
-        else -> null
+    /**
+     * 按 debug 桥的 key 读设置值。可读的 key 与类型全部来自 [SettingsSchema.debugEntries]；
+     * 未知 key 返回 null，由调用方转成 `unknown pref: $key`。
+     */
+    private fun readPref(context: Context, key: String): Any? {
+        val entry = SettingsSchema.debugEntry(key) ?: return null
+        return SpUtils.readEntry(context, entry)
     }
 
     private fun writePref(context: Context, key: String, value: String) {
-        when (key) {
-            "font_color" -> {
-                requireColor(value)
-                SpUtils.saveFontColor(context, value)
-            }
-            "font_size" -> SpUtils.saveFontSize(context, parseInt(value, 12..24, key))
-            "background_alpha" -> SpUtils.saveBackgroundAlpha(context, parseInt(value, 0..100, key))
-            "play_mode" -> SpUtils.savePlayMode(context, parseInt(value, 0..2, key))
-            "dialog_bg_color" -> {
-                requireColor(value)
-                SpUtils.saveDialogBgColor(context, value)
-            }
-            "dialog_font_color" -> {
-                if (value.isNotEmpty()) requireColor(value)
-                SpUtils.saveDialogFontColor(context, value)
-            }
-            "dialog_alpha" -> SpUtils.saveDialogAlpha(context, parseInt(value, 0..100, key))
-            "audio_focus_mode" -> SpUtils.saveAudioFocusMode(context, parseInt(value, 0..2, key))
-            "bili_audio_quality" -> {
+        val entry = SettingsSchema.debugEntry(key)
+            ?: throw IllegalArgumentException("unknown pref: $key")
+        val spec = requireNotNull(entry.debug)
+        val parsed: Any? = when (spec.kind) {
+            SettingsSchema.DebugKind.BOOL -> parseBool(value)
+            SettingsSchema.DebugKind.INT_RANGE -> parseInt(value, spec.range, key)
+            SettingsSchema.DebugKind.INT_ALLOWED -> {
                 val id = value.toIntOrNull() ?: throw IllegalArgumentException("invalid $key: $value")
-                if (id != 0 && BiliAudioQuality.fromId(id) == null) {
-                    throw IllegalArgumentException("unknown bili audio quality: $id")
+                if (id !in spec.allowed) {
+                    throw IllegalArgumentException("${spec.allowedErrorPrefix ?: "unknown $key: "}$id")
                 }
-                SpUtils.saveBiliAudioQuality(context, id)
+                id
             }
-            "search_mode" -> SpUtils.saveSearchMode(context, parseBool(value))
-            "volume_key_switch" -> SpUtils.saveVolumeKeySwitch(context, parseBool(value))
-            "auto_cache" -> SpUtils.setAutoCacheEnabled(context, parseBool(value))
-            "show_today_duration" -> SpUtils.setShowTodayDurationEnabled(context, parseBool(value))
-            "bottom_nav" -> SpUtils.setBottomNavEnabled(context, parseBool(value))
-            "liquid_glass" -> SpUtils.setLiquidGlassEnabled(context, parseBool(value))
-            "liquid_glass_cards" -> SpUtils.setLiquidGlassCardsEnabled(context, parseBool(value))
-            "glass_refresh_fps" -> SpUtils.setGlassRefreshFps(
-                context,
-                parseInt(value, 1..144, "glass_refresh_fps")
-            )
-            "main_add_button" -> SpUtils.setMainAddButtonVisible(context, parseBool(value))
-            "main_delete_button" -> SpUtils.setMainDeleteButtonVisible(context, parseBool(value))
-            "main_source_bili_zone" -> SpUtils.setMainSourceBiliZone(context, parseBool(value))
-            "auto_check_update" -> SpUtils.setAutoCheckUpdateEnabled(context, parseBool(value))
-            "accept_pre_release_update" -> SpUtils.setAcceptPreReleaseUpdate(context, parseBool(value))
-            "app_orientation" -> SpUtils.saveAppOrientation(context, parseInt(value, 0..2, key))
-            "auto_load_default" -> SpUtils.setAutoLoadDefaultEnabled(context, parseBool(value))
-            "danmaku_enabled" -> SpUtils.setDanmakuEnabled(context, parseBool(value))
-            else -> throw IllegalArgumentException("unknown pref: $key")
+            SettingsSchema.DebugKind.COLOR -> {
+                requireColor(value)
+                value
+            }
+            SettingsSchema.DebugKind.OPTIONAL_COLOR -> {
+                if (value.isNotEmpty()) requireColor(value)
+                value
+            }
         }
+        SpUtils.writeEntry(context, entry, parsed)
     }
 
     private fun afterPrefChanged(context: Context, key: String) {

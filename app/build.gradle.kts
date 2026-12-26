@@ -65,7 +65,7 @@ android {
         // - abortOnError 只对 **Error** 级别生效，而本项目绝大多数问题是 Warning，
         //   仅靠它无法拦住新增警告（曾用探针实测：新增 SetTextI18n 后 CI 仍通过）。
         // - 因此必须开 warningsAsErrors，把"未被 baseline 豁免"的 Warning 也升级为失败。
-        // - baseline 已入库（app/lint-baseline.xml，127 条存量），所以存量不会触发失败，
+        // - baseline 已入库（app/lint-baseline.xml，112 条存量），所以存量不会触发失败，
         //   只有新增问题会让 :app:lintDebug 返回非零退出码。
         abortOnError = true
         warningsAsErrors = true
@@ -152,11 +152,9 @@ dependencies {
     /*
      * 测试依赖。刻意保持最小集：
      * - JUnit4：Android 生态的事实标准，`testDebugUnitTest` 开箱即用；
-     * - kotlin-test：提供 assertEquals 等带类型的断言，失败信息比 JUnit 的更好读。
      * 不引入 mockito/robolectric：被测逻辑都是纯函数，加了反而是负担。
      */
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.5.0")
     /*
      * org.json 的**真实实现**。
      *

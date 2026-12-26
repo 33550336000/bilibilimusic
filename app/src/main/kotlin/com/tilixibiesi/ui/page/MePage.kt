@@ -38,8 +38,6 @@ class MePage(base: Context) : BasePage(base) {
     private companion object {
         private const val TAG = "MePage"
 
-        const val NAV_API = "https://api.bilibili.com/x/web-interface/nav"
-
         const val CODE_OK = 0
         const val CODE_NOT_LOGIN = BiliLoginHelper.CODE_NOT_LOGIN
         const val CODE_RATE_LIMITED = -412
@@ -185,7 +183,7 @@ class MePage(base: Context) : BasePage(base) {
         }
 
         AppExecutors.io.execute {
-            val nav = fetchNav(cookie)
+            val nav = BiliAuthApi.nav(cookie)
 
             val sameAsCache = nav.code == CODE_OK && !nav.uname.isNullOrEmpty() &&
                 cachedProfile?.let {
@@ -206,15 +204,6 @@ class MePage(base: Context) : BasePage(base) {
         }
     }
 
-    /**
-     * 账号态查询统一走 [BiliAuthApi]：那里带了 Referer、412 会记账、
-     * 并且区分"风控中"与"网络不通"。本页只负责呈现。
-     */
-    private fun fetchNav(cookie: String): NavResult {
-        val result = BiliAuthApi.nav(cookie)
-        return NavResult(result.code, result.uname, result.face, result.mid)
-    }
-
     private fun showStatusChecking(clearDetail: Boolean) {
         bindSyncStatus()
 
@@ -232,7 +221,7 @@ class MePage(base: Context) : BasePage(base) {
         if (clearDetail) tvStatusDetail?.text = ""
     }
 
-    private fun renderNav(nav: NavResult, forceAvatar: Boolean) {
+    private fun renderNav(nav: BiliAuthApi.NavResult, forceAvatar: Boolean) {
         val name = nav.uname
         when {
             nav.code == CODE_OK && !name.isNullOrEmpty() -> {
@@ -793,11 +782,4 @@ class MePage(base: Context) : BasePage(base) {
         host.invalidateGlassBackdrop()
         LiquidGlassLayout.notifyContentChanged()
     }
-
-    private data class NavResult(
-        val code: Int,
-        val uname: String?,
-        val face: String?,
-        val mid: Long
-    )
 }

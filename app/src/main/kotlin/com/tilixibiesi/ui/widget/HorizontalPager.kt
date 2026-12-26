@@ -719,15 +719,12 @@ class HorizontalPager @JvmOverloads constructor(
         ensurePages(target)
 
         val dest = targetSlot * w
-        val duration = computeSettleDuration()
 
         setScrollState(SCROLL_STATE_SETTLING)
         scroller.abortAnimation()
-        scroller.startScroll(scrollX, scrollY, dest - scrollX, 0, duration)
+        scroller.startScroll(scrollX, scrollY, dest - scrollX, 0, SETTLE_DURATION)
         postInvalidateOnAnimation()
     }
-
-    private fun computeSettleDuration(): Int = SETTLE_DURATION
 
     private fun isDragBlocked(rawX: Float, rawY: Float, localX: Float, localY: Float, dx: Float): Boolean {
         if (dragGuard?.invoke(rawX, rawY) == true) return true

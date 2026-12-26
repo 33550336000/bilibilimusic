@@ -10,6 +10,7 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.NowPlayingPage
 import com.tilixibiesi.ui.SongDetailDialogs
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.BroadcastReceiverCompat
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
@@ -23,7 +24,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
-import android.os.Build
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -76,9 +76,6 @@ class PlaybackBar(
 
         /** 播放被彻底停止（不是暂停）：宿主该清掉列表里的"正在播放"高亮。 */
         fun onPlaybackStopped() {}
-
-        /** 播放模式变化。 */
-        fun onPlayModeChanged(mode: SpUtils.PlayMode) {}
     }
 
     companion object {
@@ -301,12 +298,7 @@ class PlaybackBar(
     private fun registerReceiver() {
         if (receiverRegistered) return
         val filter = IntentFilter(MusicPlayerService.BROADCAST_PLAY_STATE)
-        if (Build.VERSION.SDK_INT >= 33) {
-            activity.registerReceiver(playStateReceiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            activity.registerReceiver(playStateReceiver, filter)
-        }
+        BroadcastReceiverCompat.registerExported(activity, playStateReceiver, filter)
         receiverRegistered = true
     }
 

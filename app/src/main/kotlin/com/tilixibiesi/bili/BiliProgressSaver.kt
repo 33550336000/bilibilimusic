@@ -51,10 +51,6 @@ class BiliProgressSaver(
     fun load(bvid: String): Int =
         runCatching { VideoProgressStore.get(context, bvid) }.getOrDefault(0)
 
-    fun remove(bvid: String) {
-        VideoProgressStore.remove(context, bvid)
-    }
-
     fun flush(sync: Boolean) {
         AppExecutors.io.execute {
             runCatching { VideoProgressStore.flush(context, sync) }

@@ -97,19 +97,6 @@ class BiliUrlResolver(private val mainHandler: Handler) {
         retryIndexByBvid[bvid] = 1
     }
 
-    /** 首次解析时把"当前正在播的地址"并入备选列表，并保持它在最前面。 */
-    fun applyResolvedWithPrimary(
-        bvid: String,
-        primaryUrl: String?,
-        urls: List<String>,
-        qualityId: Int
-    ) {
-        val merged = if (primaryUrl != null && !urls.contains(primaryUrl)) {
-            listOf(primaryUrl) + urls
-        } else urls
-        applyResolved(bvid, merged, qualityId, resetRetry = true)
-    }
-
     /**
      * 用"探针验证过的地址优先"重排候选列表，**不动 [retryIndexByBvid] 与 [failCount]**。
      *

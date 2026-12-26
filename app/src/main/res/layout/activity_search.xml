@@ -103,16 +103,6 @@
             android:visibility="gone"
             android:stretchMode="columnWidth"/>
 
-        <Button
-            android:id="@+id/btn_sort"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/sort"
-            android:textColor="@color/white"
-            android:textSize="30sp"
-            android:background="@drawable/btn_bg_rounded"
-            android:layout_marginStart="12dp"
-            android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout

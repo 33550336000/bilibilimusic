@@ -649,7 +649,7 @@ class MusicPlayerService : Service(),
         savePlayState()
 
         session.currentBean?.let { bean ->
-            updateBiliCacheForQualityIfNeeded(bean)
+            resolver.refreshCacheQuality(bean)
             val durationSec = (resolveDurationMs() / 1000L).toInt()
             bean.bvid?.takeIf { it.isNotEmpty() }?.let { bvid ->
                 lyrics.load(bean, bvid, durationSec)
@@ -1031,10 +1031,6 @@ class MusicPlayerService : Service(),
         val downloadedPath = bean.localPath
         if (bean.isDownloaded && downloadedPath != null && File(downloadedPath).exists()) return
         resolver.reloadWithNewQuality(bean, holder.positionMs().toInt(), holder.playing())
-    }
-
-    private fun updateBiliCacheForQualityIfNeeded(bean: MusicBean) {
-        resolver.refreshCacheQuality(bean)
     }
 
     /**

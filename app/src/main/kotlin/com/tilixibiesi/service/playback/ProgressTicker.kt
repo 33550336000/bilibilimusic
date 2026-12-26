@@ -82,9 +82,6 @@ class ProgressTicker(
     private var statsTrack: String? = null
     private var lastStatsPositionMs = 0L
 
-    val isRunning: Boolean
-        get() = runnable != null
-
     fun start() {
         stop()
         var tickPhase = SystemClock.uptimeMillis()

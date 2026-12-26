@@ -183,7 +183,6 @@
     <string name="playlist">歌单</string>
     <string name="add_playlist">添加歌单</string>
     <string name="add_to_playlist">添加到歌单</string>
-    <string name="sub_playlist">子歌单</string>
     <string name="search_in_playlist">搜索歌单内歌曲</string>
     <string name="search_song_hint">搜索歌曲</string>
     <string name="block_songs_title">要禁止哪些指定的歌曲？</string>
@@ -209,7 +208,6 @@
     <string name="delete_history_title">删除历史</string>
     <string name="delete_history_message">确定要移除《%1$s》吗？</string>
     <string name="searching">正在搜索中，请稍后…</string>
-    <string name="sort">排序</string>
     <string name="default_time_range">00:00 / 00:00</string>
 
     <string name="mode_sequence">顺序播放</string>

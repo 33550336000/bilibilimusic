@@ -140,7 +140,7 @@ class PlaybackSession {
      * - [resetForNextTrack]：主动跳到一首**新**曲目。
      *
      * "重试当前曲目"这条路径不经过 [resetForNextTrack]，所以计数会正常累加到上限。
-     * 终止性由 [failedInStreak] + [streakFailureCount] 兜底，见这二者的注释。
+     * 终止性由 [failedInStreak] 与 [noteStreakFailure] 返回的连续失败计数兜底。
      */
     var errorCount: Int = 0
 
@@ -155,8 +155,6 @@ class PlaybackSession {
 
     /** 连续放弃的曲目数（跨曲目累计）。收藏上千条时靠它兜底，不指望"全部标记完"才停。 */
     private var streakFailures: Int = 0
-
-    fun streakFailureCount(): Int = streakFailures
 
     /** 当前曲目是否处于暂停态（含被焦点打断的暂停）。 */
     var isPaused: Boolean = false

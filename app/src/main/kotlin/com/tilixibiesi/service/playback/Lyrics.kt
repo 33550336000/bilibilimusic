@@ -9,7 +9,6 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.util.AppExecutors
-import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 
 import android.content.Context
@@ -34,10 +33,6 @@ class Lyrics(
     private val onLyricReady: () -> Unit
 ) {
 
-    private companion object {
-        const val TAG = "Lyrics"
-    }
-
     private var current: BiliLyric? = null
 
     /** 正在加载哪首歌的歌词；用于丢弃过期结果。 */
@@ -45,9 +40,6 @@ class Lyrics(
 
     /** 已经加载完（含"确认没有歌词"）的 bvid，避免重复请求。 */
     private var finishedBvid: String? = null
-
-    /** 当前歌词；无歌词时为 null。 */
-    fun current(): BiliLyric? = current
 
     /**
      * 按播放进度取当前应显示的那一行。

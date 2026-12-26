@@ -15,19 +15,36 @@ import android.widget.TextView
 
 import java.util.Locale
 
-internal fun SettingsPage.applySettingsToUI() {
+/**
+ * 按当前偏好统一刷新设置页上所有「显示状态由偏好决定」的控件。
+ *
+ * 这是设置页控件文案的唯一刷新入口：
+ * - 二态开关（自动加载默认设置、底部导航、液态玻璃总开关/卡片、主页加入/删除按钮、
+ *   今日时长）由 [setupToggleButton] 注册到 [SettingsPage.toggleRefreshers] 的闭包刷新；
+ * - 其余非开关项（音量键、搜索模式与调整搜索按钮可见性、播放模式、应用方向、
+ *   玻璃刷新率、播放音质、自动缓存）在这里按偏好直接刷新。
+ *
+ * 所有查询都走可空 `findViewById`：`MoreSettingsPage` 继承 [SettingsPage] 但布局里没有
+ * 这些设置页专属控件，不能用会抛异常的 [SettingsPage.view] 强取。
+ */
+internal fun SettingsPage.refreshSettingsControls() {
+    // 二态开关：setupToggleButton 绑定时注册的 refreshLabel 闭包
+    toggleRefreshers.forEach { it() }
+
     findViewById<Button>(R.id.btn_volume_key_switch)?.text =
         if (SpUtils.getVolumeKeySwitch(this))
             LanguageUtils.getString(this, R.string.btn_volume_key_switch_on)
         else
             LanguageUtils.getString(this, R.string.btn_volume_key_switch_off)
+
+    val searchMode = SpUtils.getSearchMode(this)
     findViewById<Button>(R.id.btn_toggle_search_mode)?.text =
-        if (SpUtils.getSearchMode(this))
+        if (searchMode)
             LanguageUtils.getString(this, R.string.btn_toggle_search_page)
         else
             LanguageUtils.getString(this, R.string.btn_toggle_search_button)
     findViewById<Button>(R.id.btn_adjust_search_button)?.visibility =
-        if (SpUtils.getSearchMode(this)) View.GONE else View.VISIBLE
+        if (searchMode) View.GONE else View.VISIBLE
 
     val modeText = when (SpUtils.getAudioFocusMode(this)) {
         SpUtils.AUDIO_FOCUS_CALL_LEVEL ->
@@ -41,10 +58,23 @@ internal fun SettingsPage.applySettingsToUI() {
     findViewById<Button>(R.id.btn_switch_play_mode)?.text =
         LanguageUtils.getString(this, R.string.btn_play_mode_format, modeText)
 
-    updateBottomNavButtonText()
+    // 应用方向按钮没有「当前方向」动态文案，只有静态标题；这里统一重设，
+    // 保证首屏/重刷与语言包覆盖结果一致。
+    findViewById<Button>(R.id.btn_app_orientation)?.text =
+        LanguageUtils.getString(this, R.string.btn_app_orientation)
+
+    refreshGlassFpsLabel()
+
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }
+    // 自动缓存按钮在 MoreSettingsPage 布局里；设置页布局没有该 id，这里是空操作，
+    // 更多设置页继承刷新时则能顺带刷新它（applyMoreSettingsToUI 仍会自己刷新）。
+    updateAutoCacheButtonText()
+}
+
+internal fun SettingsPage.applySettingsToUI() {
+    refreshSettingsControls()
     // 控件文字/可见性刷新后主动通知玻璃重新采样
     LiquidGlassLayout.notifyContentChanged()
 }
@@ -125,22 +155,6 @@ internal fun SettingsPage.applyDialogStyleFromSettings() {
     findViewById<SeekBar>(R.id.sb_dialog_alpha)?.progress = dialogAlpha
     findViewById<TextView>(R.id.tv_dialog_alpha_preview)?.text =
         LanguageUtils.getString(this, R.string.current_alpha, dialogAlpha)
-}
-
-internal fun SettingsPage.updateBottomNavButtonText() {
-    findViewById<Button>(R.id.btn_bottom_nav)?.text =
-        if (SpUtils.getBottomNavEnabled(this))
-            LanguageUtils.getString(this, R.string.btn_bottom_nav_on)
-        else
-            LanguageUtils.getString(this, R.string.btn_bottom_nav_off)
-}
-
-internal fun SettingsPage.updateLiquidGlassButtonText() {
-    findViewById<Button>(R.id.btn_liquid_glass)?.text = LanguageUtils.getString(
-        this,
-        if (SpUtils.getLiquidGlassEnabled(this)) R.string.btn_liquid_glass_on
-        else R.string.btn_liquid_glass_off
-    )
 }
 
 internal fun SettingsPage.updateAutoCacheButtonText() {

@@ -21,7 +21,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
@@ -296,15 +295,18 @@ internal fun SettingsPage.restoreDefaultSettings() {
             .setTitle(LanguageUtils.getString(page, R.string.btn_restore_default))
             .setMessage(LanguageUtils.getString(page, R.string.dialog_msg_restore_default))
             .setPositiveButton(LanguageUtils.getString(page, R.string.btn_ok)) { _, _ ->
-                val defaultBg = SpUtils.getDefaultBackgroundPath(page)
+                // clearAll 内部已经保留三条默认背景路径（单张 / 竖屏 / 横屏），
+                // 这里不再重复读取与回写。
                 SpUtils.clearAll(page)
-                if (defaultBg.isNotEmpty()) SpUtils.saveDefaultBackgroundPath(page, defaultBg)
 
                 SettingsStore.deleteSettingsFile()
 
                 page.resetFontAndBackgroundControls()
                 page.resetDialogStyleControls()
-                page.resetToggleButtonLabels()
+                // 恢复默认后统一重刷所有开关文案与非开关项（音量键、搜索模式、
+                // 播放模式、音质、玻璃刷新率、方向等），不再手写重复文案。
+                page.refreshSettingsControls()
+                MusicPlayerService.refreshAudioQuality(page)
 
                 page.applyBackground()
                 LiquidGlassLayout.notifyContentChanged()
@@ -368,52 +370,4 @@ private fun SettingsPage.resetDialogStyleControls() {
     findViewById<SeekBar>(R.id.sb_dialog_alpha)?.progress = 100
     findViewById<TextView>(R.id.tv_dialog_alpha_preview)?.text =
         LanguageUtils.getString(this, R.string.current_alpha, 100)
-}
-
-private fun SettingsPage.resetToggleButtonLabels() {
-    findViewById<Button>(R.id.btn_volume_key_switch)?.text =
-        LanguageUtils.getString(this, R.string.btn_volume_key_switch_off)
-    findViewById<Button>(R.id.btn_toggle_search_mode)?.text =
-        LanguageUtils.getString(this, R.string.btn_toggle_search_page)
-    findViewById<Button>(R.id.btn_switch_play_mode)?.text =
-        LanguageUtils.getString(
-            this,
-            R.string.btn_play_mode_format,
-            LanguageUtils.getString(this, R.string.play_mode_exclusive_strong)
-        )
-    findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
-        refreshBiliAudioQualityLabel(it)
-    }
-    MusicPlayerService.refreshAudioQuality(this)
-
-    updateBottomNavButtonText()
-    updateLiquidGlassButtonText()
-    updateAutoCacheButtonText()
-    updateToggleStyleLabels()
-}
-
-private fun SettingsPage.updateToggleStyleLabels() {
-    refreshToggleLabel(
-        R.id.btn_liquid_glass_cards,
-        R.string.btn_liquid_glass_cards_on,
-        R.string.btn_liquid_glass_cards_off,
-        SpUtils.getLiquidGlassCardsEnabled(this)
-    )
-    refreshToggleLabel(
-        R.id.btn_main_add_button,
-        R.string.btn_main_add_button_on,
-        R.string.btn_main_add_button_off,
-        SpUtils.isMainAddButtonVisible(this)
-    )
-    refreshToggleLabel(
-        R.id.btn_main_delete_button,
-        R.string.btn_main_delete_button_on,
-        R.string.btn_main_delete_button_off,
-        SpUtils.isMainDeleteButtonVisible(this)
-    )
-}
-
-private fun SettingsPage.refreshToggleLabel(buttonId: Int, onRes: Int, offRes: Int, enabled: Boolean) {
-    findViewById<Button>(buttonId)?.text =
-        LanguageUtils.getString(this, if (enabled) onRes else offRes)
 }

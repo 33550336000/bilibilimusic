@@ -432,17 +432,6 @@
 
     <issue
         id="SyntheticAccessor"
-        message="Access to `private` method `setQueueIndex` of class `Companion` requires synthetic accessor"
-        errorLine1="        setQueueIndex(index)"
-        errorLine2="        ~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/service/playback/PlayQueue.kt"
-            line="447"
-            column="9"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
         message="Access to `private` method `scheduleAt` of class `PlayTimer` requires synthetic accessor"
         errorLine1="                scheduleAt(endElapsedMs)"
         errorLine2="                ~~~~~~~~~~">
@@ -993,17 +982,6 @@
 
     <issue
         id="SyntheticAccessor"
-        message="Access to `private` method `isProgressEnabled` of class `VideoPlaybackService` requires synthetic accessor"
-        errorLine1="                if (isProgressEnabled()) {"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="385"
-            column="21"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
         message="Access to `private` method `updateSession` of class `VideoPlaybackService` requires synthetic accessor"
         errorLine1="                    updateSession(currentTitle, currentSubtitle, playing, pos, dur)"
         errorLine2="                    ~~~~~~~~~~~~~">
@@ -1043,149 +1021,6 @@
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
             line="395"
-            column="21"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.activity_main_root` appears to be unused"
-        errorLine1="        android:id=&quot;@+id/activity_main_root&quot;"
-        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_main.xml"
-            line="7"
-            column="9"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.me_root` appears to be unused"
-        errorLine1="    android:id=&quot;@+id/me_root&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_me.xml"
-            line="3"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.playlist_root` appears to be unused"
-        errorLine1="    android:id=&quot;@+id/playlist_root&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_playlist.xml"
-            line="8"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.detail_root` appears to be unused"
-        errorLine1="            android:id=&quot;@+id/detail_root&quot;"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_playlist_detail.xml"
-            line="19"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.tv_sub_playlist_title` appears to be unused"
-        errorLine1="                android:id=&quot;@+id/tv_sub_playlist_title&quot;/>"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_playlist_detail.xml"
-            line="47"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.hsv_sub_playlists` appears to be unused"
-        errorLine1="                android:id=&quot;@+id/hsv_sub_playlists&quot;"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_playlist_detail.xml"
-            line="50"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.ll_sub_playlists` appears to be unused"
-        errorLine1="                    android:id=&quot;@+id/ll_sub_playlists&quot;"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_playlist_detail.xml"
-            line="60"
-            column="21"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.select_root` appears to be unused"
-        errorLine1="    android:id=&quot;@+id/select_root&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_select_music.xml"
-            line="9"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.tv_loading_text` appears to be unused"
-        errorLine1="        android:id=&quot;@+id/tv_loading_text&quot;"
-        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/footer_loading.xml"
-            line="16"
-            column="9"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.layout_text` appears to be unused"
-        errorLine1="        android:id=&quot;@+id/layout_text&quot;"
-        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/item_music.xml"
-            line="24"
-            column="9"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.np_root` appears to be unused"
-        errorLine1="    android:id=&quot;@+id/np_root&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="5"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.np_topbar` appears to be unused"
-        errorLine1="            android:id=&quot;@+id/np_topbar&quot;"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="19"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="UnusedIds"
-        message="The resource `R.id.np_times` appears to be unused"
-        errorLine1="                    android:id=&quot;@+id/np_times&quot;"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="129"
             column="21"/>
     </issue>
 

@@ -21,7 +21,7 @@ import com.tilixibiesi.util.AppLog
  * 崩溃点和调用点之间隔着一整个播放状态机，散落在二十多个调用点上逐个补判断既容易漏，
  * 也没法验证，所以把"什么时候允许碰 [MediaPlayer]"收拢到这一个类：
  *
- * * 对外只给两个状态位 [isPrepared] / [isCreated] 和一组安全访问器；
+ * * 对外只给状态位 [isPrepared] 和一组安全访问器；
  * * 访问器在"未就绪"时直接返回默认值，**根本不进入** [MediaPlayer]；
  * * 所有对 [MediaPlayer] 的调用都跑在 `runCatching` 里——即使守卫判断与真实状态之间
  *   还有窗口期（prepare 失败、音频路由被系统抢占、设备被拔），最坏也只是留一行日志，
@@ -172,10 +172,6 @@ class MediaPlayerHolder(
     @Volatile
     var isPrepared: Boolean = false
         private set
-
-    /** 是否持有一个播放器实例（不代表可用，可用要看 [isPrepared]）。 */
-    val isCreated: Boolean
-        get() = player != null
 
     /**
      * 保证持有一个可用的播放器实例（不保证已 prepare）。
