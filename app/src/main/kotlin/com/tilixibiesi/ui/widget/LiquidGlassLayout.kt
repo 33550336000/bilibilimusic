@@ -168,21 +168,36 @@ class LiquidGlassLayout @JvmOverloads constructor(
         private val mainHandler = Handler(Looper.getMainLooper())
 
         /**
-         * 通知所有在屏玻璃「有东西变了」，但**不直接清采样缓存**。
+         * 离散通知（内容 / 背景变化）：清掉可见玻璃的采样缓存并请求重画。
          *
-         * 真正的重采判据只有一处：[LiquidGlassLayout.preDrawWatcher] 比较
-         * [LiquidGlassLayout.backdropSignature]。通知只负责 invalidate，让下一帧
-         * preDraw 去比对签名：签名确实变了才清缓存重采，没变就复用旧纹理。
-         * 之前通知链路无条件 `invalidateBackdrop()` + `syncPreDrawSignature()`，
-         * 既把签名复用旁路掉（静态壁纸下滑动时封面/列表的高频离散通知让每张玻璃
-         * 每帧全量重采），又要为每张玻璃递归算一次整树签名，是静态退化的根因。
+         * 这是 27221b2 的基线语义：离散事件本身就应该刷新玻璃，哪怕滚动/布局签名
+         * 没变（例如封面异步加载完、按钮状态变化、换图/改透明度）。只失效可见实例，
+         * 避免 HorizontalPager 非当前页、滚出视口或后台 Activity 的卡片做无效软件
+         * 重绘。写回 preDraw 签名避免同一版本被 watcher 再失效一次。
          * companion 内 Runnable 调用，保持 internal 避免 SyntheticAccessor。
          */
         internal fun invalidateLiveInstances() {
             val snapshot = synchronized(liveInstances) { liveInstances.toList() }
             for (glass in snapshot) {
-                // 只对真正在屏幕上的实例请求重画：HorizontalPager 非当前页、滚出
-                // ScrollView 视口的卡片、后台 Activity 里的实例都跳过。
+                if (!glass.isActivelyVisible()) continue
+                val src = glass.backdropSource
+                glass.invalidateBackdrop()
+                glass.invalidate()
+                if (src != null) glass.syncPreDrawSignature(src)
+            }
+        }
+
+        /**
+         * 视频帧通知：只请求重画，不清缓存，由 [LiquidGlassLayout.preDrawWatcher]
+         * 比对含 [videoFrameVersion] 的签名统一驱动重采。
+         *
+         * 视频帧本身已由 [com.tilixibiesi.util.BackgroundVideoView.captureFrame]
+         * 的单一时钟节流，这里不再重复清缓存，否则同一帧会被通知与 watcher 各失效
+         * 一次，重采翻倍。
+         */
+        internal fun wakeLiveInstances() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (glass in snapshot) {
                 if (!glass.isActivelyVisible()) continue
                 glass.invalidate()
             }
@@ -265,7 +280,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
          */
         fun notifyVideoFrameChanged() {
             videoFrameVersion++
-            invalidateLiveInstances()
+            wakeLiveInstances()
         }
 
         /**
@@ -747,6 +762,18 @@ half4 main(float2 fragCoord) {
         return getGlobalVisibleRect(visibleRect)
     }
 
+    /**
+     * 离散通知已经清掉采样缓存后，把 preDraw 签名同步成当前值。
+     *
+     * 仅用于避免同一版本被「通知」与「preDrawWatcher」两条链路各失效一次；
+     * 调用前 [invalidateBackdrop] 已把 lastSignature 清成哨兵，onDraw 仍会重采。
+     * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
+     * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
+     */
+    internal fun syncPreDrawSignature(src: View) {
+        lastPreDrawSignature = backdropSignature(src)
+    }
+
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
     fun refreshContentTint() {
         if (adaptiveContent) {
@@ -834,8 +861,9 @@ half4 main(float2 fragCoord) {
      * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
      * 先执行的那个会把它更新掉，后执行的永远看不到变化。
      *
-     * 这是全局唯一的「签名失效」入口：通知链路（[invalidateLiveInstances]）只
-     * invalidate，由这里统一比对 backdropSignature 并决定是否清缓存。
+     * 视频帧与滚动/布局变化由这里统一比对 backdropSignature 决定是否清缓存；
+     * 离散通知（[invalidateLiveInstances]）则直接清缓存并同步本签名，避免同版本
+     * 被两条链路各失效一次。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
