@@ -9,62 +9,56 @@ object BiliSubtitleHelper {
 
     private const val TIMEOUT_MS = 10_000
 
-    private fun headers(cookie: String): MutableMap<String, String> {
-        val h = mutableMapOf(
-            "Referer" to "https://www.bilibili.com/",
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-        )
-        if (cookie.isNotEmpty()) h["Cookie"] = cookie
-        return h
-    }
+    private fun headers(cookie: String): Map<String, String> = BiliRequestHeaders.apiHeaders(cookie)
 
     fun fetchTracks(bvid: String, cid: Long, cookie: String = ""): List<BiliSubtitleTrack> {
         if (bvid.isEmpty() || cid <= 0L) return emptyList()
-        return try {
-            BiliRateLimit.guard()
-            val json = HttpUtils.get(
-                "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
-                headers(cookie),
-                connectTimeout = TIMEOUT_MS,
-                readTimeout = TIMEOUT_MS
-            )
-            val obj = JSONObject(json)
-            val code = obj.optInt("code")
-            if (code != 0) return emptyList()
+        val outcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.SUBTITLE_TRACKS,
+            url = "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
+            headers = headers(cookie),
+            cookie = cookie,
+            parse = { obj ->
+                val arr = obj.optJSONObject("data")
+                    ?.optJSONObject("subtitle")
+                    ?.optJSONArray("subtitles")
+                    ?: return@request emptyList()
 
-            val arr = obj.optJSONObject("data")
-                ?.optJSONObject("subtitle")
-                ?.optJSONArray("subtitles")
-                ?: return emptyList()
-
-            val out = ArrayList<BiliSubtitleTrack>(arr.length())
-            for (i in 0 until arr.length()) {
-                val s = arr.optJSONObject(i) ?: continue
-                val url = normalizeUrl(s.optString("subtitle_url", ""))
-                if (url.isEmpty()) continue
-                val lan = s.optString("lan", "")
-                if (lan.isEmpty()) continue
-                out.add(
-                    BiliSubtitleTrack(
-                        lan = lan,
-                        lanDoc = s.optString("lan_doc", "").ifEmpty { lan },
-                        subtitleUrl = url,
-                        id = s.optString("id_str", ""),
-                        isAi = s.optInt("ai_type", 0) != 0 || lan.startsWith("ai-")
+                val out = ArrayList<BiliSubtitleTrack>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val url = normalizeUrl(s.optString("subtitle_url", ""))
+                    if (url.isEmpty()) continue
+                    val lan = s.optString("lan", "")
+                    if (lan.isEmpty()) continue
+                    out.add(
+                        BiliSubtitleTrack(
+                            lan = lan,
+                            lanDoc = s.optString("lan_doc", "").ifEmpty { lan },
+                            subtitleUrl = url,
+                            id = s.optString("id_str", ""),
+                            isAi = s.optInt("ai_type", 0) != 0 || lan.startsWith("ai-")
+                        )
                     )
-                )
+                }
+                out
             }
-            out
-        } catch (_: HttpUtils.RateLimitedException) {
-            AppLog.d(TAG, "字幕列表已跳过（限流中）")
-            emptyList()
-        } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
-            AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${e.code}")
-            emptyList()
-        } catch (_: Exception) {
-            AppLog.d(TAG, "解析弹幕字幕失败")
-            emptyList()
+        )
+        return when (outcome) {
+            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<List<BiliSubtitleTrack>>()
+            is BiliJsonApi.Outcome.BusinessError -> emptyList()
+            is BiliJsonApi.Outcome.HttpError -> {
+                AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${outcome.statusCode}")
+                emptyList()
+            }
+            is BiliJsonApi.Outcome.RateLimited -> {
+                AppLog.d(TAG, "字幕列表已跳过（限流中）")
+                emptyList()
+            }
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(TAG, "解析弹幕字幕失败")
+                emptyList()
+            }
         }
     }
 

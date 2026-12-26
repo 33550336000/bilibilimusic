@@ -2,7 +2,6 @@ package com.tilixibiesi.bili
 
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
-import org.json.JSONObject
 
 object BiliLyricHelper {
     private const val TAG = "BiliLyricHelper"
@@ -14,13 +13,10 @@ object BiliLyricHelper {
 
     private const val TAIL_HOLD_SEC = 6f
 
-    private val baseHeaders: Map<String, String> = mapOf(
-        "Referer" to "https://www.bilibili.com/",
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    )
+    private val baseHeaders: Map<String, String> = BiliRequestHeaders.apiHeaders()
 
     private fun headersWithCookie(cookie: String): Map<String, String> =
-        if (cookie.isEmpty()) baseHeaders else baseHeaders + ("Cookie" to cookie)
+        BiliRequestHeaders.apiHeaders(cookie)
 
     private const val CACHE_CAPACITY = 24
     private val cache = object : LinkedHashMap<String, BiliLyric?>(CACHE_CAPACITY, 0.75f, true) {
@@ -73,56 +69,67 @@ object BiliLyricHelper {
         }
     }
 
-    private fun fetchFromMusicLibrary(bvid: String, cid: Long, durationSec: Int, cookie: String): BiliLyric? {
-        val musicId = try {
-            BiliRateLimit.guard()
-            val json = HttpUtils.get(
-                "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
-                headersWithCookie(cookie),
-                connectTimeout = TIMEOUT_MS,
-                readTimeout = TIMEOUT_MS
-            )
-            val obj = JSONObject(json)
-            val code = obj.optInt("code")
-            if (code != 0) return null
-            obj.optJSONObject("data")
-                ?.optJSONObject("bgm_info")
-                ?.optString("music_id", "")
-                ?.takeIf { it.isNotEmpty() }
-        } catch (_: HttpUtils.RateLimitedException) {
-            AppLog.d(TAG, "歌词查询已跳过（限流中）")
-            return null
-        } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
-            AppLog.d(TAG, "请求歌词 music_id 失败: HTTP ${e.code}")
-            null
-        } catch (_: Exception) {
-            AppLog.d(TAG, "请求歌词 music_id 失败")
-            null
-        } ?: return null
+    /** 仅记 HTTP 失败日志；风控记账已由 [BiliJsonApi] 按策略完成。 */
+    private fun logHttpFailure(name: String, e: BiliJsonApi.Outcome.HttpError) {
+        AppLog.d(TAG, "$name 失败: HTTP ${e.statusCode}")
+    }
 
-        val lyricUrl = try {
-            BiliRateLimit.guard()
-            val json = HttpUtils.get(
-                "https://api.bilibili.com/x/copyright-music-publicity/bgm/detail?music_id=$musicId",
-                baseHeaders,
-                connectTimeout = TIMEOUT_MS,
-                readTimeout = TIMEOUT_MS
-            )
-            val obj = JSONObject(json)
-            val code = obj.optInt("code")
-            if (code != 0) return null
-            obj.optJSONObject("data")
-                ?.optString("mv_lyric", "")
-                ?.takeIf { it.isNotEmpty() }
-        } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
-            AppLog.d(TAG, "请求 mv_lyric 失败: HTTP ${e.code}")
-            null
-        } catch (_: Exception) {
-            AppLog.d(TAG, "请求 mv_lyric 失败")
-            null
-        } ?: return null
+    private fun fetchFromMusicLibrary(bvid: String, cid: Long, durationSec: Int, cookie: String): BiliLyric? {
+        val musicIdOutcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.LYRIC_MUSIC_ID,
+            url = "https://api.bilibili.com/x/player/wbi/v2?bvid=$bvid&cid=$cid",
+            headers = headersWithCookie(cookie),
+            cookie = cookie,
+            parse = { obj ->
+                obj.optJSONObject("data")
+                    ?.optJSONObject("bgm_info")
+                    ?.optString("music_id", "")
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        )
+        val musicId: String = when (musicIdOutcome) {
+            is BiliJsonApi.Outcome.Ok ->
+                musicIdOutcome.valueAs<String?>() ?: return null
+            is BiliJsonApi.Outcome.BusinessError -> return null
+            is BiliJsonApi.Outcome.HttpError -> {
+                logHttpFailure("请求歌词 music_id", musicIdOutcome)
+                return null
+            }
+            is BiliJsonApi.Outcome.RateLimited -> {
+                AppLog.d(TAG, "歌词查询已跳过（限流中）")
+                return null
+            }
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(TAG, "请求歌词 music_id 失败")
+                return null
+            }
+        }
+
+        val lyricUrlOutcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.LYRIC_MV,
+            url = "https://api.bilibili.com/x/copyright-music-publicity/bgm/detail?music_id=$musicId",
+            headers = baseHeaders,
+            cookie = cookie,
+            parse = { obj ->
+                obj.optJSONObject("data")
+                    ?.optString("mv_lyric", "")
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        )
+        val lyricUrl: String = when (lyricUrlOutcome) {
+            is BiliJsonApi.Outcome.Ok ->
+                lyricUrlOutcome.valueAs<String?>() ?: return null
+            is BiliJsonApi.Outcome.BusinessError -> return null
+            is BiliJsonApi.Outcome.HttpError -> {
+                logHttpFailure("请求 mv_lyric", lyricUrlOutcome)
+                return null
+            }
+            is BiliJsonApi.Outcome.RateLimited,
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(TAG, "请求 mv_lyric 失败")
+                return null
+            }
+        }
 
         val lrc = try {
             val bytes = HttpUtils.getBytes(

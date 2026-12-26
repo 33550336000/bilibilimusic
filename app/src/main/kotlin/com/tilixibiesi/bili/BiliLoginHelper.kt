@@ -274,22 +274,10 @@ object BiliLoginHelper {
             CookieManager.getInstance().getCookie(COOKIE_QUERY_URL) ?: ""
         }.getOrDefault("")
         if (raw.isEmpty()) return ""
-        val sessdata = extractValue(raw, "SESSDATA")
-        val biliJct = extractValue(raw, "bili_jct")
-        if (sessdata.isNullOrEmpty() || biliJct.isNullOrEmpty()) return ""
-        return buildString {
-            append("SESSDATA=").append(sessdata)
-            append("; bili_jct=").append(biliJct)
-            append("; DedeUserID=").append(extractValue(raw, "DedeUserID") ?: "")
-            append("; DedeUserID__ckMd5=").append(extractValue(raw, "DedeUserID__ckMd5") ?: "")
-            append("; sid=").append(extractValue(raw, "sid") ?: "")
-        }
+        return BiliCookieCodec.loginCookie(raw) ?: ""
     }
 
     fun navCode(cookie: String): Int = BiliAuthApi.navCode(cookie)
-
-    private fun extractValue(cookieString: String, key: String): String? =
-        Regex("$key=([^;]*)").find(cookieString)?.groupValues?.get(1)?.trim()
 
     fun handleBackPressed(): Boolean {
         if (!isShowing) return false

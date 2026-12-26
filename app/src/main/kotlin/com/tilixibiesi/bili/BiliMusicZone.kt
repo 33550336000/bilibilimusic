@@ -3,7 +3,6 @@ package com.tilixibiesi.bili
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.model.MusicBean
-import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import org.json.JSONArray
@@ -42,7 +41,6 @@ object BiliMusicZone {
 
     private const val PAGE_SIZE = 20
     private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L
-    private const val TIMEOUT_MS = 10_000
 
     private const val PAGES_PER_COMBO = 8
 
@@ -130,7 +128,7 @@ object BiliMusicZone {
 
     fun fetchPage(pageIndex: Int, cookie: String = ""): List<MusicBean> {
         if (pageIndex <= 0 || pageIndex > MAX_PAGES) return emptyList()
-        val headers = if (cookie.isNotEmpty()) mapOf("Cookie" to cookie) else emptyMap()
+        val headers = BiliRequestHeaders.cookieOnly(cookie)
 
         val comboIndex = (pageIndex - 1) / PAGES_PER_COMBO
         val pageInCombo = (pageIndex - 1) % PAGES_PER_COMBO + 1
@@ -149,41 +147,31 @@ object BiliMusicZone {
             if (order.isNotEmpty()) append("&order=").append(order)
         }
 
-        val json = try {
-            BiliRateLimit.guard()
-            HttpUtils.getWithRetry(
-                url,
-                headers = headers,
-                maxRetries = 2,
-                connectTimeout = TIMEOUT_MS,
-                readTimeout = TIMEOUT_MS
-            )
-        } catch (_: HttpUtils.RateLimitedException) {
-            // 限流窗口内直接放弃本页，不再打请求；调用方按空页处理并停止翻页
-            return emptyList()
-        } catch (e: HttpUtils.HttpStatusException) {
-            AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${e.code}")
-            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
-            return emptyList()
-        } catch (e: Exception) {
-            AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${e.message}")
-            return emptyList()
-        }
-
-        return try {
-            val obj = JSONObject(json)
-            val code = obj.optInt("code", -1)
-            if (code != 0) {
-                BiliRateLimit.noteBusinessCode(code)
+        val outcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.MUSIC_ZONE,
+            url = url,
+            headers = headers,
+            cookie = cookie,
+            parse = { obj -> parseResults(obj.optJSONObject("data")?.optJSONArray("result")) }
+        )
+        return when (outcome) {
+            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<List<MusicBean>>()
+            is BiliJsonApi.Outcome.BusinessError -> emptyList()
+            is BiliJsonApi.Outcome.HttpError -> {
+                AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${outcome.statusCode}")
                 emptyList()
-            } else {
-
-                BiliRateLimit.markOk()
-                parseResults(obj.optJSONObject("data")?.optJSONArray("result"))
             }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "解析「$keyword/$order」第 $pageInCombo 页失败: ${e.message}")
-            emptyList()
+            is BiliJsonApi.Outcome.RateLimited -> {
+                // 限流窗口内直接放弃本页，不再打请求；调用方按空页处理并停止翻页
+                emptyList()
+            }
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(
+                    TAG,
+                    "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${outcome.cause?.message}"
+                )
+                emptyList()
+            }
         }
     }
 

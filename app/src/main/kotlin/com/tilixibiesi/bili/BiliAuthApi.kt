@@ -1,6 +1,5 @@
 package com.tilixibiesi.bili
 
-import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
 
 /**
@@ -36,8 +35,6 @@ object BiliAuthApi {
         val isOk: Boolean get() = code == CODE_OK && !uname.isNullOrEmpty()
     }
 
-    private const val TIMEOUT_MS = 8_000
-
     /**
      * 这个返回码是否属于"**换匿名身份可能就好了**"的失败。
      *
@@ -59,45 +56,47 @@ object BiliAuthApi {
     /**
      * 查询当前 Cookie 对应的账号。
      *
-     * 限流窗口内直接返回 [CODE_RATE_LIMITED]，不发请求（[BiliRateLimit.guard]）。
-     * 收到 412/403 时顺手记账，这样界面上"限流中"的状态和真实请求行为一致。
+     * 限流窗口内直接返回 [CODE_RATE_LIMITED]，不发请求（[BiliRateLimit.guard]）；
+     * 收到 412 / HTML 风控页时按 NAV 策略记账（`wasCookieSent = true`）并返回
+     * [CODE_RATE_LIMITED]，403/5xx 等其它 HTTP 失败返回 [CODE_NETWORK_ERROR]。
      */
     fun nav(cookie: String): NavResult {
         if (cookie.isEmpty()) return NavResult(CODE_NOT_LOGIN, null, null, 0L)
-        try {
-            BiliRateLimit.guard()
-        } catch (_: HttpUtils.RateLimitedException) {
-            return NavResult(CODE_RATE_LIMITED, null, null, 0L)
-        }
-        return try {
-            val json = HttpUtils.get(
-                NAV_API,
-                headers = mapOf("Cookie" to cookie),
-                connectTimeout = TIMEOUT_MS,
-                readTimeout = TIMEOUT_MS
-            )
-            val obj = org.json.JSONObject(json)
-            val code = obj.optInt("code", CODE_NETWORK_ERROR)
-            BiliRateLimit.noteBusinessCode(code)
-            val data = obj.optJSONObject("data")
-            NavResult(
-                code = code,
-                uname = data?.optString("uname", "")?.takeIf { it.isNotEmpty() },
-                face = data?.optString("face", "")?.takeIf { it.isNotEmpty() },
-                mid = data?.optLong("mid", 0L) ?: 0L
-            )
-        } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) {
-                // nav 一定带着 Cookie（空 Cookie 在上面就提前返回了），所以这里是
-                // 明确的"带 Cookie 被拒"⇒ 先降级匿名，而不是锁全局闸门。
-                BiliRateLimit.noteHttpRateLimit(wasCookieSent = true)
-                return NavResult(CODE_RATE_LIMITED, null, null, 0L)
+        val outcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.NAV,
+            url = NAV_API,
+            headers = BiliRequestHeaders.cookieOnly(cookie),
+            cookie = cookie,
+            parse = { obj ->
+                val code = BiliJsonApi.readBusinessCode(obj, BiliJsonApi.Policies.NAV.defaultCode)
+                val data = obj.optJSONObject("data")
+                NavResult(
+                    code = code,
+                    uname = data?.optString("uname", "")?.takeIf { it.isNotEmpty() },
+                    face = data?.optString("face", "")?.takeIf { it.isNotEmpty() },
+                    mid = data?.optLong("mid", 0L) ?: 0L
+                )
             }
-            AppLog.d(TAG, "查询账号态失败: HTTP ${e.code}")
-            NavResult(CODE_NETWORK_ERROR, null, null, 0L)
-        } catch (e: Exception) {
-            AppLog.d(TAG, "查询账号态失败: ${e.message}")
-            NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+        )
+        return when (outcome) {
+            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<NavResult>()
+            is BiliJsonApi.Outcome.RateLimited -> NavResult(CODE_RATE_LIMITED, null, null, 0L)
+            is BiliJsonApi.Outcome.HttpError ->
+                if (outcome.isRateLimited) {
+                    // nav 一定带着 Cookie（空 Cookie 在上面就提前返回了），所以这里是
+                    // 明确的"带 Cookie 被拒"⇒ 先降级匿名，而不是锁全局闸门。
+                    // noteHttpRateLimit(wasCookieSent = true) 已由 BiliJsonApi 按 NAV 策略调用。
+                    NavResult(CODE_RATE_LIMITED, null, null, 0L)
+                } else {
+                    AppLog.d(TAG, "查询账号态失败: HTTP ${outcome.statusCode}")
+                    NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+                }
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(TAG, "查询账号态失败: ${outcome.cause?.message}")
+                NavResult(CODE_NETWORK_ERROR, null, null, 0L)
+            }
+            // NAV 策略 parseOnBusinessError=true，非 0 业务码会走 Ok 分支返回原始 code。
+            is BiliJsonApi.Outcome.BusinessError -> NavResult(CODE_NETWORK_ERROR, null, null, 0L)
         }
     }
 

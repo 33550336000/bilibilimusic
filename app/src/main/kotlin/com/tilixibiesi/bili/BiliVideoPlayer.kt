@@ -4,7 +4,6 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.VideoProgressStore
 import com.tilixibiesi.model.BiliVideo
-import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.service.VideoPlaybackService
 import com.tilixibiesi.ui.BaseActivity
 import com.tilixibiesi.ui.widget.DanmakuView
@@ -13,7 +12,6 @@ import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.VideoPlaybackController
-import org.json.JSONObject
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -915,40 +913,43 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
      *
      * 之前这里是全项目唯一一处没有 `finally { disconnect() }` 的 `openConnection`，
      * 视频反复重试/切集时会持续泄漏连接，最终表现为 `Too many open files`。
-     * 现在统一走 [HttpUtils]，连接回收与 412 记账都由它负责。
+     * 现在统一走 [BiliJsonApi]（底层 [com.tilixibiesi.network.HttpUtils]），连接回收与 412 记账都由它负责。
      */
     private fun fetchPlayInfo(bvid: String, cookie: String): PlayInfo? {
-        try {
-            val detail = BiliSearchHelper.getVideoDetail(bvid, cookie) ?: return null
-            val cid = detail.cid
-            BiliRateLimit.guard()
-            val apiUrl = "https://api.bilibili.com/x/player/playurl" +
-                "?bvid=$bvid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1"
-            val headers = HashMap<String, String>()
-            if (cookie.isNotEmpty()) headers["Cookie"] = cookie
-            val response = HttpUtils.get(
-                apiUrl,
-                headers,
-                connectTimeout = 8000,
-                readTimeout = 8000
-            )
-            val json = JSONObject(response)
-            if (json.optInt("code") != 0) return null
-            val data = json.optJSONObject("data") ?: return null
-            val durl = data.optJSONArray("durl") ?: return null
-            if (durl.length() <= 0) return null
-            val url = durl.optJSONObject(0)?.optString("url", "").orEmpty()
-            if (url.isEmpty()) return null
-            return PlayInfo(BiliUrls.normalize(url), cid)
-        } catch (_: HttpUtils.RateLimitedException) {
-            AppLog.d(TAG, "解析播放信息已跳过（限流中）")
-        } catch (e: HttpUtils.HttpStatusException) {
-            if (e.isRateLimited) BiliRateLimit.noteHttpRateLimit()
-            AppLog.d(TAG, "解析播放信息失败: HTTP ${e.code}")
-        } catch (e: Exception) {
-            AppLog.d(TAG, "解析播放信息失败: ${e.message}")
+        val detail = BiliSearchHelper.getVideoDetail(bvid, cookie) ?: return null
+        val cid = detail.cid
+        val apiUrl = "https://api.bilibili.com/x/player/playurl" +
+            "?bvid=$bvid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1"
+        val outcome = BiliJsonApi.request(
+            policy = BiliJsonApi.Policies.VIDEO_PLAY_INFO,
+            url = apiUrl,
+            headers = BiliRequestHeaders.cookieOnly(cookie),
+            cookie = cookie,
+            parse = { json ->
+                val data = json.optJSONObject("data") ?: return@request null
+                val durl = data.optJSONArray("durl") ?: return@request null
+                if (durl.length() <= 0) return@request null
+                val url = durl.optJSONObject(0)?.optString("url", "").orEmpty()
+                if (url.isEmpty()) return@request null
+                PlayInfo(BiliUrls.normalize(url), cid)
+            }
+        )
+        return when (outcome) {
+            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<PlayInfo?>()
+            is BiliJsonApi.Outcome.BusinessError -> null
+            is BiliJsonApi.Outcome.HttpError -> {
+                AppLog.d(TAG, "解析播放信息失败: HTTP ${outcome.statusCode}")
+                null
+            }
+            is BiliJsonApi.Outcome.RateLimited -> {
+                AppLog.d(TAG, "解析播放信息已跳过（限流中）")
+                null
+            }
+            is BiliJsonApi.Outcome.Failed -> {
+                AppLog.d(TAG, "解析播放信息失败: ${outcome.cause?.message}")
+                null
+            }
         }
-        return null
     }
     private fun prepareMediaPlayer(url: String, actualStartPos: Int, thisRequestId: Int) {
         mediaPlayer = MediaPlayer().apply {

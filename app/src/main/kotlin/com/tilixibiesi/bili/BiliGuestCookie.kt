@@ -94,6 +94,6 @@ object BiliGuestCookie {
         val b3 = data.optString("b_3", "").trim()
         val b4 = data.optString("b_4", "").trim()
         if (b3.isEmpty() || b4.isEmpty()) return null
-        return "buvid3=$b3; buvid4=$b4"
+        return BiliCookieCodec.guestCookie(b3, b4)
     }
 }
