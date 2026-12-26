@@ -161,6 +161,16 @@ class LiquidGlassLayout @JvmOverloads constructor(
         @Volatile
         internal var videoFrameVersion = 0
 
+        /**
+         * 当前是否存在已挂载的视频背景层。
+         *
+         * 由 [com.tilixibiesi.util.BackgroundVideoView] 挂载/卸载时维护。
+         * 视频背景每帧有 [videoFrameVersion] 心跳驱动重采；静态图片背景没有，
+         * 必须靠 preDrawWatcher 每帧无条件清缓存才能保证滚动同步。
+         */
+        @Volatile
+        internal var videoBackgroundActive = false
+
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
         )
@@ -861,22 +871,32 @@ half4 main(float2 fragCoord) {
      * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
      * 先执行的那个会把它更新掉，后执行的永远看不到变化。
      *
-     * 视频帧与滚动/布局变化由这里统一比对 backdropSignature 决定是否清缓存；
-     * 离散通知（[invalidateLiveInstances]）则直接清缓存并同步本签名，避免同版本
-     * 被两条链路各失效一次。
+     * 静态图片背景没有每帧心跳，滚动/布局变化又未必都能被启发式 [backdropSignature]
+     * 覆盖，签名一旦漏检就会复用旧纹理、玻璃滞后于列表滚动；因此静态下每帧无条件
+     * 清缓存重采（无 getBitmap 读回，成本低于视频每帧重采）。
+     *
+     * 视频背景则由 [videoFrameVersion] 每帧心跳驱动，仍按签名比对，一帧恰好重采一次。
+     * 离散通知（[invalidateLiveInstances]）直接清缓存并同步本签名，避免同版本被
+     * 两条链路各失效一次。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
         if (src != null && isActivelyVisible()) {
-            val sig = backdropSignature(src)
-            if (sig != lastPreDrawSignature) {
-                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+            if (!videoBackgroundActive) {
+                // 静态背景下每帧都按当帧最新滚动位置重采，不依赖签名复用。
                 invalidateBackdrop()
-                lastPreDrawSignature = sig
                 invalidate()
+            } else {
+                val sig = backdropSignature(src)
+                if (sig != lastPreDrawSignature) {
+                    // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                    // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                    // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                    // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+                    invalidateBackdrop()
+                    lastPreDrawSignature = sig
+                    invalidate()
+                }
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页

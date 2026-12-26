@@ -129,6 +129,16 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
         if (surface != null) preparePlayer()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        LiquidGlassLayout.videoBackgroundActive = true
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        LiquidGlassLayout.videoBackgroundActive = false
+    }
+
     /** getBitmap(Bitmap) 要求目标不小于 TextureView 尺寸，这里按 View 实际尺寸建帧。 */
     internal fun ensureFrame(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
