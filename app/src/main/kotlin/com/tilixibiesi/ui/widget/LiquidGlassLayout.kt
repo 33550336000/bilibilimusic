@@ -29,6 +29,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -140,6 +141,15 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
         private const val ADAPT_LOWPASS = 0.35f
         private const val DARK_LUMA_THRESHOLD = 0.48f
+
+        /** 亮度迟滞带：跨过 0.48±0.06 才翻转明暗，避免滑动时文字/图标颜色反复跳变。 */
+        private const val DARK_LUMA_HYSTERESIS = 0.06f
+
+        /** 传给着色器的 uAdapt 量化步长：抑制微小亮度抖动导致的 RenderEffect 频繁重建。 */
+        private const val ADAPT_SHADER_QUANTUM = 0.04f
+
+        /** 滚动活跃窗口：滚动停止后仍逐帧重采一小段时间，覆盖 fling 末帧与惯性尾迹。 */
+        private const val SCROLL_ACTIVE_WINDOW_MS = 120L
 
         private var captureDepth = 0
         // 实例方法（dispatchDraw / 采样）会读写；保持 internal 避免新增 SyntheticAccessor。
@@ -676,6 +686,10 @@ half4 main(float2 fragCoord) {
     private var adaptInitialized = false
     private var lastNotifiedLuma = -1f
     private var lastNotifiedDark: Boolean? = null
+    private var shaderAdapt = Float.NaN
+
+    /** 最近一次视图树滚动事件时间；活跃窗口内按显示帧率逐帧重采，不依赖签名命中。 */
+    private var lastScrollEventMs = 0L
 
     private val rotationMatrix = FloatArray(9)
     private val orientationValues = FloatArray(3)
@@ -685,7 +699,12 @@ half4 main(float2 fragCoord) {
     /** 当前背景平均亮度（0 黑 ~ 1 白），供宿主决定文字/图标颜色。 */
     val backdropLuma: Float get() = adaptLuma
 
-    val isBackdropDark: Boolean get() = adaptLuma < DARK_LUMA_THRESHOLD
+    val isBackdropDark: Boolean
+        get() = adaptLuma < if (lastNotifiedDark == true) {
+            DARK_LUMA_THRESHOLD + DARK_LUMA_HYSTERESIS
+        } else {
+            DARK_LUMA_THRESHOLD - DARK_LUMA_HYSTERESIS
+        }
 
     /** 是否已经真正采到过一帧背景亮度；未采样前调用方应按暗背景兜底。 */
     val hasSampledBackdrop: Boolean get() = adaptInitialized
@@ -842,6 +861,7 @@ half4 main(float2 fragCoord) {
         }
         blurNodeGeneration = -1
         shaderNodeGeneration = -1
+        shaderAdapt = Float.NaN
         shaderNodeW = -1
         shaderNodeH = -1
         shaderNodeBw = -1
@@ -852,17 +872,14 @@ half4 main(float2 fragCoord) {
     }
 
     /**
-     * 绘制前比对采样签名，变化就强制重采。
+     * 绘制前比对采样签名，变化就强制重采；滚动活跃期按显示帧率逐帧兜底。
      *
      * 所有背景（图片 / 视频）都走同一判据 [backdropSignature]，视频帧由
-     * [videoFrameVersion] 参与签名，静态滚动由 [scrollSignatureTree] 覆盖内层
-     * 列表/ScrollView 的滚动量，两者都不依赖固定帧率心跳：屏幕 60/120Hz 滚多少帧，
-     * 玻璃就按当帧位置重采多少次，不会出现「先滞后、再加速追上」的量化阶梯。
-     *
-     * 滚动事件还可能让采样源自身不重画（设置页/我的页的 overlaySource 滚动、
-     * 播放条/底部导航采样源 contentLayer 内层列表滚动），因此同时挂
-     * [scrollChangedWatcher] 主动 invalidate，保证玻璃一定能拿到 onDraw 机会。
-     * 静止时签名不变，不产生任何额外重采（不同于每帧无条件重采）。
+     * [videoFrameVersion] 参与签名。静态滚动由 [scrollSignatureTree] 覆盖内层
+     * 列表/ScrollView 的滚动量，但启发式签名在复杂视图树上仍可能漏检；一旦
+     * [scrollChangedWatcher] 收到视图树滚动事件，就在 [SCROLL_ACTIVE_WINDOW_MS]
+     * 窗口内无条件清缓存并逐帧重采（按显示刷新率，不引入固定 fps 节流），
+     * 避免玻璃停一帧再突然补上。窗口过后恢复签名驱动，静止时不产生常驻重采。
      *
      * 注意**只能有一个 watcher 读写 lastPreDrawSignature**：离散通知
      * （[invalidateLiveInstances]）直接清缓存并同步该签名，避免同版本被
@@ -871,15 +888,23 @@ half4 main(float2 fragCoord) {
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
         if (src != null && isActivelyVisible()) {
-            val sig = backdropSignature(src)
-            if (sig != lastPreDrawSignature) {
-                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+            val scrolling = SystemClock.uptimeMillis() - lastScrollEventMs < SCROLL_ACTIVE_WINDOW_MS
+            if (scrolling) {
+                // 滚动活跃窗口：不靠启发式签名命中，直接按当帧位置逐帧清缓存重采。
                 invalidateBackdrop()
-                lastPreDrawSignature = sig
+                lastPreDrawSignature = Int.MIN_VALUE
                 invalidate()
+            } else {
+                val sig = backdropSignature(src)
+                if (sig != lastPreDrawSignature) {
+                    // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                    // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                    // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
+                    // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
+                    invalidateBackdrop()
+                    lastPreDrawSignature = sig
+                    invalidate()
+                }
             }
         } else {
             // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
@@ -891,14 +916,18 @@ half4 main(float2 fragCoord) {
     }
 
     /**
-     * 视图树内任一 View 滚动时的主动重画请求。
+     * 视图树内任一 View 滚动时的主动重画请求，并开启逐帧重采窗口。
      *
      * Android 会在 View.scrollTo / scrollBy 后派发 OnScrollChangedListener，
-     * 即使采样源自身没重画、preDrawWatcher 也没变化，也能让玻璃获得重采机会。
-     * 只 invalidate、不在此处清缓存，重采判据仍统一交给 [preDrawWatcher]。
+     * 即使采样源自身没重画、preDrawWatcher 的签名没变化，也能让玻璃获得重采机会。
+     * 本回调只标记滚动活跃并 invalidate，清缓存与重采判据仍统一交给
+     * [preDrawWatcher]，避免两条链路对同一帧各失效一次。
      */
     private val scrollChangedWatcher = android.view.ViewTreeObserver.OnScrollChangedListener {
-        if (isActivelyVisible()) invalidate()
+        if (isActivelyVisible()) {
+            lastScrollEventMs = SystemClock.uptimeMillis()
+            invalidate()
+        }
     }
 
     private fun attachWatcher() {
@@ -1035,7 +1064,10 @@ half4 main(float2 fragCoord) {
         s.setFloatUniform("uBevel", bevelPx)
         s.setFloatUniform("uTilt", tiltX, tiltY)
         s.setFloatUniform("uPress", press)
-        s.setFloatUniform("uAdapt", adaptLuma)
+        // 量化 uAdapt：背景明暗小幅抖动不重建 RenderEffect，避免玻璃观感闪烁。
+        val adaptQuantized = (adaptLuma / ADAPT_SHADER_QUANTUM).toInt() * ADAPT_SHADER_QUANTUM
+        s.setFloatUniform("uAdapt", adaptQuantized)
+        shaderAdapt = adaptQuantized
         s.setFloatUniform("uTouch", touchX, touchY)
         s.setFloatUniform("uTouchAmt", touchAmt)
 
@@ -1085,7 +1117,7 @@ half4 main(float2 fragCoord) {
             effectTiltX == tiltX &&
             effectTiltY == tiltY &&
             effectPress == press &&
-            effectAdapt == adaptLuma &&
+            effectAdapt == shaderAdapt &&
             effectTouchX == touchX &&
             effectTouchY == touchY &&
             effectTouchAmt == touchAmt
@@ -1102,7 +1134,7 @@ half4 main(float2 fragCoord) {
         effectTiltX = tiltX
         effectTiltY = tiltY
         effectPress = press
-        effectAdapt = adaptLuma
+        effectAdapt = shaderAdapt
         effectTouchX = touchX
         effectTouchY = touchY
         effectTouchAmt = touchAmt
@@ -1192,7 +1224,7 @@ half4 main(float2 fragCoord) {
     }
 
     private fun updateTintPaints() {
-        val dark = adaptLuma < DARK_LUMA_THRESHOLD
+        val dark = isBackdropDark
         tintPaint.color = if (dark) 0x1FFFFFFF else 0x33FFFFFF
         borderPaint.color = if (dark) 0x40FFFFFF else 0x26000000
         borderPaint.strokeWidth = density
@@ -1327,8 +1359,10 @@ half4 main(float2 fragCoord) {
         } else {
             adaptLuma += (measured - adaptLuma) * ADAPT_LOWPASS
         }
+        // 迟滞判断：只有真正跨过明暗带才更新 isBackdropDark 与内容色，避免滑动时反复翻色。
         val dark = isBackdropDark
-        if (abs(adaptLuma - lastNotifiedLuma) >= 0.04f || lastNotifiedDark != dark) {
+        val flipped = lastNotifiedDark != null && dark != lastNotifiedDark
+        if (flipped || abs(adaptLuma - lastNotifiedLuma) >= 0.12f) {
             lastNotifiedLuma = adaptLuma
             lastNotifiedDark = dark
             post { refreshContentTint() }
