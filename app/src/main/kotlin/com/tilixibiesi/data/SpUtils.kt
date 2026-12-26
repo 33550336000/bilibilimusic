@@ -284,6 +284,7 @@ object SpUtils {
 
     // ---- 折叠分区 / 搜索 ----
 
+    @Suppress("UNCHECKED_CAST")
     fun getCollapsedSections(context: Context): Set<String> =
         readValue(context, SettingsSchema.COLLAPSED_SECTIONS) as Set<String>
     fun setCollapsedSections(context: Context, sections: Set<String>) {

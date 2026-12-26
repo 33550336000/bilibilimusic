@@ -152,14 +152,24 @@ object ViewUtils {
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    ViewUtils.animateScale(v, scaleDown, durationDown)
+                    // 嵌套类不能访问外部 object 的 private 方法（会生成 SyntheticAccessor），
+                    // 这里保持与其它路径相同的动画参数直接发起。
+                    v.animate()
+                        .scaleX(scaleDown)
+                        .scaleY(scaleDown)
+                        .setDuration(durationDown)
+                        .start()
                     v.onTouchEvent(event)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     v.onTouchEvent(event)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    ViewUtils.animateScale(v, 1f, durationUp)
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(durationUp)
+                        .start()
                     v.onTouchEvent(event)
                 }
             }
