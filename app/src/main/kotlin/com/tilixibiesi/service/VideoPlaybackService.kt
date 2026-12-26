@@ -6,12 +6,12 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
+import com.tilixibiesi.util.MediaNotificationBuilder
 import com.tilixibiesi.util.NotificationHelper
 import com.tilixibiesi.util.VideoPlaybackController
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -196,18 +196,11 @@ class VideoPlaybackService : Service() {
         bestEffort {
             val effectiveDuration = durationMs
 
-            if (effectiveDuration > 0 && sessionLastDuration != effectiveDuration) {
-                sessionLastDuration = effectiveDuration
-                session.setMetadata(
-                    MediaMetadata.Builder()
-                        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                        .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                        .putLong(MediaMetadata.METADATA_KEY_DURATION, effectiveDuration)
-                        .build()
-                )
-                sessionLastTitle = title
-                sessionLastSubtitle = subtitle
-            } else if (sessionLastTitle != title || sessionLastSubtitle != subtitle ||
+            // 标题/副标题/时长任一变化才重写 metadata；duration 只有已知(>0)时才写入。
+            // 原先拆成「时长变化」与「标题/副标题变化」两条分支，但两条分支写出的
+            // metadata 完全一致（时长已知时都带 DURATION），合并后快照与
+            // setMetadata 仍同进同出，避免拆分写入漏更新。
+            if (sessionLastTitle != title || sessionLastSubtitle != subtitle ||
                 sessionLastDuration != effectiveDuration
             ) {
                 sessionLastTitle = title
@@ -238,15 +231,44 @@ class VideoPlaybackService : Service() {
 
     private fun videoPositionMs(): Long = VideoPlaybackController.getPosition().toLong()
 
-    private fun contentTextChanged(positionMs: Long, subtitle: String, playing: Boolean): Boolean {
-        return notificationContentText(positionMs, subtitle, playing) != lastContentText
-    }
+    /**
+     * 上一次真正写进通知的渲染结果（标题 + 播放态 + 副标题）。
+     *
+     * 与音乐侧的 `NotificationPresenter.Rendered` 同语义：三者整体比较，任一变化
+     * 才重发通知；[buildNotification] 是唯一写入点，[releaseMediaSession] 清空。
+     */
+    private data class Rendered(
+        val title: String,
+        val playing: Boolean,
+        val content: String
+    )
 
-    private var lastContentText: String? = null
+    private var rendered: Rendered? = null
+
+    /**
+     * 按当前状态计算通知外观是否变化；变化时返回本次应展示的副标题，否则返回 null。
+     *
+     * 与音乐侧 `NotificationPresenter.tick` 同一判据：副标题、标题、播放态三者
+     * 任一变化都算变化（早先只比副标题，切歌后副标题恰好相同时通知会停在上一首）。
+     * 快照 `rendered` 的读取与 `Rendered` 的构造都收在本成员方法里，进度 ticker
+     * 只调用本方法，不直接触碰快照字段，避免在匿名 Runnable 里新增 private 访问
+     * 触发 SyntheticAccessor 告警。
+     *
+     * @return 通知外观变化时返回本次应展示的副标题；无变化返回 null。
+     */
+    private fun contentTextChanged(
+        title: String,
+        positionMs: Long,
+        subtitle: String,
+        playing: Boolean
+    ): String? {
+        val next = Rendered(title, playing, notificationContentText(positionMs, subtitle, playing))
+        return if (next == rendered) null else next.content
+    }
 
     private fun releaseMediaSession() {
         stopProgressTicker()
-        lastContentText = null
+        rendered = null
         mediaSession?.let { session ->
             runCatching {
                 session.isActive = false
@@ -379,8 +401,11 @@ class VideoPlaybackService : Service() {
                 val dur = VideoPlaybackController.getDuration().toLong()
                 updateSession(currentTitle, currentSubtitle, playing, pos, dur)
                 if (playing) {
-                    if (contentTextChanged(pos, currentSubtitle, playing)) {
-                        pushNotification(currentTitle, currentSubtitle, playing)
+                    // 只在通知外观真变化时重发：副标题与快照一致就跳过本轮。
+                    // 标题/播放态与副标题一并在 contentTextChanged 里参与比较。
+                    val nextContent = contentTextChanged(currentTitle, pos, currentSubtitle, playing)
+                    if (nextContent != null) {
+                        pushNotification(currentTitle, currentSubtitle, playing, nextContent)
                     }
                     mainHandler.postDelayed(this, PROGRESS_TICK_MS)
                 } else {
@@ -399,11 +424,16 @@ class VideoPlaybackService : Service() {
 
     private var progressTicker: Runnable? = null
 
-    private fun pushNotification(title: String, subtitle: String, playing: Boolean) {
+    private fun pushNotification(
+        title: String,
+        subtitle: String,
+        playing: Boolean,
+        content: String = notificationContentText(videoPositionMs(), subtitle, playing)
+    ) {
         ensureMediaSession()
         bestEffort {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(NOTIFICATION_ID, buildNotification(title, subtitle, playing))
+                .notify(NOTIFICATION_ID, buildNotification(title, subtitle, playing, content))
         }
     }
 
@@ -421,56 +451,47 @@ class VideoPlaybackService : Service() {
         NotificationHelper.createMediaChannel(this, CHANNEL_ID, R.string.channel_video, R.string.channel_video_desc)
     }
 
-    private fun buildNotification(title: String, subtitle: String, playing: Boolean): Notification {
+    /**
+     * 组装视频播放通知。
+     *
+     * 通知本体交给 [MediaNotificationBuilder]：按钮顺序（prev → toggle → next）、
+     * requestCode、MediaStyle 紧凑视图与 action 目标服务（[VideoPlaybackService]）
+     * 与音乐通知共用同一套实现。这里只算视频专属的副标题、内容 Intent 与资源，
+     * 并把本次渲染写入 [rendered] 快照。
+     */
+    private fun buildNotification(
+        title: String,
+        subtitle: String,
+        playing: Boolean,
+        content: String = notificationContentText(videoPositionMs(), subtitle, playing)
+    ): Notification {
         val contentIntent = Intent(this, MainPagerActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainPagerActivity.EXTRA_TARGET_PAGE, MainPagerActivity.PAGE_SEARCH)
         }
-        val baseFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pendingContentIntent = PendingIntent.getActivity(this, 0, contentIntent, baseFlags)
-        val toggleIntent = Intent(this, VideoPlaybackService::class.java).apply { action = ACTION_TOGGLE }
-        val piToggle = PendingIntent.getService(this, 1, toggleIntent, baseFlags)
-        val prevIntent = Intent(this, VideoPlaybackService::class.java).apply { action = ACTION_PREV }
-        val piPrev = PendingIntent.getService(this, 2, prevIntent, baseFlags)
-        val nextIntent = Intent(this, VideoPlaybackService::class.java).apply { action = ACTION_NEXT }
-        val piNext = PendingIntent.getService(this, 3, nextIntent, baseFlags)
-
-        val builder = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(
-                notificationContentText(videoPositionMs(), subtitle, playing).also {
-                    lastContentText = it
-                }
-            )
-            .setSmallIcon(R.drawable.ic_media_play)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setContentIntent(pendingContentIntent)
-            .setStyle(
-                Notification.MediaStyle()
-                    .setMediaSession(mediaSession?.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
-
-        NotificationHelper.addAction(
-            this, builder,
-            R.drawable.ic_media_previous,
-            LanguageUtils.getString(this, R.string.btn_prev_video_short),
-            piPrev
-        )
+        // 副标题只算一次：通知里 setContentText 的值与快照里的值必须一致。
+        rendered = Rendered(title, playing, content)
         val playPauseIcon = if (playing) R.drawable.ic_media_pause else R.drawable.ic_media_play
-        val playPauseLabel = if (playing) LanguageUtils.getString(this, R.string.btn_pause) else LanguageUtils.getString(this, R.string.btn_play)
-        NotificationHelper.addAction(this, builder, playPauseIcon, playPauseLabel, piToggle)
-        NotificationHelper.addAction(
-            this, builder,
-            R.drawable.ic_media_next,
-            LanguageUtils.getString(this, R.string.btn_next_video_short),
-            piNext
+        val playPauseLabelRes = if (playing) R.string.btn_pause else R.string.btn_play
+        return MediaNotificationBuilder.buildMediaNotification(
+            context = this,
+            channelId = CHANNEL_ID,
+            title = title,
+            contentText = content,
+            contentIntent = contentIntent,
+            targetServiceClass = VideoPlaybackService::class.java,
+            toggleAction = ACTION_TOGGLE,
+            toggleIconRes = playPauseIcon,
+            toggleLabelRes = playPauseLabelRes,
+            prevAction = ACTION_PREV,
+            prevIconRes = R.drawable.ic_media_previous,
+            prevLabelRes = R.string.btn_prev_video_short,
+            nextAction = ACTION_NEXT,
+            nextIconRes = R.drawable.ic_media_next,
+            nextLabelRes = R.string.btn_next_video_short,
+            sessionToken = mediaSession?.sessionToken
         )
-        return builder.build()
     }
 }

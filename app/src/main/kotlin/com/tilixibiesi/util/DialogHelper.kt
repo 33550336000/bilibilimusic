@@ -251,8 +251,9 @@ object DialogHelper {
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 val child = view.getChildAt(i)
-                if (child is EditText && child.background != null && child.background !is ColorDrawable) {
-                } else {
+                // 带自定义非纯色背景的 EditText 保留原背景；其余（含无背景的 EditText）
+                // 一律刷透明——与旧 if/else 的覆盖范围逐字等价。
+                if (!(child is EditText && child.background != null && child.background !is ColorDrawable)) {
                     child.setBackgroundColor(Color.TRANSPARENT)
                 }
                 if (child is ViewGroup) {

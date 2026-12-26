@@ -4,11 +4,11 @@ import com.tilixibiesi.R
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.MediaNotificationBuilder
 import com.tilixibiesi.util.NotificationHelper
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -32,6 +32,10 @@ import android.media.session.MediaSession
  * 唯一的静态依赖是 [MusicPlayerService] 的 companion 常量（`ACTION_*`）：
  * 通知上的按钮点击本质是给该服务发一个 `startService(Intent(action=...))` 命令，
  * 常量必须与服务的命令总线保持一致。
+ *
+ * 通知本体（按钮图标/文案、PendingIntent、MediaStyle）由
+ * [MediaNotificationBuilder] 统一组装，与视频通知共用同一套 action 顺序与
+ * requestCode 约定；本类只负责「算副标题 + 维护上次渲染快照 + 发通知/进前台」。
  *
  * @param service 宿主服务，用于 `Notification.Builder`、PendingIntent 与
  *   `startForeground`；同时充当 Context。
@@ -61,22 +65,26 @@ class NotificationPresenter(
     }
 
     /**
-     * 上一次写进通知的完整"身份"：标题 + 播放态。
+     * 一次通知渲染的完整"身份"：标题 + 播放态 + 副标题。
      *
-     * 与 [lastContentText]（副标题）合起来构成 [tick] 的重绘判据。早先只比对副标题，
-     * 于是"标题变了但副标题恰好没变"的情况会被判成没变化而不重绘 —— 例如从外部
-     * 恢复了一首歌、副标题仍是"已暂停"，标题却该从上一首换成新曲名。
+     * 三者必须整体比较：早先只比对副标题，于是"标题/播放态变了但副标题恰好没变"
+     * 会被判成没变化而不重绘 —— 例如从外部恢复了一首歌、副标题仍是"已暂停"，
+     * 标题却该从上一首换成新曲名。反过来，三者写进同一份快照后，就不会出现
+     * "某条路径没更新快照"导致 [tick] 反复重发或漏发。
      */
-    private var lastTitle: String? = null
-    private var lastPlayingState: Boolean? = null
+    private data class Rendered(
+        val title: String,
+        val playing: Boolean,
+        val content: String
+    )
 
     /**
-     * 上一次写进通知的副标题。
+     * 上一次真正写进通知的渲染结果。
      *
-     * 用来做"歌词没变就不刷通知"的短路：进度回调每秒一次，如果不比对就每秒
-     * `notify` 一次，通知栏会持续重绘并产生无谓的 binder 调用。
+     * null 表示尚未渲染过（构造后、或 [reset] 之后），[tick] 遇到 null 一律重绘。
+     * 写入点只有 [build] 一处 —— enterForeground() 与 update() 都经由它。
      */
-    private var lastContentText: String? = null
+    private var rendered: Rendered? = null
 
     /**
      * 进入前台，并**用调用方传入的真实状态**渲染通知。
@@ -116,9 +124,7 @@ class NotificationPresenter(
      * 用完整信息刷新通知栏。
      */
     fun update(musicName: String, isPlaying: Boolean) {
-        val notification = build(musicName, isPlaying)
-        val manager = service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(notificationId, notification)
+        notify(build(musicName, isPlaying))
     }
 
     /**
@@ -130,20 +136,25 @@ class NotificationPresenter(
      * 判据是三者任一变化：标题、播放态、副标题。
      * 早先只比副标题，于是"标题/播放态变了但副标题恰好没变"会被误判成没变化：
      * 通知栏停在上一首的曲名，或暂停后按钮仍是"暂停"——这正是"系统通知栏与应用内
-     * 不同步"的一类来源。三个字段的写入点统一在 [build] 里，不会漏更新。
+     * 不同步"的一类来源。
+     *
+     * 注意比较值与 [build] 写入快照的值必须同源：这里只算一次 `next` 再与快照比，
+     * 命中"没变化"就返回；真变化时把同一个 `next` 传进 [build] 既用于
+     * `setContentText` 也写入快照 —— 一次刷新只调一次 `contentText()`，且
+     * "判断用的值"和"写进通知/快照的值"是同一个对象，不会出现错配。
      *
      * @param musicName 当前曲名；为 null 表示还没有曲目，直接返回。
      */
     fun tick(musicName: String?, isPlaying: Boolean, positionMs: Long) {
         if (musicName == null) return
         val next = contentText(isPlaying, positionMs)
-        if (next == lastContentText &&
-            musicName == lastTitle &&
-            isPlaying == lastPlayingState
-        ) {
-            return
-        }
-        update(musicName, isPlaying)
+        if (Rendered(musicName, isPlaying, next) == rendered) return
+        notify(build(musicName, isPlaying, next))
+    }
+
+    private fun notify(notification: Notification) {
+        val manager = service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(notificationId, notification)
     }
 
     /**
@@ -153,72 +164,50 @@ class NotificationPresenter(
      * 恰好相同，不清缓存的话 [tick] 会误判"没变化"而一直不刷新。
      */
     fun reset() {
-        lastContentText = null
-        lastTitle = null
-        lastPlayingState = null
+        rendered = null
     }
 
     /**
      * 组装通知。
      *
-     * 这里的构建顺序与参数刻意保持与原 `buildNotification` 逐行一致：MediaStyle 的
-     * 紧凑视图靠 action 的**下标**（0,1,2）定位，顺序一变通知栏按钮就错位。
+     * 通知本体交给 [MediaNotificationBuilder]：与视频通知共用同一套 action 顺序
+     * （prev → toggle → next）与 requestCode 约定，避免两处实现漂移。这里只负责
+     * 计算副标题、写回快照，并把音乐专属的 Intent / 资源传进去。
      */
-    private fun build(musicName: String, isPlaying: Boolean): Notification {
+    private fun build(
+        musicName: String,
+        isPlaying: Boolean,
+        content: String = contentText(isPlaying, positionMs())
+    ): Notification {
         val contentIntent = Intent(service, MainPagerActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainPagerActivity.EXTRA_TARGET_PAGE, MainPagerActivity.PAGE_SONGS)
         }
-        val baseFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pendingContentIntent = PendingIntent.getActivity(service, 0, contentIntent, baseFlags)
-        val playIntent = Intent(service, MusicPlayerService::class.java).apply {
-            action = if (isPlaying) MusicPlayerService.ACTION_PAUSE else MusicPlayerService.ACTION_PLAY
-        }
-        val piPlay = PendingIntent.getService(service, 1, playIntent, baseFlags)
-        val prevIntent = Intent(service, MusicPlayerService::class.java).apply {
-            action = MusicPlayerService.ACTION_PREV
-        }
-        val piPrev = PendingIntent.getService(service, 2, prevIntent, baseFlags)
-        val nextIntent = Intent(service, MusicPlayerService::class.java).apply {
-            action = MusicPlayerService.ACTION_NEXT
-        }
-        val piNext = PendingIntent.getService(service, 3, nextIntent, baseFlags)
-        val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
-        sessionToken()?.let { token -> style.setMediaSession(token) }
-
-        val builder: Notification.Builder = Notification.Builder(service, channelId)
-        // 副标题只算一次并存档：setContentText 与 lastContentText 必须是同一个值，
+        // 副标题只算一次并存档：通知里 setContentText 的值与快照里的值必须一致，
         // 否则 tick() 的比对会永远不相等，退化成每秒重发通知。
-        //
-        // 三个"已渲染"快照都只在这里写入 —— build() 是唯一真正组装通知的地方，
-        // enterForeground() 与 update() 都经由它，因此不会出现"某条路径没更新快照"。
-        val content = contentText(isPlaying, positionMs())
-        lastContentText = content
-        lastTitle = musicName
-        lastPlayingState = isPlaying
-        builder
-            .setContentTitle(musicName)
-            .setContentText(content)
-            .setSmallIcon(R.drawable.ic_media_play)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setContentIntent(pendingContentIntent)
-            .setStyle(style)
+        rendered = Rendered(musicName, isPlaying, content)
 
-        NotificationHelper.addAction(
-            service, builder, R.drawable.ic_media_previous,
-            fallbackTitle(R.string.previous), piPrev
-        )
+        val playAction = if (isPlaying) MusicPlayerService.ACTION_PAUSE else MusicPlayerService.ACTION_PLAY
         val playPauseIcon = if (isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play
-        val playPauseTitle = fallbackTitle(if (isPlaying) R.string.btn_pause else R.string.btn_play)
-        NotificationHelper.addAction(service, builder, playPauseIcon, playPauseTitle, piPlay)
-        NotificationHelper.addAction(
-            service, builder, R.drawable.ic_media_next,
-            fallbackTitle(R.string.next), piNext
+        val playPauseLabel = if (isPlaying) R.string.btn_pause else R.string.btn_play
+        return MediaNotificationBuilder.buildMediaNotification(
+            context = service,
+            channelId = channelId,
+            title = musicName,
+            contentText = content,
+            contentIntent = contentIntent,
+            targetServiceClass = MusicPlayerService::class.java,
+            toggleAction = playAction,
+            toggleIconRes = playPauseIcon,
+            toggleLabelRes = playPauseLabel,
+            prevAction = MusicPlayerService.ACTION_PREV,
+            prevIconRes = R.drawable.ic_media_previous,
+            prevLabelRes = R.string.previous,
+            nextAction = MusicPlayerService.ACTION_NEXT,
+            nextIconRes = R.drawable.ic_media_next,
+            nextLabelRes = R.string.next,
+            sessionToken = sessionToken()
         )
-        return builder.build()
     }
 
     /**
