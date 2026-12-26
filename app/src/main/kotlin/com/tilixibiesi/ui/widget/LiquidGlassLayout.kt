@@ -171,7 +171,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
         private var lastStaticHeartbeatMs = 0L
 
         /** 供 [tickStaticHeartbeat] 读取刷新率：保持 internal 避免新增 SyntheticAccessor。 */
-        internal val appContext: Context get() = mainHandler.context.applicationContext
+        internal var appContext: Context? = null
 
         /**
          * 静态图片背景的心跳：按玻璃刷新率递增 [videoFrameVersion]，只请求重画，
@@ -179,8 +179,9 @@ class LiquidGlassLayout @JvmOverloads constructor(
          * watcher 把同一帧重采两遍）。
          */
         internal fun tickStaticHeartbeat() {
+            val ctx = appContext ?: return
             val now = SystemClock.uptimeMillis()
-            val interval = SpUtils.glassFrameIntervalMs(appContext)
+            val interval = SpUtils.glassFrameIntervalMs(ctx)
             if (now - lastStaticHeartbeatMs < interval) return
             lastStaticHeartbeatMs = now
             videoFrameVersion++
@@ -749,6 +750,7 @@ half4 main(float2 fragCoord) {
     }
 
     init {
+        appContext = context.applicationContext
         setWillNotDraw(false)
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
