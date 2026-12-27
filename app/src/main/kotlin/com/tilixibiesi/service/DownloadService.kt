@@ -10,7 +10,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 
 /**
@@ -54,17 +53,12 @@ class DownloadService : Service() {
     }
 
     private fun startForegroundInternal() {
-        val notification = DownloadNotifier.buildServiceNotification(this)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                DownloadNotifier.SERVICE_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            startForeground(DownloadNotifier.SERVICE_NOTIFICATION_ID, notification)
-        }
+        // minSdk 30 起前台服务必须声明类型，dataSync 对应下载任务
+        startForeground(
+            DownloadNotifier.SERVICE_NOTIFICATION_ID,
+            DownloadNotifier.buildServiceNotification(this),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
     }
 
     private fun finish() {
