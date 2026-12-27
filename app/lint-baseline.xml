@@ -14,50 +14,6 @@
 
     <issue
         id="SyntheticAccessor"
-        message="Access to `private` method `extractCookie` of class `BiliLoginHelper` requires synthetic accessor"
-        errorLine1="                extractCookie()"
-        errorLine2="                ~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
-            line="206"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `extractCookie` of class `BiliLoginHelper` requires synthetic accessor"
-        errorLine1="                extractCookie()"
-        errorLine2="                ~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
-            line="206"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `verifyLoggedIn` of class `BiliLoginHelper` requires synthetic accessor"
-        errorLine1="                if (!loggedInThisSession) verifyLoggedIn()"
-        errorLine2="                                          ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
-            line="207"
-            column="43"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `verifyLoggedIn` of class `BiliLoginHelper` requires synthetic accessor"
-        errorLine1="                if (!loggedInThisSession) verifyLoggedIn()"
-        errorLine2="                                          ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/bili/BiliLoginHelper.kt"
-            line="207"
-            column="43"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
         message="Access to `private` method `loadImageWithRetry` of class `BiliVideoGridAdapter` requires synthetic accessor"
         errorLine1="            loadImageWithRetry(coverUrl, maxRetries)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
@@ -307,39 +263,6 @@
             file="src/main/kotlin/com/tilixibiesi/util/DialogHelper.kt"
             line="84"
             column="29"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
-        errorLine1="        val bmp = if (shaderSupported) refreshBackdropIfNeeded() else null"
-        errorLine2="                      ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
-            line="546"
-            column="23"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
-        errorLine1="            if (!shaderSupported &amp;&amp; !solidWhenDisabled) return"
-        errorLine2="                 ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
-            line="548"
-            column="18"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `getShaderSupported` of class `Companion` requires synthetic accessor"
-        errorLine1="        if (shaderEffect == null &amp;&amp; !shaderSupported) {"
-        errorLine2="                                     ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/widget/LiquidGlassLayout.kt"
-            line="878"
-            column="38"/>
     </issue>
 
     <issue
