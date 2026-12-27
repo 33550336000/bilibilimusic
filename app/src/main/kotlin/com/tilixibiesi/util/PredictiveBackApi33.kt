@@ -1,7 +1,6 @@
 package com.tilixibiesi.util
 
 import android.annotation.SuppressLint
-import android.annotation.TargetApi
 import android.app.Activity
 import android.os.Build
 import android.window.BackEvent
@@ -19,8 +18,7 @@ import android.window.OnBackInvokedDispatcher
  *
  * 注册成功返回一个不透明 token（实际是 `OnBackInvokedCallback`），注销时再转回去。
  */
-@TargetApi(33)
-@SuppressLint("NewApi")
+@SuppressLint("NewApi", "InlinedApi")
 internal object PredictiveBackApi33 {
 
     fun register(

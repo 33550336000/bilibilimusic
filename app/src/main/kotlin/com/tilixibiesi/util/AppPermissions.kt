@@ -72,6 +72,8 @@ object AppPermissions {
     }
 
     private fun requestAllFilesPermission(activity: Activity) {
+        // 所有文件访问权限与对应设置页都是 API 30+；同方法内再守一次，避免 InlinedApi
+        if (Build.VERSION.SDK_INT < 30) return
         showMaterialDialog(
             activity,
             AlertDialog.Builder(activity, R.style.TransparentDialog)

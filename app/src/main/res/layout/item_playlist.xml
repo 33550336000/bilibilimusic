@@ -32,6 +32,5 @@
         android:tint="#1A1B21"
         android:focusable="false"
         android:focusableInTouchMode="false"
-        android:clickable="true"
         android:contentDescription="@string/add_song_to_playlist"/>
 </RelativeLayout>

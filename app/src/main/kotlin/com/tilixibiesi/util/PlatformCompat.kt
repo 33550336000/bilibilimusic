@@ -55,7 +55,10 @@ object PlatformCompat {
     /** 与 `ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK`（API 29）同值。 */
     const val FOREGROUND_TYPE_MEDIA_PLAYBACK = 2
 
-    /** 与 `Service.STOP_FOREGROUND_REMOVE`（API 24）同值；旧版本用 `stopForeground(true)` 等价替代。 */
+    /**
+     * 与 `Service.STOP_FOREGROUND_REMOVE`（API 24）同值；旧版本用 `stopForeground(true)` 等价替代。
+     * 写成字面量是为了让 API 21 的类不引用 API 24 常量，调用处按 SDK_INT 守卫。
+     */
     private const val STOP_FOREGROUND_REMOVE = 1
 
     /**
@@ -118,6 +121,7 @@ object PlatformCompat {
      * API 24+ 用 `stopForeground(STOP_FOREGROUND_REMOVE)`；更低版本只有 boolean 重载，
      * `true` 的语义就是「移除通知」，与 `STOP_FOREGROUND_REMOVE` 等价。
      */
+    @SuppressLint("WrongConstant")
     fun stopForegroundRemove(service: Service) {
         if (Build.VERSION.SDK_INT >= 24) {
             service.stopForeground(STOP_FOREGROUND_REMOVE)
