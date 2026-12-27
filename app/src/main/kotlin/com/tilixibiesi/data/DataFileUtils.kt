@@ -18,8 +18,8 @@ import java.io.*
 /**
  * Appdata 目录下各类业务数据的读写门面：歌曲列表、歌单、删除记录、重命名映射、屏蔽词。
  *
- * 这些数据都落在存储根下的 Appdata 目录里的 txt 文件（默认根为应用私有目录
- * `/data/data/com.tilixibiesi`，可通过存储根切换改到外部位置）。因此：
+ * 这些数据都直接落在用户可见的 Appdata 目录下的 txt 文件里（不是 App 私有目录），用户可以
+ * 手动编辑或备份。因此：
  * - 写文件统一走 [AtomicFileWriter]，避免写一半断电留下坏文件
  * - 读文件全部容错，解析失败就返回空集合，不让 App 起不来
  * - 文件名相关的逻辑（去后缀、重命名映射）集中在 `getDisplayName` 系列方法，
@@ -78,8 +78,8 @@ object DataFileUtils {
     /**
      * 重命名表的代际号：每次运行期修改（[saveRenameEntry] / [removeRenameEntry]）自增。
      *
-     * [initRenameMap] 要读整份 `change.txt`，而它在 io 线程跑、耗时可达数十毫秒（存储根
-     * 可能位于外部存储）。若这期间用户在界面上重命名了一首歌，读盘结果是**过期**的，
+     * [initRenameMap] 要读整份 `change.txt`，而它在 io 线程跑、耗时可达数十毫秒（`/sdcard`
+     * 是 FUSE）。若这期间用户在界面上重命名了一首歌，读盘结果是**过期**的，
      * 直接发布就会把那次重命名从内存里抹掉（磁盘上却已经写进去了），直到下次
      * [initRenameMap] 才自愈。发布前比对代际号即可丢弃这类迟到的预热结果。
      */
@@ -443,8 +443,8 @@ object DataFileUtils {
      * [com.tilixibiesi.ui.page.SongsPage] 刷列表要调 3 次、
      * [com.tilixibiesi.service.playback.PlayQueue] 建全量队列要调 2~3 次、
      * [com.tilixibiesi.util.ShareHelper] 分享歌单要调 1 次，而它每次都 `BufferedReader`
-     * 读一遍存储根上的 blocked_words.txt。文件本身只有几十行，但外部存储根上冷缓存下一次
-     * open+read 就是毫秒级，主线程上重复做几十次非常不划算。
+     * 读一遍 `/sdcard` 上的 blocked_words.txt。文件本身只有几十行，但 `/sdcard` 是 FUSE
+     * 挂载，冷缓存下一次 open+read 就是毫秒级，主线程上重复做几十次非常不划算。
      *
      * 失效机制（**改屏蔽词必须走这三个入口之一**）：
      * - [saveBlockedWords]：写盘成功后直接把缓存换成刚写下去的内容（不失效、不重读盘）；

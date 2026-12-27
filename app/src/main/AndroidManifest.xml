@@ -13,8 +13,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     
-    <!-- 默认存储根是应用私有目录 /data/data/com.tilixibiesi，不需要该权限；
-         仅当用户把存储根显式切到外部存储（API 30+）时才用于“所有文件访问”引导。 -->
+    <!-- 默认存储根在外部存储 /sdcard/.Path/system/axeron/long/Android：API 21-28 用读写权限，
+         API 30+ 用「所有文件访问」引导；存储根切到应用私有目录 /data/data/com.tilixibiesi 后不再需要。 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

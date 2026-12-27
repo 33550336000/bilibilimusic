@@ -137,7 +137,7 @@ class SearchPage(base: Context) : BasePage(base) {
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_search)
 
-        // 屏蔽词与搜索历史都要读存储根上的 JSON，预热到内存，
+        // 屏蔽词与搜索历史都要读 `/sdcard` 上的 JSON，预热到内存，
         // 别让第一次过滤/弹历史时在 UI 线程读盘。
         AppExecutors.io.execute {
             blockedWords()

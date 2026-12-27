@@ -10,9 +10,9 @@ import java.io.File
 /**
  * 存储根目录的解析与迁移。
  *
- * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/data/data/com.tilixibiesi`，
- * 即应用私有数据目录；API 21 起无需任何存储权限即可读写），
- * 目录结构见 [AppPaths]。允许用户把整个根换到别的位置（[applyNewRoot]），迁移是
+ * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/sdcard/.Path/system/axeron/long/Android`），
+ * 目录结构见 [AppPaths]。允许在运行期把整个根换到别的位置（[applyNewRoot]，例如通过 ADB 切到
+ * 应用私有目录 `/data/data/com.tilixibiesi`），迁移是
  * "先全量复制到新位置 → 校验文件数 → 标记写入并回读校验 → 最后才删旧目录"，
  * 任何一步失败都会保留原目录，不会出现"标记指向已被删掉的目录"的中间态。
  *
@@ -28,8 +28,8 @@ object StoragePaths {
 
     const val EXTRA_COPY_TO = "copy_to"
 
-    /** 默认存储根：应用私有数据目录，避开外部存储权限与 FUSE 开销。 */
-    const val MAIN_ROOT = "/data/data/com.tilixibiesi"
+    /** 默认存储根：外部存储上的应用数据目录。运行期可通过 [applyNewRoot] 切到应用私有目录等位置。 */
+    const val MAIN_ROOT = "/sdcard/.Path/system/axeron/long/Android"
 
     @Volatile
     var currentRoot: String = MAIN_ROOT
@@ -78,7 +78,7 @@ object StoragePaths {
     /**
      * 系统管理的应用私有目录名（相对 `applicationInfo.dataDir`）。
      *
-     * 默认存储根就是 `dataDir` 本身，因此换根迁移**不能**把 `files/`、`databases/`、
+     * 根被切到应用私有数据目录（`dataDir`）时，换根迁移**不能**把 `files/`、`databases/`、
      * `cache/`、`app_webview/` 等系统目录整体拷走，更不能在删旧根时把它们删掉。
      */
     private val SYSTEM_DATA_DIRS = setOf(
@@ -99,10 +99,11 @@ object StoragePaths {
         isInside(dir, File(context.applicationInfo.dataDir))
 
     /**
-     * 当前存储根是否位于应用私有数据目录内（默认就是）。
+     * 当前存储根是否位于应用私有数据目录内（默认根在外部存储，只有运行期切到
+     * `/data/data/com.tilixibiesi` 这类私有目录时才是 true）。
      *
-     * 私有根不需要任何存储权限/全盘文件访问权限；只有用户把根显式改到外部存储时，
-     * 才需要走 [com.tilixibiesi.util.AppPermissions] 的存储权限引导。
+     * 私有根不需要任何存储权限/全盘文件访问权限；外部根才需要走
+     * [com.tilixibiesi.util.AppPermissions] 的存储权限引导。
      */
     fun isAppPrivateRoot(context: Context): Boolean =
         isInside(File(currentRoot), File(context.applicationInfo.dataDir))

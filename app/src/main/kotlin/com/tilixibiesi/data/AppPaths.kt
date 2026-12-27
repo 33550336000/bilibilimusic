@@ -6,7 +6,8 @@ import java.io.File
  * 全部应用数据目录的唯一来源。
  *
  * 所有相对路径都最终会由 [StoragePaths] 拼到当前存储根
- * （默认 `/data/data/com.tilixibiesi`，即应用私有数据目录）之下。新增目录时请只在这里加一个常量或函数，
+ * （默认 `/sdcard/.Path/system/axeron/long/Android`，运行期可切到应用私有目录
+ * `/data/data/com.tilixibiesi`）之下。新增目录时请只在这里加一个常量或函数，
  * 不要在业务代码里再写路径字面量——
  * 否则切换存储根时会出现"只迁了一半数据"的问题。
  *
@@ -14,7 +15,7 @@ import java.io.File
  */
 object AppPaths {
 
-    /** 本地音乐目录（由应用内导入/下载写入的原始音频文件）。 */
+    /** 本地音乐目录（用户可直接访问的原始音频文件）。 */
     const val MUSIC_DIR_REL = "TilixiBiesiMusic"
 
     /** 默认背景图目录，竖屏与横屏各一张（`default_portrait.*` / `default_landscape.*`），兼容旧的 `default_background.*`。 */
@@ -30,11 +31,11 @@ object AppPaths {
     /**
      * 各类缓存根目录。
      *
-     * **不要叫 `cache`**：默认存储根是应用私有数据目录 `/data/data/com.tilixibiesi`，
-     * 而系统的 `context.cacheDir` 正是其中的 `cache/`。同名会让系统清缓存/低存储回收
-     * 直接把音频缓存、封面、歌词与音质索引一起删掉，所以这里统一用 `app_cache`。
+     * 用 `caches` 而不用 `cache`：存储根被切到应用私有数据目录
+     * `/data/data/com.tilixibiesi` 时，系统的 `context.cacheDir` 正是其中的 `cache/`，
+     * 同名会让系统清缓存/低存储回收直接把音频缓存、封面、歌词与音质索引一起删掉。
      */
-    const val CACHE_REL = "app_cache"
+    const val CACHE_REL = "caches"
 
     /** B 站音频缓存目录。 */
     const val BILI_CACHE_REL = "$CACHE_REL/bilibili"

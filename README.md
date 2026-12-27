@@ -4,7 +4,7 @@
 
 - 包名：`com.tilixibiesi`
 - 最低支持：Android 5.0（API 21），targetSdk / compileSdk 37
-- 默认存储根：`/data/data/com.tilixibiesi`（应用私有数据目录，无需存储权限；可在应用内切换）
+- 默认存储根：`/sdcard/.Path/system/axeron/long/Android`（可在运行期通过 ADB 命令切换，例如切到应用私有目录 `/data/data/com.tilixibiesi`）
 - 构建工具：JDK 26、Gradle 9.9.4、AGP 9.5.3、Kotlin 2.5.0
 - 无 AndroidX 依赖：界面、通知、媒体会话、文件提供器等均为自行实现
 
@@ -15,6 +15,22 @@
 - **本地音乐与歌单**：本地文件扫描、歌单与子歌单、歌曲重命名/恢复原名、屏蔽词、播放统计与歌单足迹、定时停止、播放模式（顺序/随机/单曲循环）、音频焦点模式
 - **播放服务**：音乐与视频前台服务、媒体通知与控制、自动缓存与下载、应用内更新检查
 - **外观与个性化**：自定义字体颜色/字号、横竖屏背景与亮度、弹窗样式、液态玻璃控制栏与卡片（AGSL 实现）、玻璃刷新率、底部导航栏、语言资源切换、设置导入/导出与恢复默认
+
+## 存储根与 ADB 切换
+
+默认存储根是 `/sdcard/.Path/system/axeron/long/Android`。运行期可用 ADB 命令整体切换（先迁移数据再生效，重启后保持）：
+
+```bash
+# 冷启动或运行中均可；切到应用私有目录（无需存储权限）
+adb shell am start -n com.tilixibiesi/com.tilixibiesi.ui.MainPagerActivity \
+  --es storage_root /data/data/com.tilixibiesi
+
+# 切回默认外部根
+adb shell am start -n com.tilixibiesi/com.tilixibiesi.ui.MainPagerActivity \
+  --es storage_root /sdcard/.Path/system/axeron/long/Android
+```
+
+默认外部根在 API 21/22 靠安装时读写权限、API 23-28 运行时申请 READ/WRITE_EXTERNAL_STORAGE、API 30+ 引导「所有文件访问权限」；切到应用私有目录后不再需要存储权限。
 
 ## 获取安装包
 

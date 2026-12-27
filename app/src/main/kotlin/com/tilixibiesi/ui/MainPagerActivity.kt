@@ -5,6 +5,7 @@ import com.tilixibiesi.bili.BiliLoginHelper
 import com.tilixibiesi.data.AppPermissionsBridge
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.ui.page.BasePage
 import com.tilixibiesi.ui.page.MePage
 import com.tilixibiesi.ui.page.MoreSettingsPage
@@ -21,6 +22,7 @@ import com.tilixibiesi.ui.widget.applyGlassStyle
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.PredictiveBack
+import com.tilixibiesi.util.ToastUtils
 import com.tilixibiesi.util.ViewUtils
 import com.tilixibiesi.util.WindowUtils
 
@@ -110,6 +112,15 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 冷启动时 ADB 的 storage_root extra 只能在宿主处理：页面是懒创建的，
+        // 若等页面 onNewIntent，extra 可能因页面尚未创建而丢失。必须在建页前完成切根迁移，
+        // 这样各页面随后创建时读到的就是新根。这里不提前 return/recreate：尚未建页时
+        // 销毁实例会访问未初始化的 pages/backgroundLayer。
+        if (applyStorageRootExtra(intent)) {
+            LanguageUtils.refreshLanguageMap(this)
+            requestedOrientation = SpUtils.getScreenOrientation(this)
+        }
 
         pages = arrayOf(
             PlaylistPage(this),
@@ -609,6 +620,11 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // 运行中切根：成功就重建界面，让各页按新根重新加载数据与缓存。
+        if (applyStorageRootExtra(intent)) {
+            recreate()
+            return
+        }
         pages.forEach { if (it.created) it.onNewIntent(intent) }
 
         intent.getIntExtra(EXTRA_TARGET_PAGE, -1).takeIf { it in 0..pages.size - 1 }
@@ -616,6 +632,25 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (intent.getBooleanExtra(EXTRA_ADJUST_SEARCH_BUTTON, false)) {
             pageAt<SongsPage>(PAGE_SONGS)?.enterAdjustModeFromHost()
         }
+    }
+
+    /**
+     * 处理 ADB 传入的 `storage_root` extra（如切到 `/data/data/com.tilixibiesi`）。
+     *
+     * @return 是否真的切换成功；未携带、与当前根相同或迁移失败均返回 false。
+     */
+    private fun applyStorageRootExtra(intent: Intent?): Boolean {
+        val path = intent?.getStringExtra(StoragePaths.EXTRA_STORAGE_ROOT)
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (path.trimEnd('/') == StoragePaths.root()) return false
+        val success = StoragePaths.applyNewRoot(this, path)
+        if (success) {
+            ToastUtils.show(
+                this,
+                LanguageUtils.getString(this, R.string.toast_storage_switched, StoragePaths.root())
+            )
+        }
+        return success
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
