@@ -83,7 +83,7 @@ object StoragePaths {
      */
     private val SYSTEM_DATA_DIRS = setOf(
         "files", "databases", "cache", "code_cache", "no_backup", "shared_prefs",
-        "app_webview", "app_textures", "app_tmpdir", "app_tmpdir-1"
+        "app_webview", "app_textures", "app_tmpdir", "app_tmpdir-1", "lib", "rs"
     )
 
     private fun isInside(child: File, parent: File): Boolean = runCatching {
@@ -169,13 +169,28 @@ object StoragePaths {
         return true
     }
 
+    /**
+     * 根目录下的这个子项是否属于系统/外部管理，迁移时必须跳过。
+     *
+     * - 名字命中 [SYSTEM_DATA_DIRS]：系统自己维护（如 `files`、`databases`、`cache`）；
+     * - 位于 app 数据目录下、但 canonicalPath 跑到目录外的符号链接（典型是 `lib` ->
+     *   `/data/app/.../lib`）：绝不能遍历、复制或删除，否则会动到安装目录里的 so。
+     *
+     * 只有当 [src] 本身就是 app 数据目录时才做符号链接逃逸判断——从外部根往私有根迁移时，
+     * 外部根的子项本来就不在 dataDir 内，不能因此被误判为系统项全部跳过。
+     */
+    private fun isSystemManagedChild(child: File, appDataDir: File, srcIsAppData: Boolean): Boolean =
+        child.name in SYSTEM_DATA_DIRS || (srcIsAppData && !isInside(child, appDataDir))
+
     private fun copyUserDataRecursively(src: File, dst: File, appDataDir: File): Boolean {
         if (src.isDirectory) {
             val children = src.listFiles() ?: return false
-            val skipChildren = sameDir(src, appDataDir) || sameDir(dst, appDataDir)
+            val srcIsAppData = sameDir(src, appDataDir)
+            val dstIsAppData = sameDir(dst, appDataDir)
             var ok = true
             for (child in children) {
-                if (skipChildren && child.name in SYSTEM_DATA_DIRS) continue
+                if (srcIsAppData && isSystemManagedChild(child, appDataDir, true)) continue
+                if (!srcIsAppData && dstIsAppData && child.name in SYSTEM_DATA_DIRS) continue
                 if (!copyRecursivelyNoOverwrite(child, File(dst, child.name))) ok = false
             }
             return ok
@@ -190,7 +205,7 @@ object StoragePaths {
             val children = dir.listFiles() ?: return -1
             var count = 0
             for (child in children) {
-                if (child.name in SYSTEM_DATA_DIRS) continue
+                if (isSystemManagedChild(child, appDataDir, true)) continue
                 val n = countFiles(child)
                 if (n < 0) return -1
                 count += n
@@ -204,7 +219,7 @@ object StoragePaths {
         if (sameDir(dir, appDataDir)) {
             val children = dir.listFiles() ?: return false
             for (child in children) {
-                if (child.name in SYSTEM_DATA_DIRS) continue
+                if (isSystemManagedChild(child, appDataDir, true)) continue
                 runCatching { child.deleteRecursively() }
             }
             return true
