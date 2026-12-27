@@ -704,7 +704,7 @@ class MePage(base: Context) : BasePage(base) {
         val notifyKey = "update-${update.stamp}"
         val notifyId = DownloadNotifier.notifyId(notifyKey)
         val title = LanguageUtils.getString(this, R.string.update_downloading)
-        val appName = LanguageUtils.getString(this, R.string.app_name)
+        val appName = getString(R.string.download_channel)
         DownloadNotifier.ensureChannel(this)
         DownloadService.begin(this)
         DownloadNotifier.showProgress(this, notifyId, title, appName, 0)
