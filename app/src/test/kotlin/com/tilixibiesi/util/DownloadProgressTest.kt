@@ -30,11 +30,11 @@ class DownloadProgressTest {
 
     @Test
     fun shouldEmit_throttlesAndAlwaysEmitsCompletion() {
-        assertTrue(DownloadProgress.shouldEmit(10, 0, 0, 0))
-        assertFalse(DownloadProgress.shouldEmit(11, 10, 100, 0))
-        assertTrue(DownloadProgress.shouldEmit(12, 10, 300, 0))
+        assertTrue(DownloadProgress.shouldEmit(10, 0, 1000, 0))
+        assertFalse(DownloadProgress.shouldEmit(11, 10, 1100, 1000))
+        assertTrue(DownloadProgress.shouldEmit(12, 10, 1300, 1000))
         // 到 100% 时不受节流限制，保证通知栏最终停在满进度
-        assertTrue(DownloadProgress.shouldEmit(100, 99, 100, 0))
-        assertFalse(DownloadProgress.shouldEmit(50, 50, 1000, 0))
+        assertTrue(DownloadProgress.shouldEmit(100, 99, 1100, 1000))
+        assertFalse(DownloadProgress.shouldEmit(50, 50, 2000, 1000))
     }
 }
