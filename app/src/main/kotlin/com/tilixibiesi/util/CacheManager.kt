@@ -3,6 +3,7 @@ package com.tilixibiesi.util
 import com.tilixibiesi.util.bestEffort
 
 import com.tilixibiesi.R
+import com.tilixibiesi.service.DownloadService
 import com.tilixibiesi.bili.BiliApiHelper
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliCoverLoader
@@ -251,10 +252,11 @@ class CacheManager {
             .ifEmpty { baseName }
         val notifyId = DownloadNotifier.notifyId(musicBean.musicName)
         DownloadNotifier.ensureChannel(context)
+        DownloadService.begin(context)
         DownloadNotifier.showProgress(
             context,
             notifyId,
-            LanguageUtils.getString(context, R.string.download_downloading),
+            DownloadService.title(context),
             notifyName,
             0
         )
@@ -316,6 +318,7 @@ class CacheManager {
                 synchronized(downloadingKeys) {
                     downloadingKeys.remove(musicBean.musicName)
                 }
+                DownloadService.end(context)
             }
         }
     }
@@ -351,8 +354,10 @@ class CacheManager {
 
             if (conn.responseCode != 200) return false
 
-            val totalLength = conn.contentLength
+            val totalLength = conn.contentLength.toLong()
             var downloaded = 0L
+            var lastPercent = 0
+            var lastEmitAt = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
@@ -360,12 +365,15 @@ class CacheManager {
                     while (input.read(buffer).also { len = it } != -1) {
                         output.write(buffer, 0, len)
                         downloaded += len
-                        if (totalLength > 0) {
-                            val progress = (downloaded * 100L / totalLength).toInt()
+                        val progress = DownloadProgress.percent(downloaded, totalLength, lastPercent)
+                        val now = System.currentTimeMillis()
+                        if (DownloadProgress.shouldEmit(progress, lastPercent, now, lastEmitAt)) {
+                            lastPercent = progress
+                            lastEmitAt = now
                             DownloadNotifier.showProgress(
                                 context,
                                 notifyId,
-                                LanguageUtils.getString(context, R.string.download_downloading),
+                                DownloadService.title(context),
                                 "$displayName $progress%",
                                 progress
                             )

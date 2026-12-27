@@ -8,12 +8,15 @@ import com.tilixibiesi.bili.BiliRateLimit
 import com.tilixibiesi.data.BiliProfileStore
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
+import com.tilixibiesi.service.DownloadService
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.ApkInstaller
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.DownloadNotifier
+import com.tilixibiesi.util.DownloadProgress
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ToastUtils
 import com.tilixibiesi.util.UpdateChecker
@@ -698,8 +701,39 @@ class MePage(base: Context) : BasePage(base) {
         updateBusy = true
         ToastUtils.show(this, LanguageUtils.getString(this, R.string.update_downloading))
 
+        val notifyKey = "update-${update.stamp}"
+        val notifyId = DownloadNotifier.notifyId(notifyKey)
+        val title = LanguageUtils.getString(this, R.string.update_downloading)
+        val appName = LanguageUtils.getString(this, R.string.app_name)
+        DownloadNotifier.ensureChannel(this)
+        DownloadService.begin(this)
+        DownloadNotifier.showProgress(this, notifyId, title, appName, 0)
+        var lastPercent = 0
+        var lastEmitAt = 0L
+
         AppExecutors.io.execute {
-            val result = runCatching { UpdateChecker.download(update) }
+            val result = runCatching {
+                UpdateChecker.download(update) { raw ->
+                    val pct = if (raw < 0) -1 else raw
+                    val now = System.currentTimeMillis()
+                    if (pct >= 0 && DownloadProgress.shouldEmit(pct, lastPercent, now, lastEmitAt)) {
+                        lastPercent = pct
+                        lastEmitAt = now
+                        DownloadNotifier.showProgress(this, notifyId, title, "$appName $pct%", pct)
+                    }
+                }
+            }
+            if (result.isSuccess) {
+                DownloadNotifier.finish(
+                    this,
+                    notifyKey,
+                    LanguageUtils.getString(this, R.string.download_complete),
+                    LanguageUtils.getString(this, R.string.update_download_complete)
+                )
+            } else {
+                DownloadNotifier.cancel(this, notifyId)
+            }
+            DownloadService.end(this)
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
                 updateBusy = false

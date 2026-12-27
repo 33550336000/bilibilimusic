@@ -10,6 +10,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * 应用自更新：查询 GitHub Release 的 APK 列表，与本机 versionName 比对。
@@ -180,24 +183,59 @@ object UpdateChecker {
      * 否则系统安装器会报"解析软件包出错"，用户完全无法理解发生了什么。
      *
      * 已存在同版本的完整文件就直接复用，避免用户重试时白下载一遍。
+     *
+     * 用流式读取替代 `getBytes().writeBytes()`：APK 动辄几十 MB，一次性驻留内存
+     * 既容易 OOM，也无法向通知栏报告进度。[onProgress] 在每读到一块数据时回调，
+     * 百分比为 0..100（长度未知时为 -1）。
      */
-    fun download(update: Update): File {
+    fun download(update: Update, onProgress: ((Int) -> Unit)? = null): File {
         val dir = downloadDir()
         dir.mkdirs()
         val target = File(dir, "update-${update.stamp}.apk")
-        if (target.exists() && target.length() > 0) return target
+        if (target.exists() && target.length() > 0) {
+            onProgress?.invoke(100)
+            return target
+        }
 
         val tmp = File(dir, target.name + ".tmp")
-        val bytes = HttpUtils.getBytes(
-            mirrorUrl(update.url),
-            connectTimeout = 20000,
-            readTimeout = 60000
-        )
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(target)) {
-            tmp.delete()
-            throw java.io.IOException("无法写入 APK 文件")
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(mirrorUrl(update.url)).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 20000
+            conn.readTimeout = 60000
+            conn.setRequestProperty("Referer", "https://www.bilibili.com/")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpUtils.HttpStatusException(code, "")
+
+            val total = conn.contentLength.toLong()
+            var downloaded = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var len: Int
+                    while (input.read(buffer).also { len = it } != -1) {
+                        output.write(buffer, 0, len)
+                        downloaded += len
+                        if (onProgress != null) {
+                            val pct = if (total > 0) (downloaded * 100L / total).toInt().coerceIn(0, 100) else -1
+                            onProgress(pct)
+                        }
+                    }
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                throw java.io.IOException("无法写入 APK 文件")
+            }
+            onProgress?.invoke(100)
+            return target
+        } catch (e: Exception) {
+            bestEffort { tmp.delete() }
+            throw e
+        } finally {
+            bestEffort { conn?.disconnect() }
         }
-        return target
     }
 }

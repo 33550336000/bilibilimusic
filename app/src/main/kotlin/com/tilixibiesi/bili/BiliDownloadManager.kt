@@ -2,12 +2,15 @@ package com.tilixibiesi.bili
 
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
+import com.tilixibiesi.service.DownloadService
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.DialogHelper
+import com.tilixibiesi.util.DownloadNotifier
+import com.tilixibiesi.util.DownloadProgress
 
 import android.app.AlertDialog
 import android.content.Context
@@ -118,6 +121,13 @@ object BiliDownloadManager {
             return
         }
         val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
+        val notifyKey = "video:$title:$desc"
+        val notifyId = DownloadNotifier.notifyId(notifyKey)
+        val notifyTitle = DownloadService.title(context)
+        val notifyName = LanguageUtils.getString(context, R.string.download_desc, desc)
+        DownloadNotifier.ensureChannel(context)
+        DownloadService.begin(context)
+        DownloadNotifier.showProgress(context, notifyId, notifyTitle, notifyName, 0)
         AppExecutors.io.execute {
             var vTemp: File? = null
             var aTemp: File? = null
@@ -134,16 +144,18 @@ object BiliDownloadManager {
 
                 val videoOk = downloadFileWithProgress(
                     context, videoUrl, vTemp, progressBar, 0,
-                    if (audioUrl.isNotEmpty()) 40 else 100
+                    if (audioUrl.isNotEmpty()) 40 else 100, notifyId, notifyTitle, notifyName
                 )
                 if (!videoOk) {
+                    DownloadNotifier.cancel(context, notifyId)
                     handler.post { dialog.dismiss() }
                     return@execute
                 }
                 if (audioUrl.isNotEmpty()) {
                     aTemp = File(dir, ".tmp_audio_" + System.currentTimeMillis())
-                    val audioOk = downloadFileWithProgress(context, audioUrl, aTemp, progressBar, 40, 80)
+                    val audioOk = downloadFileWithProgress(context, audioUrl, aTemp, progressBar, 40, 80, notifyId, notifyTitle, notifyName)
                     if (!audioOk) {
+                        DownloadNotifier.cancel(context, notifyId)
                         handler.post { dialog.dismiss() }
                         return@execute
                     }
@@ -172,6 +184,12 @@ object BiliDownloadManager {
                 if (success) {
                     AppLog.d(TAG, "下载完成: ${target.name}")
                 }
+                DownloadNotifier.finish(
+                    context,
+                    notifyKey,
+                    LanguageUtils.getString(context, R.string.download_complete),
+                    target.name
+                )
 
                 handler.post {
                     dialog.dismiss()
@@ -179,6 +197,7 @@ object BiliDownloadManager {
                 }
             } catch (e: Exception) {
                 AppLog.d(TAG, "下载视频失败: ${e.message}")
+                DownloadNotifier.cancel(context, notifyId)
                 handler.post {
                     dialog.dismiss()
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
@@ -188,6 +207,7 @@ object BiliDownloadManager {
                 bestEffort { vTemp?.delete() }
                 bestEffort { aTemp?.delete() }
                 downloadPermits.release()
+                DownloadService.end(context)
             }
         }
     }
@@ -202,6 +222,13 @@ object BiliDownloadManager {
             return
         }
         val (dialog, progressBar) = createProgressDialog(context, LanguageUtils.getString(context, R.string.download_desc, desc))
+        val notifyKey = "audio:$title:$desc"
+        val notifyId = DownloadNotifier.notifyId(notifyKey)
+        val notifyTitle = DownloadService.title(context)
+        val notifyName = LanguageUtils.getString(context, R.string.download_desc, desc)
+        DownloadNotifier.ensureChannel(context)
+        DownloadService.begin(context)
+        DownloadNotifier.showProgress(context, notifyId, notifyTitle, notifyName, 0)
         AppExecutors.io.execute {
             var tmp: File? = null
             try {
@@ -218,12 +245,14 @@ object BiliDownloadManager {
                 // "文件名合法、内容是截断的" mp3，而 CacheManager 只看扩展名，
                 // 会把它当成已缓存完成，于是这首歌永远坏且不会重下。
                 tmp = File(dir, ".tmp_audio_" + System.currentTimeMillis())
-                val ok = downloadFileWithProgress(context, audioUrl, tmp, progressBar, 0, 100)
+                val ok = downloadFileWithProgress(context, audioUrl, tmp, progressBar, 0, 100, notifyId, notifyTitle, notifyName)
                 if (!ok) {
+                    DownloadNotifier.cancel(context, notifyId)
                     handler.post { dialog.dismiss() }
                     return@execute
                 }
                 if (tmp.length() <= 0L) {
+                    DownloadNotifier.cancel(context, notifyId)
                     telemetryEmptyFile(context)
                     handler.post { dialog.dismiss() }
                     return@execute
@@ -231,12 +260,19 @@ object BiliDownloadManager {
                 if (!tmp.renameTo(target)) {
                     throw IOException("无法写入目标文件: ${target.absolutePath}")
                 }
+                DownloadNotifier.finish(
+                    context,
+                    notifyKey,
+                    LanguageUtils.getString(context, R.string.download_complete),
+                    target.name
+                )
                 handler.post {
                     dialog.dismiss()
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_complete_name, target.name), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 AppLog.d(TAG, "下载音频失败: ${e.message}")
+                DownloadNotifier.cancel(context, notifyId)
                 handler.post {
                     dialog.dismiss()
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
@@ -244,6 +280,7 @@ object BiliDownloadManager {
             } finally {
                 bestEffort { tmp?.delete() }
                 downloadPermits.release()
+                DownloadService.end(context)
             }
         }
     }
@@ -298,7 +335,10 @@ object BiliDownloadManager {
         dest: File,
         progressBar: ProgressBar,
         fromPercent: Int,
-        toPercent: Int
+        toPercent: Int,
+        notifyId: Int,
+        notifyTitle: String,
+        notifyName: String
     ): Boolean {
         var conn: HttpURLConnection? = null
         try {
@@ -319,9 +359,9 @@ object BiliDownloadManager {
                 return false
             }
 
-            val total = if (conn.contentLength > 0) conn.contentLength.toLong() else -1L
+            val total = conn.contentLength.toLong()
             var downloaded = 0L
-            var lastPercent = -1
+            var lastPercent = fromPercent - 1
             var lastPostAt = 0L
 
             conn.inputStream.use { input ->
@@ -331,20 +371,19 @@ object BiliDownloadManager {
                     while (input.read(buffer).also { len = it } != -1) {
                         output.write(buffer, 0, len)
                         downloaded += len
-                        val pct = if (total > 0) {
-                            fromPercent + ((toPercent - fromPercent) * downloaded / total).toInt()
-                        } else {
-                            // 长度未知时按"已下载 MB 数对 64MB 取模"平滑推进。
-                            // 旧实现直接对 1MB 取模，进度条会周期性倒退。
-                            val step = (downloaded / 1048576L) % 64L
-                            fromPercent + ((toPercent - fromPercent) * step / 64L).toInt()
-                        }.coerceAtLeast(lastPercent).coerceIn(0, 100)
-
+                        val pct = DownloadProgress.percent(downloaded, total, lastPercent, fromPercent, toPercent)
                         val now = System.currentTimeMillis()
-                        if (pct != lastPercent && (now - lastPostAt >= 200 || pct >= toPercent)) {
+                        if (DownloadProgress.shouldEmit(pct, lastPercent, now, lastPostAt)) {
                             lastPercent = pct
                             lastPostAt = now
                             handler.post { progressBar.progress = pct }
+                            DownloadNotifier.showProgress(
+                                context,
+                                notifyId,
+                                notifyTitle,
+                                "$notifyName $pct%",
+                                pct
+                            )
                         }
                     }
                 }
