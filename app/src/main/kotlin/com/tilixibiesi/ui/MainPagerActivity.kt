@@ -23,6 +23,7 @@ import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ToastUtils
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.ViewUtils
 import com.tilixibiesi.util.WindowUtils
 
@@ -208,6 +209,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
             pager.markTemporaryVisible(PAGE_MORE_SETTINGS, takeFocus = false)
         }
         pager.setCurrentPage(safeTarget, false)
+        if (TvCompat.isTv(this)) {
+            // TV 上遥控器靠焦点树导航；启动时把焦点落到导航项，否则按 D-pad 无目标。
+            requestNavFocus(safeTarget)
+        }
 
         AppPermissionsBridge.request(this)
 
@@ -375,6 +380,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         (NAV_HEIGHT_DP * resources.displayMetrics.density).toInt()
 
     private fun addPagerNavButton(navBar: LinearLayout, label: String, page: Int, iconRes: Int) {
+        val tvMode = TvCompat.isTv(this)
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -383,6 +389,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
             )
+            isFocusable = tvMode
+            isClickable = true
+            if (tvMode) TvCompat.applyFocusHighlight(this)
             setOnClickListener {
                 this@MainPagerActivity.setPage(page, smooth = false)
                 this@MainPagerActivity.updateNavHighlight()
@@ -408,6 +417,25 @@ class MainPagerActivity : BaseActivity(), PageHost {
         item.setTag(R.id.nav_icon_view, icon)
         item.setTag(R.id.nav_text_view, text)
         navBar.addView(item)
+    }
+
+    /** TV 模式把焦点移到当前页对应的底栏导航项；底栏关闭或页面不在底栏时放弃。 */
+    private fun requestNavFocus(page: Int) {
+        if (!TvCompat.isTv(this)) return
+        updateNavHighlight()
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+        val nav = content.findViewWithTag<View>(TAG_BOTTOM_NAV) as? ViewGroup ?: return
+        val activePage = when (page) {
+            PAGE_SETTINGS, PAGE_MORE_SETTINGS -> PAGE_ME
+            else -> page
+        }
+        nav.post {
+            if (isFinishing || isDestroyed) return@post
+            val target = (0 until nav.childCount)
+                .map { nav.getChildAt(it) }
+                .firstOrNull { (it.tag as? Int) == activePage }
+            target?.requestFocus()
+        }
     }
 
     private fun dpToPx(dp: Int): Int =
@@ -516,6 +544,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (position != PAGE_MORE_SETTINGS) {
             pager.requestClearTemporaryVisible(PAGE_MORE_SETTINGS)
         }
+        requestNavFocus(position)
     }
 
     fun updateNavHighlight() {
@@ -726,6 +755,28 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onKeyDown(keyCode, event)) return true
+        // TV 遥控器左右键切页：仅在焦点不在输入框/进度条/可横向滚动列表时消费，
+        // 避免干扰页内自身的横向焦点导航（如 B 站视频网格、SeekBar）。
+        if (event.repeatCount == 0 && TvCompat.isTv(this) &&
+            !TvCompat.shouldIgnoreHorizontalDpad(currentFocus)
+        ) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val prev = currentPosition - 1
+                    if (prev >= 0 && isPageAvailable(prev)) {
+                        setPage(prev, true)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val next = currentPosition + 1
+                    if (next < pages.size && isPageAvailable(next)) {
+                        setPage(next, true)
+                        return true
+                    }
+                }
+            }
+        }
         return super.onKeyDown(keyCode, event)
     }
 
@@ -819,6 +870,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         removeBottomNav()
         onStartBottomNav()
         updateNavHighlight()
+        requestNavFocus(currentPosition)
     }
 
     private fun isPageAvailable(page: Int): Boolean = when (page) {

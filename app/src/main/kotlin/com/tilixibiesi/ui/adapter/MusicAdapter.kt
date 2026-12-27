@@ -6,6 +6,7 @@ import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
 import com.tilixibiesi.util.AppLog
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.ViewUtils
 
 import android.content.Context
@@ -90,7 +91,13 @@ class MusicAdapter(
             // 圆角封面裁剪：XML 的 clipToOutline 要 API31，改用 API21 的 View 方法。
             holder.ivIndexCover.clipToOutline = true
             view.tag = holder
-            (view as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            if (TvCompat.isTv(view.context)) {
+                // TV 遥控器靠 ListView 行焦点上下移动，行内按钮不抢焦点；
+                // 手机继续屏蔽子控件焦点，保持原有触摸行为不变。
+                TvCompat.prepareListRow(view)
+            } else {
+                (view as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
 
             ViewUtils.applyScaleToItemView(view, positionProvider = {
                 (view.parent as? android.widget.ListView)?.getPositionForView(view) ?: -1

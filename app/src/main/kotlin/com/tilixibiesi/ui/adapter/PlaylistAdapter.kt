@@ -5,6 +5,7 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.PlaylistBean
 import com.tilixibiesi.util.FontUtils
+import com.tilixibiesi.util.TvCompat
 
 import android.content.Context
 import android.view.LayoutInflater
@@ -45,6 +46,9 @@ class PlaylistAdapter(
                 btnAdd = view.findViewById(R.id.btn_add_to_playlist)
             )
             view.tag = holder
+            if (TvCompat.isTv(context)) {
+                TvCompat.prepareListRow(view)
+            }
         } else {
             view = convertView
             holder = view.tag as ViewHolder

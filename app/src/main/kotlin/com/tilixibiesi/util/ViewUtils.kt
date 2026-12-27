@@ -12,7 +12,10 @@ import android.widget.ProgressBar
 object ViewUtils {
 
     fun applyScaleOnTouch(root: ViewGroup?) {
-        root?.let {
+        // TV 遥控器通过 KeyEvent 合成触摸事件触发点击；全树挂 OnTouchListener 会
+        // 干扰 D-pad 的点击派发，而 TV 上本来也没有触摸缩放需求，直接跳过。
+        if (root == null || TvCompat.isTv(root.context)) return
+        root.let {
             for (i in 0 until it.childCount) {
                 val child = it.getChildAt(i)
                 when (child) {
@@ -50,6 +53,11 @@ object ViewUtils {
         durationUp: Long = 100L
     ) {
         view.setOnTouchListener { v, event ->
+            if (!TvCompat.isTouchEvent(event)) {
+                // D-pad 确认键会让 View 合成触摸事件；此处返回 false 交还系统，
+                // 否则 OnTouchListener 吞掉事件会让焦点按钮的点击失效。
+                return@setOnTouchListener false
+            }
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     animateScale(v, scaleDown, durationDown)
@@ -87,6 +95,11 @@ object ViewUtils {
         }
 
         view.setOnTouchListener { v, event ->
+            if (!TvCompat.isTouchEvent(event)) {
+                // TV 下行焦点与长按走 ListView 自身的 KeyEvent 路径，
+                // 不在这里用触摸合成点击，避免与 ListView 的选择态冲突。
+                return@setOnTouchListener false
+            }
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.x
@@ -150,6 +163,7 @@ object ViewUtils {
     ) : View.OnTouchListener {
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            if (!TvCompat.isTouchEvent(event)) return false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     // 嵌套类不能访问外部 object 的 private 方法（会生成 SyntheticAccessor），
