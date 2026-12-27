@@ -419,22 +419,33 @@ class MainPagerActivity : BaseActivity(), PageHost {
         navBar.addView(item)
     }
 
-    /** TV 模式把焦点移到当前页对应的底栏导航项；底栏关闭或页面不在底栏时放弃。 */
+    /**
+     * TV 模式把焦点落到当前页首个可操作控件。
+     *
+     * 底栏开启时优先聚焦对应导航项，方便左右键切页；底栏关闭（这是电视上常见的
+     * 精简设置）时，不能停在找不到底栏的分支上，否则设置页/搜索页的 ScrollView
+     * 会保留焦点而 D-pad 无法进入按钮或搜索栏，必须退回页面自身的首个控件。
+     */
     private fun requestNavFocus(page: Int) {
         if (!TvCompat.isTv(this)) return
         updateNavHighlight()
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return
-        val nav = content.findViewWithTag<View>(TAG_BOTTOM_NAV) as? ViewGroup ?: return
+        val nav = content.findViewWithTag<View>(TAG_BOTTOM_NAV) as? ViewGroup
         val activePage = when (page) {
             PAGE_SETTINGS, PAGE_MORE_SETTINGS -> PAGE_ME
             else -> page
         }
-        nav.post {
-            if (isFinishing || isDestroyed) return@post
-            val target = (0 until nav.childCount)
-                .map { nav.getChildAt(it) }
-                .firstOrNull { (it.tag as? Int) == activePage }
-            target?.requestFocus()
+        if (nav != null) {
+            nav.post {
+                if (isFinishing || isDestroyed) return@post
+                val target = (0 until nav.childCount)
+                    .map { nav.getChildAt(it) }
+                    .firstOrNull { (it.tag as? Int) == activePage }
+                if (target != null) target.requestFocus()
+                else TvCompat.focusFirstControl(pages.getOrNull(page)?.pageView, currentFocus)
+            }
+        } else {
+            TvCompat.focusFirstControl(pages.getOrNull(page)?.pageView, currentFocus)
         }
     }
 
@@ -777,7 +788,18 @@ class MainPagerActivity : BaseActivity(), PageHost {
                 }
             }
         }
-        return super.onKeyDown(keyCode, event)
+        val handled = super.onKeyDown(keyCode, event)
+        // 悬浮播放条在自己那层，和当前页不在同一个 ViewGroup 里，系统焦点搜索
+        // 到它之后就出不来了（尤其底栏关闭时）。上下键走出播放条后把焦点带回当前页。
+        if (!handled && TvCompat.isTv(this) && currentFocus != null &&
+            (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+        ) {
+            val pageRoot = pages.getOrNull(currentPosition)?.pageView
+            if (pageRoot != null && !TvCompat.isAncestorOf(pageRoot, currentFocus)) {
+                TvCompat.focusFirstControl(pageRoot)
+            }
+        }
+        return handled
     }
 
     @Deprecated("Deprecated in Java")

@@ -9,6 +9,7 @@ import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ViewUtils
+import com.tilixibiesi.util.TvCompat
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -96,6 +97,7 @@ open class BaseActivity : Activity() {
             scaleTouchApplied = true
             val content = findViewById<ViewGroup>(android.R.id.content)
             ViewUtils.applyScaleOnTouch(content)
+            TvCompat.preparePageFocus(content)
         }
         onStartBottomNav()
     }

@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.SeekBar
 
 /**
@@ -86,6 +87,106 @@ object TvCompat {
                 current.canScrollHorizontally(1) ||
                 current.canScrollHorizontally(-1)
             ) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    /**
+     * TV 页面焦点准备：把整页里充当「容器」但会抢走焦点的 ScrollView / 根布局
+     * 变为不可聚焦，并给所有原生可点击/可聚焦控件套上焦点描边。
+     *
+     * 真机踩坑：Theme.Material 下 ScrollView 默认 focusable=true（我们没给它显式
+     * 设 false），而 ScrollView 自身被焦点选中后不会把焦点下传给子按钮。在底栏关闭
+     * 或切到设置/搜索页时，它就成了整页唯一的可聚焦目标，表现为「焦点无法移动到按钮、
+     * 也进不了搜索栏」。关闭容器焦点并把焦点落到第一个真正可操作的控件后，
+     * D-pad 的上下左右与 DPAD_CENTER 才能走标准焦点遍历。
+     */
+    fun preparePageFocus(root: View?) {
+        if (root == null || !isTv(root.context)) return
+        disableContainerFocus(root)
+        highlightFocusables(root)
+    }
+
+    private fun disableContainerFocus(view: View) {
+        // ScrollView / HorizontalScrollView 在 API 21+ 的 Theme.Material 下默认可聚焦，
+        // 但焦点落在它上面时 D-pad 仅在滚动内容，不会把焦点交给内部控件。
+        if (view is ScrollView || view is android.widget.HorizontalScrollView) {
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
+        }
+        if (view !is ViewGroup) return
+        for (i in 0 until view.childCount) {
+            disableContainerFocus(view.getChildAt(i))
+        }
+    }
+
+    private fun highlightFocusables(view: View) {
+        // 只对 Button / ImageButton / EditText / SeekBar 等默认自带焦点的控件加描边；
+        // 自定义列表行已由 prepareListRow 单独处理，避免重复包 StateListDrawable。
+        if (view is android.widget.Button || view is EditText || view is SeekBar) {
+            if (view.isFocusable) applyFocusHighlight(view)
+        }
+        if (view !is ViewGroup) return
+        for (i in 0 until view.childCount) {
+            highlightFocusables(view.getChildAt(i))
+        }
+    }
+
+    /**
+     * 在页面视图树里找到首个真正可操作的控件并请求焦点。
+     *
+     * 优先顺序：EditText（搜索栏）> Button（设置项）> 其它可聚焦控件。
+     * 跳过 ScrollView 等纯容器、GONE 视图、悬浮播放条（位于 root 之外）与
+     * 已聚焦的 View；`post` 保证布局/可见性完成后再执行。
+     */
+    fun focusFirstControl(root: View?, fallback: View? = null): Boolean {
+        if (root == null || !isTv(root.context)) return false
+        var requested = false
+        root.post {
+            if (!root.isAttachedToWindow || root.visibility != View.VISIBLE) return@post
+            if (root.findFocus()?.isFocusable == true) return@post
+            val target = findFirstControl(root) ?: fallback
+            if (target != null && target.isFocusable && target.visibility == View.VISIBLE) {
+                target.requestFocus()
+            }
+        }
+        return true
+    }
+
+    private fun findFirstControl(root: View): View? {
+        if (root.visibility != View.VISIBLE) return null
+        if (root is EditText && root.isFocusable) return root
+        if (root is ScrollView || root is android.widget.HorizontalScrollView) {
+            if (root !is ViewGroup) return null
+            for (i in 0 until root.childCount) {
+                findFirstControl(root.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        if (root is android.widget.AdapterView<*>) {
+            // ListView / GridView 自身是焦点目标，由系统管理选中项，不往子行里钻。
+            return root.takeIf { it.isFocusable }
+        }
+        if (root is android.widget.Button && root.isFocusable) return root
+        if (root is SeekBar && root.isFocusable) return root
+        if (root.isFocusable && !isContainerOnly(root)) return root
+        if (root !is ViewGroup) return null
+        for (i in 0 until root.childCount) {
+            findFirstControl(root.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun isContainerOnly(view: View): Boolean =
+        view is ViewGroup && !view.isClickable && !view.isLongClickable
+
+    /** 判断 view 是否位于 root 的视图子树中。 */
+    fun isAncestorOf(root: View?, view: View?): Boolean {
+        if (root == null || view == null) return false
+        var current: View? = view
+        while (current != null) {
+            if (current === root) return true
             current = current.parent as? View
         }
         return false

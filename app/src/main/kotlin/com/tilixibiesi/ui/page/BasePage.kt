@@ -4,6 +4,7 @@ import com.tilixibiesi.data.LocalizedResources
 import com.tilixibiesi.ui.LocalizedViewFactory
 import com.tilixibiesi.util.BroadcastReceiverCompat
 import com.tilixibiesi.util.ViewUtils
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.bestEffort
 
 import android.app.Activity
@@ -147,6 +148,7 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
         onCreate(savedInstanceState)
         val v = pageView ?: error("${javaClass.simpleName} 未在 onCreate 中调用 setContentView")
         if (v is ViewGroup) ViewUtils.applyScaleOnTouch(v)
+        TvCompat.preparePageFocus(v)
         created = true
         return v
     }
