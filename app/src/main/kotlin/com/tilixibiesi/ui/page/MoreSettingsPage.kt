@@ -3,6 +3,7 @@ package com.tilixibiesi.ui.page
 import com.tilixibiesi.R
 import com.tilixibiesi.data.FootprintUtils
 import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.SettingsSchema
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.ui.widget.HsvColorPicker
 import com.tilixibiesi.util.AppLog
@@ -108,12 +109,19 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
     private fun initMoreSliders() {
         sbFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                tvFontSizePreview.text = LanguageUtils.getString(this@MoreSettingsPage, R.string.current_font_size, progress)
-                tvFontSizePreview.textSize = progress.toFloat()
-                if (fromUser) {
-                    etFontSizeInput.setText(String.format(Locale.getDefault(), "%d", progress))
-                    SpUtils.saveFontSize(this@MoreSettingsPage, progress)
-                }
+                // 只有用户拖动才改字号；程序化 setProgress（恢复界面/输入框同步）由调用方自己刷新预览，
+                // 这里不能覆盖已保存的字号预览。
+                if (!fromUser) return
+                // XML 的 android:min 是 API26，API21 上 SeekBar 的下限恒为 0；
+                // 字体大小下限 12，先钳制再预览/回填/保存，避免拖到 0..11 把字号改坏。
+                val size = progress.coerceIn(SettingsSchema.FONT_SIZE_MIN, SettingsSchema.FONT_SIZE_MAX)
+                // 拖到 12 以下时把滑块位置也拉回 12，模拟 API26+ 有 min 时的“拖不动”手感。
+                // setProgress 会再回调一次 onProgressChanged(fromUser=false)，上面已直接返回。
+                if (size != progress) seekBar.progress = size
+                tvFontSizePreview.text = LanguageUtils.getString(this@MoreSettingsPage, R.string.current_font_size, size)
+                tvFontSizePreview.textSize = size.toFloat()
+                etFontSizeInput.setText(String.format(Locale.getDefault(), "%d", size))
+                SpUtils.saveFontSize(this@MoreSettingsPage, size)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
@@ -130,7 +138,8 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
                     val size = str.toInt()
                     if (size <= 0) etFontSizeInput.error = LanguageUtils.getString(this@MoreSettingsPage, R.string.error_font_size_positive)
                     else {
-                        sbFontSize.progress = minOf(size, sbFontSize.max)
+                        // 输入框保留原有语义：>0 的原值照存；滑块只负责显示，位置钳到 12..24。
+                        sbFontSize.progress = size.coerceIn(SettingsSchema.FONT_SIZE_MIN, sbFontSize.max)
                         tvFontSizePreview.text = LanguageUtils.getString(this@MoreSettingsPage, R.string.current_font_size, size)
                         tvFontSizePreview.textSize = size.toFloat()
                         SpUtils.saveFontSize(this@MoreSettingsPage, size)
@@ -264,7 +273,7 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
     }
 
     override fun loadCurrentSettings() {
-        loadInitialSettings { applyMoreSettingsToUI() }
+        loadInitialSettings { applyMoreSettingsControlsToUI() }
     }
 
     /**
@@ -273,9 +282,23 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
      */
     override fun onPageShow() {
         super.onPageShow()
-        applyMoreSettingsToUI()
+        applyMoreSettingsControlsToUI()
         applyCardGlass()
         reapplyCollapsedSections()
+    }
+
+    /**
+     * 刷新本页控件后，把字号滑块位置钳到有效区间 12..24。
+     *
+     * [applyMoreSettingsToUI] 里的 [applyFontControlsFromSettings] 会直接
+     * `progress = SpUtils.getFontSize()`；API21 上 SeekBar 没有 `android:min`，
+     * 若已保存字号是输入框允许的 1..11，滑块会停在 0..11 那一档。
+     * 已保存值本身保持不变，只把滑块显示位置对齐到 12 起。
+     */
+    private fun applyMoreSettingsControlsToUI() {
+        applyMoreSettingsToUI()
+        sbFontSize.progress = SpUtils.getFontSize(this)
+            .coerceIn(SettingsSchema.FONT_SIZE_MIN, SettingsSchema.FONT_SIZE_MAX)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

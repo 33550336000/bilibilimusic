@@ -6,7 +6,8 @@
     android:layout_gravity="bottom"
     android:orientation="vertical"
     android:visibility="gone"
-    android:layout_marginHorizontal="10dp"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="10dp"
     android:layout_marginBottom="10dp"
     android:elevation="12dp">
 
@@ -14,8 +15,10 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="10dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -71,7 +74,8 @@
             android:gravity="center"
             android:background="?android:attr/selectableItemBackground"
             android:textAllCaps="false"
-            android:paddingHorizontal="10dp" />
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp" />
 
         <ImageButton
             android:id="@+id/btn_timer"

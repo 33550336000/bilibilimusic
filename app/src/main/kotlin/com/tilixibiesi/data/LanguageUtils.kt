@@ -11,6 +11,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.os.Build
 
 import java.io.File
 import java.net.HttpURLConnection
@@ -153,7 +154,14 @@ object LanguageUtils {
     }
 
     fun currentVersionCode(context: Context): Int = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        // longVersionCode 是 API 28+；低版本把 versionCode 转成同一语义
+        if (Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode
+        }
     } catch (e: Exception) {
         AppLog.d(TAG, "读取版本号失败: ${e.message}")
         0
@@ -407,7 +415,14 @@ object LanguageUtils {
 
     private fun systemLocale(): Locale? {
         return try {
-            Resources.getSystem().configuration.locales[0]
+            val config = Resources.getSystem().configuration
+            // Configuration.locales 是 API 24+；更早的版本只有单数的 configuration.locale
+            if (Build.VERSION.SDK_INT >= 24) {
+                config.locales[0]
+            } else {
+                @Suppress("DEPRECATION")
+                config.locale
+            }
         } catch (e: Exception) {
             AppLog.d(TAG, "读取系统语言失败: ${e.message}")
             null

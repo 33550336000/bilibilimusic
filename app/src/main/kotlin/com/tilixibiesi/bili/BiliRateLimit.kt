@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * ## 三态判定
  * - 内存里 `limitedUntilMs` 是唯一真相，读它不碰磁盘
- *   （[isLimited] 会被 UI 线程序列调用，绝不能在里面读 `/sdcard`）
+ *   （[isLimited] 会被 UI 线程序列调用，绝不能在里面读磁盘）
  * - 落盘只是为了"杀掉进程重启后还记得自己被限流过"
  * - 判定优先级：内存窗口 > 磁盘窗口
  *

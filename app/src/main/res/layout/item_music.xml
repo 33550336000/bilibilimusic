@@ -3,7 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="56dp"
     android:background="@null"
-    android:paddingHorizontal="16dp">
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp">
     <FrameLayout
         android:id="@+id/layout_lead"
         android:layout_width="wrap_content"
@@ -14,7 +15,6 @@
             android:layout_width="30dp"
             android:layout_height="match_parent"
             android:background="@drawable/bg_item_cover"
-            android:clipToOutline="true"
             android:scaleType="centerCrop"
             android:src="@drawable/ic_cover_placeholder"
             android:contentDescription="@string/video_cover"

@@ -155,7 +155,13 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
             activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
         if (vibrator != null) {
-            vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
+            // VibrationEffect 是 API 26+；更早的系统走旧的 vibrate(long) 重载
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(50)
+            }
         }
         setPlaybackSpeed(2.0f)
         longPressTriggered = true
@@ -795,11 +801,14 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         val mp = mediaPlayer
         if (mp != null) {
             val wasPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
-            runCatching { mp.playbackParams = PlaybackParams().setSpeed(speed) }
-                .onFailure { AppLog.d(TAG, "设置播放速度 ${speed}x 失败: ${it.message}") }
-            if (!wasPlaying && runCatching { mp.isPlaying }.getOrDefault(false)) {
-                runCatching { mp.pause() }
-                    .onFailure { AppLog.d(TAG, "倍速后恢复原暂停状态失败: ${it.message}") }
+            // playbackParams / PlaybackParams 是 API 23+；更早的系统没有倍速能力，直接跳过
+            if (Build.VERSION.SDK_INT >= 23) {
+                runCatching { mp.playbackParams = PlaybackParams().setSpeed(speed) }
+                    .onFailure { AppLog.d(TAG, "设置播放速度 ${speed}x 失败: ${it.message}") }
+                if (!wasPlaying && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    runCatching { mp.pause() }
+                        .onFailure { AppLog.d(TAG, "倍速后恢复原暂停状态失败: ${it.message}") }
+                }
             }
         }
         danmaku.setPlaybackSpeed(speed)
@@ -1092,7 +1101,10 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 tvTitle.text = video.title
                 layoutFullscreen.visibility = View.VISIBLE
                 callback?.setSystemUIForFullscreen()
-                activity.window.decorView.foreground = null
+                // View.setForeground 是 API 23+；低版本本来也没有前景层
+                if (Build.VERSION.SDK_INT >= 23) {
+                    activity.window.decorView.foreground = null
+                }
                 callback?.onFullscreenOpened()
             }
         }
@@ -1110,9 +1122,30 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         }
     }
 
+    /**
+     * 状态栏高度，用于顶部手势阈值区判定。
+     *
+     * 分三段取：
+     * - API 30+：`WindowInsets.Type.statusBars()`
+     * - API 23-29：`rootWindowInsets.systemWindowInsetTop`
+     * - API 21-22：还没有 `rootWindowInsets`，退回系统资源 `status_bar_height`
+     *
+     * 低版本的 `getIdentifier` 是内部资源读取，lint 的 `InternalInsetResource` /
+     * `DiscouragedApi` 会提示，这里明确豁免（仅作为最后兜底，30+ 不会走这条路径）。
+     */
+    @SuppressLint("InternalInsetResource", "DiscouragedApi")
     private fun getStatusBarHeight(): Int {
-        val insets = activity.window.decorView.rootWindowInsets
-        return insets?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+        if (Build.VERSION.SDK_INT >= 30) {
+            val insets = activity.window.decorView.rootWindowInsets
+            return insets?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            @Suppress("DEPRECATION")
+            val top = activity.window.decorView.rootWindowInsets?.systemWindowInsetTop ?: 0
+            return top
+        }
+        val resId = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) activity.resources.getDimensionPixelSize(resId) else 0
     }
 
     private fun dpToPx(dp: Int): Int = (dp * activity.resources.displayMetrics.density).toInt()

@@ -18,9 +18,6 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderEffect
-import android.graphics.RenderNode
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -54,10 +51,12 @@ import java.util.WeakHashMap
  *    **缩小 [DOWNSCALE] 倍**的离屏 Bitmap。缩小的目的是把模糊成本降到 1/9。
  *    绘制前要做坐标换算——`getLocationInWindow` 求两者偏移，再 `clipRect` + `scale` + `translate`，
  *    把源 View 的内容对齐到自己这块画布上（含 `scrollX/scrollY`，否则列表滚动时背景会错位）。
- * 2. [recordBlurNode] / [ensureShaderEffect]：用 `RenderNode` + `RenderEffect.createBlurEffect`
- *    对这张 Bitmap 做模糊；Android 13+ 且 AGSL 可用时才走 [RuntimeShader]。
- * 3. [drawShaderPass]：把模糊结果作为 `uBackdrop` 纹理喂给 [GLASS_AGSL] 着色器，逐像素做圆角折射、
- *    边缘高光与色调适配；不支持时降级到 [drawFallback]（只有模糊 + 简单渐变）。
+ * 2. `Api31GlassRenderer`：用 `RenderNode` + `RenderEffect.createBlurEffect` 对这张 Bitmap
+ *    做模糊；Android 13+ 且 AGSL 可用时才走 `RuntimeShader`。所有 API>21 的渲染类型与缓存
+ *    状态都隔离在 `Api31GlassRenderer` 里，本类只通过 [GlassRenderer] 接口调用，API 21 不加载它。
+ * 3. `Api31GlassRenderer.drawShaderPass`：把模糊结果作为 `uBackdrop` 纹理喂给 [GLASS_AGSL]
+ *    着色器，逐像素做圆角折射、边缘高光与色调适配；不支持时降级到
+ *    `Api31GlassRenderer.drawFallback`（只有模糊 + 简单渐变）。
  *
  * ## 两个容易踩的点
  * - **重入保护**：捕获背景时会把「父容器」画一遍，而父容器里又包含本 View，
@@ -141,9 +140,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         /** 亮度迟滞带：跨过 0.48±0.06 才翻转明暗，避免滑动时文字/图标颜色反复跳变。 */
         private const val DARK_LUMA_HYSTERESIS = 0.06f
 
-        /** 传给着色器的 uAdapt 量化步长：抑制微小亮度抖动导致的 RenderEffect 频繁重建。 */
-        private const val ADAPT_SHADER_QUANTUM = 0.04f
-
         /** 滚动活跃窗口：滚动停止后仍逐帧重采一小段时间，覆盖 fling 末帧与惯性尾迹。 */
         private const val SCROLL_ACTIVE_WINDOW_MS = 120L
 
@@ -221,18 +217,18 @@ class LiquidGlassLayout @JvmOverloads constructor(
             invalidateLiveInstances()
         }
 
-        private val shaderSupported: Boolean by lazy {
-            Build.VERSION.SDK_INT >= 33 && runCatching { RuntimeShader(GLASS_AGSL) }.isSuccess
-        }
-
         internal val blurSupported: Boolean
             get() = Build.VERSION.SDK_INT >= 31
 
         /**
          * 当前设备能否走玻璃渲染路径。
          *
-         * Android 12（31/32）没有 AGSL，但 RenderNode 模糊可用，走 [drawFallback] 的
-         * 「模糊 + 半透明 tint」毛玻璃降级；Android 13+ 走完整着色器。
+         * Android 12（31/32）没有 AGSL，但 RenderNode 模糊可用，走
+         * `Api31GlassRenderer.drawFallback` 的「模糊 + 半透明 tint」毛玻璃降级；
+         * Android 13+ 走完整着色器。
+         * Android 11 及以下没有 RenderNode / RenderEffect，这里返回 false，
+         * 调用方会退回普通半透明底；即使被强行设成 `glassEnabled = true`，
+         * `onDraw` 也会走 `drawSolid`/不绘制，不触碰任何新 API。
          */
         fun isAvailable(): Boolean = blurSupported
 
@@ -322,7 +318,8 @@ class LiquidGlassLayout @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
-            blurEffect = null
+            // 模糊半径变了，让渲染实现丢弃缓存的模糊 RenderEffect，下次绘制重建。
+            if (blurSupported) renderer?.resetBlurEffect()
             padPx = computePadPx()
             invalidateBackdrop()
             invalidate()
@@ -395,7 +392,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         strokeWidth = density
         color = 0x1F000000
     }
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outlinePath = Path()
 
@@ -406,44 +402,48 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
     private var backdropGeneration = 0
 
+    /**
+     * 渲染器读取帧状态用的可复用快照。绘制前由 [syncGlassFrameState] 写入当帧数值；
+     * 只含 API 21 类型，API 21 上不会触碰任何新 API。
+     */
+    private val glassFrameState = GlassFrameState(clipPath, boundsF, tintPaint)
+
+    /**
+     * 把当前帧字段同步给渲染器快照。数值直接读原字段，语义与原实现逐项一致。
+     * 只在 API 31+（blurSupported）真的有背景可画时调用。
+     */
+    private fun syncGlassFrameState() {
+        val s = glassFrameState
+        s.glassWidth = width
+        s.glassHeight = height
+        s.glassPadPx = padPx
+        s.glassCornerPx = cornerPx
+        s.glassBevelPx = bevelPx
+        s.glassTiltX = tiltX
+        s.glassTiltY = tiltY
+        s.glassPress = press
+        s.glassTouchX = touchX
+        s.glassTouchY = touchY
+        s.glassTouchAmt = touchAmt
+        s.glassAdaptLuma = adaptLuma
+        s.glassBackdropGeneration = backdropGeneration
+        s.glassBlurRadiusPx = blurRadiusDp * density / DOWNSCALE
+    }
+
+    /**
+     * API 31+ 的渲染实现；API 21~30 恒为 null 且不会实例化含新 API 的实现类。
+     *
+     * 构造时机与原实现一致：原来 blurNode/shaderNode 就是在构造器里创建的，这里在
+     * API 31+ 构造时实例化渲染器，API 21 走 `blurSupported == false` 分支跳过。
+     * 工厂 [createGlassRenderer] 内部再判一次 `SDK_INT >= 31`，双保险。
+     */
+    private val renderer: GlassRenderer? =
+        if (blurSupported) createGlassRenderer(glassFrameState) else null
+
     private var lumaRows: IntArray? = null
 
     private var specGradient: LinearGradient? = null
     private var specGradientKey = 0L
-
-    private var shaderNodeW = -1
-    private var shaderNodeH = -1
-    private var shaderNodeBw = -1
-    private var shaderNodeBh = -1
-    private var shaderNodeGeneration = -1
-    private var shaderNodePad = Float.NaN
-
-    private var blurNodeGeneration = -1
-    private var blurNodeW = -1
-    private var blurNodeH = -1
-
-    private var shader: RuntimeShader? = null
-    private var shaderBroken = false
-    private var blurEffect: RenderEffect? = null
-    private var blurEffectRadius = Float.NaN
-    private var shaderEffect: RenderEffect? = null
-
-    private var effectWidth = -1
-    private var effectHeight = -1
-    private var effectPad = Float.NaN
-    private var effectCorner = Float.NaN
-    private var effectBevel = Float.NaN
-    private var effectTiltX = Float.NaN
-    private var effectTiltY = Float.NaN
-    private var effectPress = Float.NaN
-    private var effectAdapt = Float.NaN
-    private var effectTouchX = Float.NaN
-    private var effectTouchY = Float.NaN
-    private var effectTouchAmt = Float.NaN
-
-    private val blurNode = RenderNode("liquidGlassBlur")
-    private val shaderNode = RenderNode("liquidGlassShader")
-    private val blurRect = RectF()
 
     private val selfLoc = IntArray(2)
     private val srcLoc = IntArray(2)
@@ -483,7 +483,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
     private var adaptInitialized = false
     private var lastNotifiedLuma = -1f
     private var lastNotifiedDark: Boolean? = null
-    private var shaderAdapt = Float.NaN
 
     /** 最近一次视图树滚动事件时间；活跃窗口内按显示帧率逐帧重采，不依赖签名命中。 */
     private var lastScrollEventMs = 0L
@@ -539,10 +538,19 @@ class LiquidGlassLayout @JvmOverloads constructor(
     init {
         setWillNotDraw(false)
         outlineProvider = object : ViewOutlineProvider() {
+            // `Outline.setPath` 是 API 30 才有的；这里显式按 SDK 分支，API 21~29 走
+            // setRoundRect（仍是原来的圆角近似）。方法内只有这一处新 API 调用，已加
+            // SDK 守卫，加 @SuppressLint("NewApi") 只是防止 lint 对 runCatching 内
+            // 的调用丢失版本判断。
+            @SuppressLint("NewApi")
             override fun getOutline(view: View, outline: Outline) {
                 buildSquirclePath(outlinePath, view.width.toFloat(), view.height.toFloat(), cornerPx)
-                runCatching { outline.setPath(outlinePath) }
-                    .onFailure { outline.setRoundRect(0, 0, view.width, view.height, cornerPx) }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    runCatching { outline.setPath(outlinePath) }
+                        .onFailure { outline.setRoundRect(0, 0, view.width, view.height, cornerPx) }
+                } else {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
             }
         }
     }
@@ -652,19 +660,9 @@ class LiquidGlassLayout @JvmOverloads constructor(
         backdrop = null
         captureCanvas = null
 
-        bestEffort {
-            if (blurNode.hasDisplayList()) blurNode.setPosition(0, 0, 0, 0)
-            if (shaderNode.hasDisplayList()) shaderNode.setPosition(0, 0, 0, 0)
-        }
-        blurNodeGeneration = -1
-        shaderNodeGeneration = -1
-        shaderAdapt = Float.NaN
-        shaderNodeW = -1
-        shaderNodeH = -1
-        shaderNodeBw = -1
-        shaderNodeBh = -1
-        shaderNodePad = Float.NaN
-        shaderEffect = null
+        // RenderNode 位置重置与着色器节点 / RenderEffect 缓存清理都交给渲染器；
+        // API 21 没有渲染器（blurSupported=false），不会触碰任何新 API。
+        if (blurSupported) renderer?.release()
         invalidateBackdrop()
     }
 
@@ -819,17 +817,29 @@ class LiquidGlassLayout @JvmOverloads constructor(
             return
         }
 
-        var drawn = false
-        if (canvas.isHardwareAccelerated && shaderSupported) {
-            drawn = try {
-                drawShaderPass(canvas, bmp)
-            } catch (_: Throwable) {
-                AppLog.d(TAG, "shader 绘制失败，回退模糊毛玻璃")
-                shaderBroken = true
-                false
+        // 只有 API 31+（blurSupported）才可能有非空 bmp；再显式用 blurSupported 门控一次，
+        // 保证 API 21 连 renderer 字段都不触碰。
+        if (blurSupported) {
+            // 必须在 refreshBackdropIfNeeded 之后同步：本次采样可能更新了 adaptLuma，
+            // 着色器 uniform 与 effect 缓存判据都要用最新值。
+            syncGlassFrameState()
+            var drawn = false
+            if (canvas.isHardwareAccelerated && renderer?.shaderSupported == true) {
+                drawn = try {
+                    renderer?.drawShaderPass(canvas, bmp) == true
+                } catch (_: Throwable) {
+                    AppLog.d(TAG, "shader 绘制失败，回退模糊毛玻璃")
+                    renderer?.markShaderBroken()
+                    false
+                }
+            }
+            if (!drawn) {
+                // 原 drawFallback 在模糊绘制后重算 tint / border（采样可能刚更新亮度）。
+                // 放在这里与旧时序等价：luma 在 refreshBackdropIfNeeded 后不会再变。
+                updateTintPaints()
+                renderer?.drawFallback(canvas, bmp)
             }
         }
-        if (!drawn) drawFallback(canvas, bmp)
 
         drawSpecular(canvas)
         canvas.drawPath(clipPath, borderPaint)
@@ -848,152 +858,10 @@ class LiquidGlassLayout @JvmOverloads constructor(
         }
     }
 
-    private fun paddedWidth(): Float = width + 2f * padPx
-    private fun paddedHeight(): Float = height + 2f * padPx
-
-    @SuppressLint("NewApi")
-    private fun drawShaderPass(canvas: Canvas, bmp: Bitmap): Boolean {
-        val s = ensureShader() ?: return false
-
-        s.setFloatUniform("uSize", width.toFloat(), height.toFloat())
-        s.setFloatUniform("uOffset", padPx, padPx)
-        s.setFloatUniform("uCorner", cornerPx)
-        s.setFloatUniform("uBevel", bevelPx)
-        s.setFloatUniform("uTilt", tiltX, tiltY)
-        s.setFloatUniform("uPress", press)
-        // 量化 uAdapt：背景明暗小幅抖动不重建 RenderEffect，避免玻璃观感闪烁。
-        val adaptQuantized = (adaptLuma / ADAPT_SHADER_QUANTUM).toInt() * ADAPT_SHADER_QUANTUM
-        s.setFloatUniform("uAdapt", adaptQuantized)
-        shaderAdapt = adaptQuantized
-        s.setFloatUniform("uTouch", touchX, touchY)
-        s.setFloatUniform("uTouchAmt", touchAmt)
-
-        val bw = bmp.width
-        val bh = bmp.height
-        val nodeW = paddedWidth().toInt().coerceAtLeast(width)
-        val nodeH = paddedHeight().toInt().coerceAtLeast(height)
-        recordBlurNode(bmp, bw, bh)
-
-        val reuseShaderNode = shaderNodeW == nodeW && shaderNodeH == nodeH &&
-            shaderNodeBw == bw && shaderNodeBh == bh &&
-            shaderNodePad == padPx &&
-            shaderNodeGeneration == backdropGeneration &&
-            shaderNode.hasDisplayList()
-        if (!reuseShaderNode) {
-            shaderNode.setPosition(0, 0, nodeW, nodeH)
-            val nc = shaderNode.beginRecording(nodeW, nodeH)
-            nc.scale(nodeW.toFloat() / bw, nodeH.toFloat() / bh)
-            nc.drawRenderNode(blurNode)
-            shaderNode.endRecording()
-            shaderNodeW = nodeW
-            shaderNodeH = nodeH
-            shaderNodeBw = bw
-            shaderNodeBh = bh
-            shaderNodePad = padPx
-            shaderNodeGeneration = backdropGeneration
-        }
-        shaderNode.setRenderEffect(ensureShaderEffect(s))
-
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-        canvas.translate(-padPx, -padPx)
-        canvas.drawRenderNode(shaderNode)
-        canvas.restoreToCount(save)
-        return true
-    }
-
-    @SuppressLint("NewApi")
-    private fun ensureShaderEffect(s: RuntimeShader): RenderEffect {
-        val cached = shaderEffect
-        if (cached != null &&
-            effectWidth == width &&
-            effectHeight == height &&
-            effectPad == padPx &&
-            effectCorner == cornerPx &&
-            effectBevel == bevelPx &&
-            effectTiltX == tiltX &&
-            effectTiltY == tiltY &&
-            effectPress == press &&
-            effectAdapt == shaderAdapt &&
-            effectTouchX == touchX &&
-            effectTouchY == touchY &&
-            effectTouchAmt == touchAmt
-        ) {
-            return cached
-        }
-        val rebuilt = RenderEffect.createRuntimeShaderEffect(s, "uBackdrop")
-        shaderEffect = rebuilt
-        effectWidth = width
-        effectHeight = height
-        effectPad = padPx
-        effectCorner = cornerPx
-        effectBevel = bevelPx
-        effectTiltX = tiltX
-        effectTiltY = tiltY
-        effectPress = press
-        effectAdapt = shaderAdapt
-        effectTouchX = touchX
-        effectTouchY = touchY
-        effectTouchAmt = touchAmt
-        return rebuilt
-    }
-
-    @SuppressLint("NewApi")
-    private fun recordBlurNode(bmp: Bitmap, bw: Int, bh: Int) {
-        val radius = blurRadiusDp * density / DOWNSCALE
-
-        val reused = blurNodeW == bw && blurNodeH == bh &&
-            blurNodeGeneration == backdropGeneration && blurEffectRadius == radius &&
-            blurNode.hasDisplayList()
-        if (!reused) {
-            blurNode.setPosition(0, 0, bw, bh)
-            val bc = blurNode.beginRecording(bw, bh)
-            blurRect.set(0f, 0f, bw.toFloat(), bh.toFloat())
-            bc.drawBitmap(bmp, null, blurRect, bitmapPaint)
-            blurNode.endRecording()
-            blurNodeW = bw
-            blurNodeH = bh
-            blurNodeGeneration = backdropGeneration
-        }
-        if (blurEffect == null || blurEffectRadius != radius) {
-            blurEffect = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
-            blurEffectRadius = radius
-        }
-        if (!reused) blurNode.setRenderEffect(blurEffect)
-    }
-
-    /**
-     * Android 12 及 shader 不可用时的降级路径：RenderNode 模糊 + 自适应半透明 tint。
-     *
-     * 不再退化成纯白块；采样框带 padding，所以模糊边缘也不会露黑边。
-     */
-    private fun drawFallback(canvas: Canvas, bmp: Bitmap) {
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-
-        val ready = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
-            runCatching { recordBlurNode(bmp, bmp.width, bmp.height) }.isSuccess
-
-        val inner = canvas.save()
-        val nodeW = paddedWidth()
-        val nodeH = paddedHeight()
-        canvas.translate(-padPx, -padPx)
-        if (ready) {
-            canvas.scale(nodeW / bmp.width, nodeH / bmp.height)
-            canvas.drawRenderNode(blurNode)
-        } else {
-            canvas.scale(nodeW / bmp.width, nodeH / bmp.height)
-            canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
-        }
-        canvas.restoreToCount(inner)
-
-        updateTintPaints()
-        canvas.drawRect(boundsF, tintPaint)
-        canvas.restoreToCount(save)
-    }
-
     private fun drawSpecular(canvas: Canvas) {
-        if (shaderSupported && !shaderBroken && shader != null) return
+        // 只有着色器路径真正生效时才跳过纯 Canvas 高光层；API 31/32 与 API 21
+        // （renderer 为 null）都保留原来的高光渐变。
+        if (blurSupported && renderer?.isShaderActive() == true) return
         if (abs(tiltX) <= 0.001f && abs(tiltY) <= 0.001f && touchAmt <= 0.001f) return
 
         val save = canvas.save()
@@ -1166,20 +1034,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         }
     }
 
-    @SuppressLint("NewApi")
-    private fun ensureShader(): RuntimeShader? {
-        if (Build.VERSION.SDK_INT < 33) return null
-        if (shaderBroken) return null
-        shader?.let { return it }
-        return try {
-            RuntimeShader(GLASS_AGSL).also { shader = it }
-        } catch (_: Throwable) {
-            AppLog.d(TAG, "创建 RuntimeShader 失败，回退纯色")
-            shaderBroken = true
-            null
-        }
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         trackPress(event)
@@ -1262,7 +1116,17 @@ class LiquidGlassLayout @JvmOverloads constructor(
     private fun animatePress(target: Float, durationMs: Long, easing: android.animation.TimeInterpolator?) {
         if (press == target) return
         pressAnimator?.cancel()
-        if (shaderEffect == null && !shaderSupported) {
+        // 原判据是「shaderEffect == null && !shaderSupported」直接设值、不播动画：
+        // - API 31/32：有 RenderEffect 模糊但无 AGSL，shaderSupported=false、
+        //   shaderEffect 恒为 null → 直接设值；
+        // - API 33+：shaderSupported 为 true（探测成功），即使第一次绘制前 shaderEffect
+        //   还是 null，原判据也是 false → 照常播按压动画；
+        // - API 21：没有渲染器，shaderSupported=false、shaderEffect 恒为 null → 直接设值。
+        // 等价写法：`shaderEffect != null || shaderSupported` 时播动画。
+        val shaderEffectReady = blurSupported && (renderer?.let {
+            it.hasShaderEffect() || it.shaderSupported
+        } == true)
+        if (!shaderEffectReady) {
             press = target
             return
         }

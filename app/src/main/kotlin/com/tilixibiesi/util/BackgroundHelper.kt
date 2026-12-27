@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -91,9 +92,10 @@ object BackgroundHelper {
 
     private fun isLandscape(context: Context): Boolean {
         // BaseActivity 的 LocalizedResources 只捕获创建时的 configuration，旋转后可能过期；
-        // 窗口的实际宽高才是当前方向。
+        // 窗口的实际宽高才是当前方向。currentWindowMetrics 是 API 30+；低版本退回
+        // DisplayMetrics（应用级 resources 的宽高同样反映当前方向）。
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        if (wm != null) {
+        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
             val bounds = wm.currentWindowMetrics.bounds
             if (bounds.width() > 0 && bounds.height() > 0) return bounds.width() > bounds.height()
         }
@@ -185,7 +187,12 @@ object BackgroundHelper {
             return false
         }
         if (bmp == null) {
-            val fallbackColor = context.getColor(R.color.activity_bg)
+            val fallbackColor = if (Build.VERSION.SDK_INT >= 23) {
+                context.getColor(R.color.activity_bg)
+            } else {
+                @Suppress("DEPRECATION")
+                context.resources.getColor(R.color.activity_bg)
+            }
             if (previous is ColorDrawable && previous.color == fallbackColor) return false
             rootView.background = ColorDrawable(fallbackColor)
             return true

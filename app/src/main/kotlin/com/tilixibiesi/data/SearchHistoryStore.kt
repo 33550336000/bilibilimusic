@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 搜索历史（最多 [LIMIT] 条）。
  *
- * 读的是 `/sdcard` 上的 JSON，而 [load] 会被"弹出搜索历史"这类 UI 动作直接调用。
+ * 读的是存储根上的 JSON，而 [load] 会被"弹出搜索历史"这类 UI 动作直接调用。
  * 用一个进程内缓存把读盘收敛到一次：首次读之后都以内存为准。
  *
  * 写入分两步：[add]/[remove] 在**调用线程**（主线程）同步更新 [cached]，再把快照
@@ -98,7 +98,13 @@ object SearchHistoryStore {
                         false
                     }
                     if (ok) {
-                        lastWrittenSeq.updateAndGet { prev -> maxOf(prev, seq) }
+                        // AtomicLong.updateAndGet 是 API 24+，这里用 CAS 循环保持
+                        // "只增不减取最大值"的语义：发现已有更大序号就无需再写。
+                        while (true) {
+                            val prev = lastWrittenSeq.get()
+                            if (prev >= seq) break
+                            if (lastWrittenSeq.compareAndSet(prev, seq)) break
+                        }
                     } else {
                         AppLog.d(TAG, "搜索历史未落盘（磁盘不可写），本条最多丢失: seq=$seq")
                     }

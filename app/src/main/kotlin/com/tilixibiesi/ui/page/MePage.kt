@@ -103,6 +103,9 @@ class MePage(base: Context) : BasePage(base) {
         tvSyncStatus = findViewById(R.id.tv_me_sync_status)
         tvStatusDetail = findViewById(R.id.tv_me_status_detail)
         ivAvatar = findViewById(R.id.iv_me_avatar)
+        // API31 才支持 XML 里的 android:clipToOutline，这里用 API21 可用的 View 方法
+        // 保留头像按 bg_me_avatar 圆形轮廓裁剪的效果。
+        ivAvatar?.clipToOutline = true
         btnLogin = findViewById(R.id.btn_me_login)
         btnLogout = findViewById(R.id.btn_me_logout)
 

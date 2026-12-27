@@ -7,7 +7,6 @@
 
     <path
         android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
         android:pathData="M12,2.2a9.8,9.8 0 1,1 0,19.6a9.8,9.8 0 1,1 0,-19.6zM12,4.4a7.6,7.6 0 1,0 0,15.2a7.6,7.6 0 1,0 0,-15.2z" />
 
     <path

@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     
+    <!-- 默认存储根是应用私有目录 /data/data/com.tilixibiesi，不需要该权限；
+         仅当用户把存储根显式切到外部存储（API 30+）时才用于“所有文件访问”引导。 -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

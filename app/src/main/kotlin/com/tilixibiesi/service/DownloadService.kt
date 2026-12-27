@@ -4,12 +4,12 @@ import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DownloadNotifier
+import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.bestEffort
 
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.IBinder
 
 /**
@@ -48,16 +48,17 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         // 进程/系统回收服务时清掉常驻通知，避免留下一条"正在下载"的僵尸通知。
-        bestEffort { stopForeground(STOP_FOREGROUND_REMOVE) }
+        bestEffort { PlatformCompat.stopForegroundRemove(this) }
         super.onDestroy()
     }
 
     private fun startForegroundInternal() {
-        // minSdk 30 起前台服务必须声明类型，dataSync 对应下载任务
-        startForeground(
-            DownloadNotifier.SERVICE_NOTIFICATION_ID,
-            DownloadNotifier.buildServiceNotification(this),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        // API 29 起前台服务必须声明类型，dataSync 对应下载任务；更低版本由 PlatformCompat 退回两参重载
+        PlatformCompat.startForeground(
+            service = this,
+            id = DownloadNotifier.SERVICE_NOTIFICATION_ID,
+            notification = DownloadNotifier.buildServiceNotification(this),
+            type = PlatformCompat.FOREGROUND_TYPE_DATA_SYNC
         )
     }
 
@@ -65,7 +66,7 @@ class DownloadService : Service() {
         if (activeTasks > 0) activeTasks--
         if (activeTasks <= 0) {
             activeTasks = 0
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            PlatformCompat.stopForegroundRemove(this)
             stopSelf()
         }
     }
@@ -81,7 +82,10 @@ class DownloadService : Service() {
         /** 开启一次下载任务；同一次下载 begin/finish 必须成对。 */
         fun begin(context: Context) {
             runCatching {
-                context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_BEGIN))
+                PlatformCompat.startForegroundService(
+                    context,
+                    Intent(context, DownloadService::class.java).setAction(ACTION_BEGIN)
+                )
             }.onFailure {
                 AppLog.d(TAG, "启动下载前台服务失败: ${it.message}")
             }

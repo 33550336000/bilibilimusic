@@ -6,11 +6,13 @@ import com.tilixibiesi.util.AppLog
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.system.Os
+import android.system.OsConstants
 
 import java.io.File
-import java.nio.file.Files
 
 /**
  * 回收登录 WebView 留下的持久化垃圾。
@@ -102,13 +104,15 @@ object WebViewMetricsCleaner {
             var deleted = purgeDataDir(app, File(app.applicationInfo.dataDir))
             if (purgeDeviceProtected(app)) deleted = true
             deleted
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             AppLog.d(TAG, "清理 WebView 缓存失败")
             false
         }
     }
 
     private fun purgeDeviceProtected(app: Context): Boolean {
+        // createDeviceProtectedStorageContext 是 API 24+，低版本没有"设备加密存储"的概念
+        if (Build.VERSION.SDK_INT < 24) return false
         var deleted = false
         val deContext = runCatching { app.createDeviceProtectedStorageContext() }.getOrNull() ?: return false
         for (dir in arrayOf(deContext.cacheDir, deContext.codeCacheDir)) {
@@ -170,10 +174,21 @@ object WebViewMetricsCleaner {
         return !node.exists()
     }
 
+    /**
+     * 用 `lstat` 判断符号链接。
+     *
+     * 不用 `java.nio.file.Files.isSymbolicLink`：那是 API 26+（且 nio.file 在更老
+     * 系统上根本没有）。`android.system.Os.lstat` 从 API 21 就可用；它按
+     * "不跟随链接"的方式取元数据，所以符号链接本身也会被看到。
+     *
+     * 文件不存在 / 无权限时 lstat 会抛 ErrnoException，按"不是符号链接"处理——
+     * 与旧实现 catch 后返回 false 的语义一致。
+     */
     private fun isSymlink(f: File): Boolean =
         try {
-            Files.isSymbolicLink(f.toPath())
-        } catch (_: Exception) {
+            val stat = Os.lstat(f.absolutePath)
+            OsConstants.S_ISLNK(stat.st_mode)
+        } catch (_: Throwable) {
             AppLog.d(TAG, "判断符号链接失败")
             false
         }

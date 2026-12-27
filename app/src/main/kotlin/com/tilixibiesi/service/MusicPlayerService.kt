@@ -23,6 +23,7 @@ import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.MediaSessionCallback
 import com.tilixibiesi.util.MediaSessionManager
 import com.tilixibiesi.util.NotificationHelper
+import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.PlaybackStatsWriter
 import com.tilixibiesi.util.bestEffort
 
@@ -32,6 +33,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -952,7 +954,7 @@ class MusicPlayerService : Service(),
         clearLyricState()
         session.resetForStop()
         queue.clearHistory()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        PlatformCompat.stopForegroundRemove(this)
         stopSelf()
         flushStatsIfReady()
         SpUtils.savePlayState(this, null, false)
@@ -1279,13 +1281,17 @@ class MusicPlayerService : Service(),
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun initWifiLock() {
         val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        // WIFI_MODE_FULL_HIGH_PERF 已废弃；LOW_LATENCY 是官方给流媒体的替代项
-        wifiLock = wifiManager.createWifiLock(
-            WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-            "TilixiBiesiMusic:WifiLock"
-        )
+        // WIFI_MODE_FULL_LOW_LATENCY（API 29）是官方给流媒体的低延迟锁；
+        // API 21-28 没有该模式，退回 WIFI_MODE_FULL_HIGH_PERF（API 21 可用，仅在新系统上被废弃）。
+        val lockMode = if (Build.VERSION.SDK_INT >= 29) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiLock = wifiManager.createWifiLock(lockMode, "TilixiBiesiMusic:WifiLock")
         wifiLock.setReferenceCounted(false)
     }
 
@@ -1457,7 +1463,7 @@ class MusicPlayerService : Service(),
         holder.release()
         releaseWifiLock()
         focus.release()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        PlatformCompat.stopForegroundRemove(this)
         mediaSessionManager.release()
         serviceSession = null
         // 落盘不能在主线程做：onDestroy 跑在主线程，readText + JSON 解析 + fsync

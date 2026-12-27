@@ -3,7 +3,8 @@
 一个基于 Kotlin 编写的 Android 音乐与视频播放器，以 B 站音乐分区、站内搜索与本地音乐库为主要内容来源，支持歌单管理、歌词/弹幕/字幕、自定义外观与液态玻璃效果。
 
 - 包名：`com.tilixibiesi`
-- 最低支持：Android 11（API 30），targetSdk / compileSdk 37
+- 最低支持：Android 5.0（API 21），targetSdk / compileSdk 37
+- 默认存储根：`/data/data/com.tilixibiesi`（应用私有数据目录，无需存储权限；可在应用内切换）
 - 构建工具：JDK 26、Gradle 9.9.4、AGP 9.5.3、Kotlin 2.5.0
 - 无 AndroidX 依赖：界面、通知、媒体会话、文件提供器等均为自行实现
 

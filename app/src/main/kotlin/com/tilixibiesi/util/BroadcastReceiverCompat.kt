@@ -11,7 +11,7 @@ import android.os.Build
  *
  * Android 13（API 33）起，targetSdk >= 33 的应用注册广播接收器必须显式声明
  * `RECEIVER_EXPORTED` / `RECEIVER_NOT_EXPORTED`，否则系统直接抛
- * `SecurityException`；但 minSdk 30 的旧系统上又没有这个带 flag 的重载。
+ * `SecurityException`；但 minSdk 21 的旧系统上又没有这个带 flag 的重载。
  * 于是此前 BaseActivity / BasePage / PlaybackBar 三处各写了一遍
  * `if (Build.VERSION.SDK_INT >= 33) ... else ...` 的同构分支。
  *

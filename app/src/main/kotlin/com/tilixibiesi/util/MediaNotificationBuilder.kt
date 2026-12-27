@@ -26,7 +26,8 @@ import android.media.session.MediaSession
  *   MediaStyle 绑定到会话，基础通知照常展示。
  *
  * 固定约定（与历史实现保持一致，改动前先核对）：
- * - PendingIntent flags 一律 `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE`；
+ * - PendingIntent flags 一律 `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE`（API 23 以下
+ *   `FLAG_IMMUTABLE` 不存在，经 [PlatformCompat.immutableFlags] 退化为 0，见该函数说明）；
  * - requestCode：content=0、toggle=1、prev=2、next=3；
  * - 所有按钮都走 `PendingIntent.getService` 指向 [targetServiceClass]；
  * - action 添加顺序固定为 prev → toggle → next。
@@ -73,7 +74,7 @@ object MediaNotificationBuilder {
         nextLabelRes: Int,
         sessionToken: MediaSession.Token? = null
     ): Notification {
-        val baseFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val baseFlags = PendingIntent.FLAG_UPDATE_CURRENT or PlatformCompat.immutableFlags()
         val pendingContentIntent =
             PendingIntent.getActivity(context, REQUEST_CONTENT, contentIntent, baseFlags)
         val piToggle = servicePendingIntent(
@@ -88,7 +89,7 @@ object MediaNotificationBuilder {
         val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
         sessionToken?.let { token -> style.setMediaSession(token) }
 
-        val builder: Notification.Builder = Notification.Builder(context, channelId)
+        val builder: Notification.Builder = PlatformCompat.newNotificationBuilder(context, channelId)
             .setContentTitle(title)
             .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_media_play)

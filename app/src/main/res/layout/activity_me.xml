@@ -35,7 +35,6 @@
                 android:layout_width="96dp"
                 android:layout_height="96dp"
                 android:background="@drawable/bg_me_avatar"
-                android:clipToOutline="true"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_me_avatar"
                 android:contentDescription="@string/me_avatar" />

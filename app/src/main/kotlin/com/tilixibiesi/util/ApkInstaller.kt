@@ -29,10 +29,18 @@ object ApkInstaller {
 
     /** 是否已获得"安装未知应用"权限。 */
     fun canInstall(context: Context): Boolean =
-        context.packageManager.canRequestPackageInstalls()
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            // API 26 以下安装 APK 不需要「安装未知应用」权限，始终可装
+            true
+        }
 
     /** 跳转到本应用的「安装未知应用」设置页。 */
     fun openInstallSettings(context: Context) {
+        // API 26 以下没有「安装未知应用」权限，canInstall 恒为 true、正常不会走到这里；
+        // 直接返回，避免在旧系统上打开不存在的设置页（ACTION_MANAGE_UNKNOWN_APP_SOURCES 仅 API 26+ 可用）。
+        if (Build.VERSION.SDK_INT < 26) return
         try {
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {

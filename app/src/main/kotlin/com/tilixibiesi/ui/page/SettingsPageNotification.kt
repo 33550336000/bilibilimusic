@@ -2,11 +2,11 @@ package com.tilixibiesi.ui.page
 
 import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.ToastUtils
 
 import android.app.AlertDialog
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Color
@@ -62,14 +62,17 @@ internal fun SettingsPage.showSendNotificationDialog() {
 
 internal fun SettingsPage.sendCustomNotification(title: String, content: String) {
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    nm.createNotificationChannel(
-        NotificationChannel(
-            "custom_user_channel",
-            LanguageUtils.getString(this, R.string.notification_default_title),
-            NotificationManager.IMPORTANCE_DEFAULT
-        )
+    // API 26 以下没有通知渠道，createChannel 内部直接跳过
+    PlatformCompat.createChannel(
+        context = this,
+        channelId = CUSTOM_CHANNEL_ID,
+        name = LanguageUtils.getString(this, R.string.notification_default_title),
+        description = null,
+        importance = PlatformCompat.IMPORTANCE_DEFAULT,
+        silent = false
     )
-    val builder: Notification.Builder = Notification.Builder(this, "custom_user_channel")
+    val builder: Notification.Builder =
+        PlatformCompat.newNotificationBuilder(this, CUSTOM_CHANNEL_ID)
     var id: Int
     do {
         id = Random.nextInt(Int.MAX_VALUE)
@@ -82,3 +85,6 @@ internal fun SettingsPage.sendCustomNotification(title: String, content: String)
     nm.notify(id, builder.build())
     ToastUtils.show(this, LanguageUtils.getString(this, R.string.toast_notification_sent))
 }
+
+/** 用户手动发送通知所用的渠道 id。 */
+private const val CUSTOM_CHANNEL_ID = "custom_user_channel"

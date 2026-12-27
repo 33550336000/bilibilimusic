@@ -10,7 +10,8 @@ import java.io.File
 /**
  * 存储根目录的解析与迁移。
  *
- * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/sdcard/.Path/system/axeron/long/Android`），
+ * 项目所有用户数据都放在一个可配置的"根目录"下（默认 [MAIN_ROOT] = `/data/data/com.tilixibiesi`，
+ * 即应用私有数据目录；API 21 起无需任何存储权限即可读写），
  * 目录结构见 [AppPaths]。允许用户把整个根换到别的位置（[applyNewRoot]），迁移是
  * "先全量复制到新位置 → 校验文件数 → 标记写入并回读校验 → 最后才删旧目录"，
  * 任何一步失败都会保留原目录，不会出现"标记指向已被删掉的目录"的中间态。
@@ -27,7 +28,8 @@ object StoragePaths {
 
     const val EXTRA_COPY_TO = "copy_to"
 
-    const val MAIN_ROOT = "/sdcard/.Path/system/axeron/long/Android"
+    /** 默认存储根：应用私有数据目录，避开外部存储权限与 FUSE 开销。 */
+    const val MAIN_ROOT = "/data/data/com.tilixibiesi"
 
     @Volatile
     var currentRoot: String = MAIN_ROOT
@@ -73,6 +75,38 @@ object StoragePaths {
 
     fun resolveWrite(relativePath: String): File = File(currentRoot, relativePath)
 
+    /**
+     * 系统管理的应用私有目录名（相对 `applicationInfo.dataDir`）。
+     *
+     * 默认存储根就是 `dataDir` 本身，因此换根迁移**不能**把 `files/`、`databases/`、
+     * `cache/`、`app_webview/` 等系统目录整体拷走，更不能在删旧根时把它们删掉。
+     */
+    private val SYSTEM_DATA_DIRS = setOf(
+        "files", "databases", "cache", "code_cache", "no_backup", "shared_prefs",
+        "app_webview", "app_textures", "app_tmpdir", "app_tmpdir-1"
+    )
+
+    private fun isInside(child: File, parent: File): Boolean = runCatching {
+        child.canonicalPath == parent.canonicalPath ||
+            child.canonicalPath.startsWith(parent.canonicalPath.trimEnd(File.separatorChar) + File.separator)
+    }.getOrDefault(false)
+
+    /** 按真实路径判断是否同一目录：`/data/data/<pkg>` 与 `/data/user/0/<pkg>` 可能指向同一处。 */
+    private fun sameDir(a: File, b: File): Boolean = isInside(a, b) && isInside(b, a)
+
+    /** 旧根是应用 dataDir（或其中一部分）时，不能整目录复制/删除，否则会搬走/删掉系统数据。 */
+    private fun isAppDataRoot(context: Context, dir: File): Boolean =
+        isInside(dir, File(context.applicationInfo.dataDir))
+
+    /**
+     * 当前存储根是否位于应用私有数据目录内（默认就是）。
+     *
+     * 私有根不需要任何存储权限/全盘文件访问权限；只有用户把根显式改到外部存储时，
+     * 才需要走 [com.tilixibiesi.util.AppPermissions] 的存储权限引导。
+     */
+    fun isAppPrivateRoot(context: Context): Boolean =
+        isInside(File(currentRoot), File(context.applicationInfo.dataDir))
+
     @Synchronized
     fun applyNewRoot(context: Context, newRoot: String): Boolean {
         val normalized = normalizeRoot(newRoot) ?: return false
@@ -80,13 +114,27 @@ object StoragePaths {
 
         val from = File(currentRoot)
         val to = File(normalized)
+        val appDataDir = File(context.applicationInfo.dataDir)
+        val fromIsAppData = isAppDataRoot(context, from)
+        val toIsAppData = isAppDataRoot(context, to)
+        val skipSystemDirs = fromIsAppData || toIsAppData
+
+        // 新根在旧根内部时，复制会把目标目录自身也递归进去，直接拒绝。
+        if (to != from && isInside(to, from)) {
+            AppLog.d(TAG, "拒绝切换到当前根的子目录: $normalized")
+            return false
+        }
 
         if (from.exists()) {
             // 配置随目录一起搬：这里只是"先铺一份到目标"，真正的落盘在 setRoot 之后
             migrateActiveConfig(from, to)
 
             val copied = try {
-                copyRecursivelyNoOverwrite(from, to)
+                if (skipSystemDirs) {
+                    copyUserDataRecursively(from, to, appDataDir)
+                } else {
+                    copyRecursivelyNoOverwrite(from, to)
+                }
             } catch (e: Exception) {
                 AppLog.d(TAG, "存储根目录迁移失败，保留原目录: ${e.message}")
                 return false
@@ -95,8 +143,8 @@ object StoragePaths {
                 AppLog.d(TAG, "存储根目录迁移不完整，保留原目录")
                 return false
             }
-            val srcCount = countFiles(from)
-            val dstCount = countFiles(to)
+            val srcCount = if (skipSystemDirs) countUserDataFiles(from, appDataDir) else countFiles(from)
+            val dstCount = if (skipSystemDirs) countUserDataFiles(to, appDataDir) else countFiles(to)
             if (srcCount < 0 || dstCount < srcCount) {
                 AppLog.d(TAG, "迁移校验未通过（源 $srcCount / 目标 $dstCount），保留原目录")
                 return false
@@ -111,13 +159,57 @@ object StoragePaths {
         }
 
         if (from.exists() && from.absolutePath != to.absolutePath) {
-            runCatching { from.deleteRecursively() }
-                .onFailure { AppLog.d(TAG, "删除旧存储目录失败: ${it.message}") }
+            runCatching {
+                if (fromIsAppData) deleteUserDataRecursively(from, appDataDir) else from.deleteRecursively()
+            }.onFailure { AppLog.d(TAG, "删除旧存储目录失败: ${it.message}") }
         }
         // 旧根已删，内存里任何按绝对路径记下的索引都失效了，必须让持有者重建。
         // 放在删旧目录之后：回调里若重新扫描目录，看到的就是新根的内容。
         notifyRootChanged()
         return true
+    }
+
+    private fun copyUserDataRecursively(src: File, dst: File, appDataDir: File): Boolean {
+        if (src.isDirectory) {
+            val children = src.listFiles() ?: return false
+            val skipChildren = sameDir(src, appDataDir) || sameDir(dst, appDataDir)
+            var ok = true
+            for (child in children) {
+                if (skipChildren && child.name in SYSTEM_DATA_DIRS) continue
+                if (!copyRecursivelyNoOverwrite(child, File(dst, child.name))) ok = false
+            }
+            return ok
+        }
+        return copyRecursivelyNoOverwrite(src, dst)
+    }
+
+    /** 统计用户数据文件数；根是 app 数据目录时跳过系统管理目录，避免把 `files/` 等算进校验。 */
+    private fun countUserDataFiles(dir: File, appDataDir: File): Int {
+        if (!dir.exists()) return 0
+        if (sameDir(dir, appDataDir)) {
+            val children = dir.listFiles() ?: return -1
+            var count = 0
+            for (child in children) {
+                if (child.name in SYSTEM_DATA_DIRS) continue
+                val n = countFiles(child)
+                if (n < 0) return -1
+                count += n
+            }
+            return count
+        }
+        return countFiles(dir)
+    }
+
+    private fun deleteUserDataRecursively(dir: File, appDataDir: File): Boolean {
+        if (sameDir(dir, appDataDir)) {
+            val children = dir.listFiles() ?: return false
+            for (child in children) {
+                if (child.name in SYSTEM_DATA_DIRS) continue
+                runCatching { child.deleteRecursively() }
+            }
+            return true
+        }
+        return dir.deleteRecursively()
     }
 
     /**

@@ -35,7 +35,11 @@ class DebugBridgeProvider : ContentProvider() {
 
     private fun requireAllowedCaller() {
         val uid = Binder.getCallingUid()
-        if (uid != Process.SHELL_UID && uid != Process.ROOT_UID && uid != Process.myUid()) {
+        // Process.SHELL_UID / ROOT_UID 是 API 29+ 的常量；这里直接写字面量，
+        // 语义完全一致：SHELL_UID = 2000，ROOT_UID = 0。
+        val shellUid = 2000
+        val rootUid = 0
+        if (uid != shellUid && uid != rootUid && uid != Process.myUid()) {
             throw SecurityException("debug bridge denied: uid=$uid")
         }
     }

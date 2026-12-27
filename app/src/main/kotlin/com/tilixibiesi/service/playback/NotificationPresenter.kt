@@ -6,6 +6,7 @@ import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.MediaNotificationBuilder
 import com.tilixibiesi.util.NotificationHelper
+import com.tilixibiesi.util.PlatformCompat
 
 import android.app.Notification
 import android.app.NotificationManager
@@ -217,7 +218,7 @@ class NotificationPresenter(
      * "未在 5 秒内进入前台"直接杀掉。所以这里只放最少的必填字段。
      */
     private fun buildFallback(name: String): Notification =
-        Notification.Builder(service, channelId)
+        PlatformCompat.newNotificationBuilder(service, channelId)
             .setContentTitle(name)
             .setSmallIcon(R.drawable.ic_media_play)
             .setOngoing(true)

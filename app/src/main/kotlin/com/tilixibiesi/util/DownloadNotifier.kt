@@ -4,7 +4,6 @@ import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 
@@ -35,23 +34,20 @@ object DownloadNotifier {
         NOTIFY_ID_COMPLETE_BASE + Math.abs(key.hashCode() % ID_SPAN)
 
     fun ensureChannel(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            LanguageUtils.getString(context, R.string.download_channel),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = LanguageUtils.getString(context, R.string.download_channel_desc)
-            enableVibration(false)
-            enableLights(false)
-            setSound(null, null)
-        }
-        manager.createNotificationChannel(channel)
+        // API 26 以下没有通知渠道，createChannel 内部直接跳过
+        PlatformCompat.createChannel(
+            context = context,
+            channelId = CHANNEL_ID,
+            name = LanguageUtils.getString(context, R.string.download_channel),
+            description = LanguageUtils.getString(context, R.string.download_channel_desc),
+            importance = PlatformCompat.IMPORTANCE_LOW,
+            silent = true
+        )
     }
 
     /** 前台服务通知：一条静态的「正在下载」，具体进度看各任务的进度通知。 */
     fun buildServiceNotification(context: Context): Notification =
-        Notification.Builder(context, CHANNEL_ID)
+        PlatformCompat.newNotificationBuilder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(LanguageUtils.getString(context, R.string.download_channel))
             .setContentText(LanguageUtils.getString(context, R.string.download_downloading))
@@ -62,7 +58,7 @@ object DownloadNotifier {
     /** 带进度条的下载通知。安装系统要求 Android 8+ 必须走 [CHANNEL_ID]。 */
     fun showProgress(context: Context, notifyId: Int, title: String, content: String, progress: Int) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification: Notification = Notification.Builder(context, CHANNEL_ID)
+        val notification: Notification = PlatformCompat.newNotificationBuilder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title)
             .setContentText(content)
@@ -80,7 +76,7 @@ object DownloadNotifier {
 
     fun showComplete(context: Context, notifyId: Int, title: String, content: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification: Notification = Notification.Builder(context, CHANNEL_ID)
+        val notification: Notification = PlatformCompat.newNotificationBuilder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_download_done)
             .setContentTitle(title)
             .setContentText(content)

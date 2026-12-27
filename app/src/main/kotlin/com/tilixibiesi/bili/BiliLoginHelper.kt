@@ -6,16 +6,17 @@ import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.data.WebViewMetricsCleaner
 import com.tilixibiesi.util.ActivityTracker
+import com.tilixibiesi.util.WindowUtils
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PredictiveBack
-import com.tilixibiesi.util.WindowUtils
 
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -195,8 +196,35 @@ object BiliLoginHelper {
         }
     }
 
+    /**
+     * 安装 WebViewClient。
+     *
+     * 错误回调有两套签名：
+     * - API 23+ 的 `onReceivedError(view, WebResourceRequest, WebResourceError)`
+     * - API 1 的 `onReceivedError(view, errorCode, description, failingUrl)`
+     *
+     * 后者在 23+ 已废弃、但仍是低版本唯一可用的回调。含 API 23 类型
+     * （`WebResourceError`）的实现单独放在 [createApi23WebViewClient] 里，
+     * 并且只在 `SDK_INT >= 23` 分支调用，保证 API 21 不会加载这个匿名类。
+     */
     private fun attachWebViewClient(wv: WebView, progress: ProgressBar) {
-        wv.webViewClient = object : WebViewClient() {
+        wv.webViewClient = if (Build.VERSION.SDK_INT >= 23) {
+            createApi23WebViewClient(progress)
+        } else {
+            createLegacyWebViewClient(progress)
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progress.progress = newProgress
+                if (newProgress >= 100) progress.visibility = View.GONE
+            }
+        }
+    }
+
+    /** API 23+：使用带 WebResourceRequest/WebResourceError 的新 onReceivedError。 */
+    @SuppressLint("NewApi")
+    private fun createApi23WebViewClient(progress: ProgressBar): WebViewClient {
+        return object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
             }
@@ -215,15 +243,36 @@ object BiliLoginHelper {
                 progress.visibility = View.GONE
             }
         }
-        wv.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress.progress = newProgress
-                if (newProgress >= 100) progress.visibility = View.GONE
+    }
+
+    /** API 21-22：只有旧的 4 参 onReceivedError（不含任何 API 23 类型）。 */
+    private fun createLegacyWebViewClient(progress: ProgressBar): WebViewClient {
+        return object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                progress.visibility = View.VISIBLE
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                progress.visibility = View.GONE
+                extractCookie()
+                if (!loggedInThisSession) verifyLoggedIn()
+            }
+
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+            override fun onReceivedError(
+                view: WebView?,
+                errorCode: Int,
+                description: String?,
+                failingUrl: String?
+            ) {
+                progress.visibility = View.GONE
             }
         }
     }
 
-    private fun verifyLoggedIn() {
+    // internal 而非 private：onPageFinished 的两个匿名 WebViewClient（API 23+/旧版）
+    // 都会调用它，改为 internal 可避免新增 SyntheticAccessor 告警。
+    internal fun verifyLoggedIn() {
         val activity = activityRef?.get() ?: return
         AppExecutors.io.execute {
             val cookie = readWebViewCookie()
@@ -232,7 +281,7 @@ object BiliLoginHelper {
         }
     }
 
-    private fun extractCookie() {
+    internal fun extractCookie() {
         if (loggedInThisSession || cookieCheckInFlight) return
         val activity = activityRef?.get() ?: return
         val cookie = readWebViewCookie()

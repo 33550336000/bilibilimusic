@@ -68,7 +68,7 @@ class CacheManager {
          *
          * 为什么需要它：[findAudioFile] 原本每次调用都 `listFiles()` 两个目录 + 过滤 + 排序。
          * 这个函数在**每次切歌**时都会经由 [getCachedFilePath] 走一遍（还有 [biliCacheQualityMismatch]
-         * 之类的路径），而 `/sdcard` 是 FUSE 挂载，冷缓存下一次目录扫描实测可达几十毫秒——
+         * 之类的路径），而外部存储根冷缓存下一次目录扫描实测可达几十毫秒——
          * 那是实打实的切歌掉帧。
          *
          * 现在扫描只在索引失效后的第一次查询时做一次，切歌路径退化成 HashMap 查表 + 一次
@@ -106,7 +106,7 @@ class CacheManager {
          * 音频索引的代际号：任何一次失效（新缓存落地、删除过期缓存、切换存储根）都会自增。
          *
          * ### 为什么必须有它
-         * [buildAudioIndex] 是一次真实的目录扫描（`/sdcard` 是 FUSE，冷缓存可达几十毫秒）。
+         * [buildAudioIndex] 是一次真实的目录扫描（外部存储根冷缓存可达几十毫秒）。
          * 如果扫描期间发生了失效，这份快照就已经过期——把过期快照发布到 [audioIndex]，
          * 会把这个失效动作**吞掉**，新落地（或换根后）的文件在索引里根本不存在。
          *
@@ -223,7 +223,12 @@ class CacheManager {
         private fun buildAudioIndex(): Map<String, File> {
             val files = listAudioFiles()
             val map = HashMap<String, File>(files.size)
-            files.forEach { file -> map.putIfAbsent(nameOf(file), file) }
+            // 不用 HashMap.putIfAbsent（API 24+）：同名文件以先扫到的为准，
+            // 显式 containsKey 判断在 API 21 上完全可用。
+            files.forEach { file ->
+                val name = nameOf(file)
+                if (!map.containsKey(name)) map[name] = file
+            }
             return map
         }
 

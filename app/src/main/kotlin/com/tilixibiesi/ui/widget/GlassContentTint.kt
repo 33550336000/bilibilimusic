@@ -11,6 +11,7 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -188,6 +189,9 @@ object GlassContentTint {
             return Color.alpha(drawable.color) >= 200
         }
         if (drawable is GradientDrawable) {
+            // GradientDrawable.getColor() 是 API 24+；低版本没有可靠的纯色读取方式，
+            // 按"非实色"处理，保持原先 runCatching 失败时返回 false 的行为。
+            if (Build.VERSION.SDK_INT < 24) return false
             val solid = runCatching { drawable.color }.getOrNull() ?: return false
             return Color.alpha(solid.defaultColor) >= 200
         }

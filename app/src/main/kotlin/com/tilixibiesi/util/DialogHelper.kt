@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -243,7 +244,12 @@ object DialogHelper {
     }
 
     private fun currentWindowWidthPx(activity: Activity, fraction: Float): Int {
-        val fullWidth = activity.windowManager.currentWindowMetrics.bounds.width()
+        // currentWindowMetrics 是 API 30+；低版本用 resources.displayMetrics 的宽度兜底。
+        val fullWidth = if (Build.VERSION.SDK_INT >= 30) {
+            activity.windowManager.currentWindowMetrics.bounds.width()
+        } else {
+            activity.resources.displayMetrics.widthPixels
+        }
         return (fullWidth * fraction).toInt()
     }
 

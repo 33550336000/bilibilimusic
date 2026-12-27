@@ -89,6 +89,43 @@ class AppPathsTest {
     }
 
     @Test
+    fun `默认存储根是应用私有目录且缓存目录不与系统 cache 冲突`() {
+        // 默认根必须是 /data/data/com.tilixibiesi：API 21 起无需存储权限，
+        // 且不依赖 /sdcard 的 FUSE 挂载。
+        assertEquals("/data/data/com.tilixibiesi", StoragePaths.MAIN_ROOT)
+        // 系统 context.cacheDir 就是 <dataDir>/cache；应用自己的缓存必须换名，
+        // 否则系统清缓存会把音频/封面/歌词/音质索引一并删掉。
+        assertEquals("app_cache", AppPaths.CACHE_REL)
+        assertTrue(AppPaths.BILI_CACHE_REL.startsWith("app_cache/"))
+        assertTrue(AppPaths.COVER_CACHE_REL.startsWith("app_cache/"))
+        assertTrue(AppPaths.LYRIC_CACHE_REL.startsWith("app_cache/"))
+        assertFalse(AppPaths.CACHE_REL == "cache")
+    }
+
+    @Test
+    fun `默认存储根下的文件名拼接结果符合预期`() {
+        // 存储根不做内置路径改写，默认根 + 相对目录就是私有目录下的绝对路径。
+        val previous = StoragePaths.root()
+        try {
+            StoragePaths.setRoot(StoragePaths.MAIN_ROOT)
+            assertEquals(
+                "/data/data/com.tilixibiesi/app_cache/bilibili",
+                AppPaths.biliAudioCacheDir().absolutePath
+            )
+            assertEquals(
+                "/data/data/com.tilixibiesi/Appdata/update",
+                AppPaths.updateDir().absolutePath
+            )
+            assertEquals(
+                "/data/data/com.tilixibiesi/system/AppConfig.json",
+                java.io.File(StoragePaths.root(), PrefsManager.CONFIG_REL_PATH).absolutePath
+            )
+        } finally {
+            StoragePaths.setRoot(previous)
+        }
+    }
+
+    @Test
     fun `中文与 emoji 不被破坏`() {
         // B 站标题里大量存在这类字符，净化不能把它们当非法字符。
         assertEquals("初音ミク", AppPaths.sanitizeName("初音ミク"))

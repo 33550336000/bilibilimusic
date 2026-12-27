@@ -1,13 +1,11 @@
 <resources>
     <style name="GlobalBoldTextStyle" parent="@android:style/Widget.Material.TextView">
         <item name="android:textStyle">bold</item>
-        <item name="android:fontWeight">1000</item>
     </style>
 
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/activity_bg</item>
         <item name="android:textViewStyle">@style/GlobalBoldTextStyle</item>
-        <item name="android:fontWeight">1000</item>
         <item name="android:textSize">15sp</item>
     </style>
 

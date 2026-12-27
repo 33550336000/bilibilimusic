@@ -2,6 +2,7 @@ package com.tilixibiesi.bili
 import com.tilixibiesi.model.BiliVideo
 import com.tilixibiesi.util.AppLog
 
+import android.os.Build
 import android.text.Html
 import android.util.LruCache
 
@@ -65,7 +66,13 @@ object BiliSearchHelper {
     )
 
     private fun cleanHtml(text: String): String =
-        Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
+        // 两参 fromHtml + FROM_HTML_MODE_LEGACY 是 API 24+；更早的系统用单参重载。
+        if (Build.VERSION.SDK_INT >= 24) {
+            Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
+        } else {
+            @Suppress("DEPRECATION")
+            Html.fromHtml(text).toString()
+        }
 
     fun resolveCid(bvid: String, cookie: String = ""): Long? {
         cidCache.get(bvid)?.let { return it }

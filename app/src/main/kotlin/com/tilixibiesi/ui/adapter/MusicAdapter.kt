@@ -87,6 +87,8 @@ class MusicAdapter(
                 btnDelete = view.findViewById(R.id.btn_delete),
                 btnMove = view.findViewById(R.id.btn_move)
             )
+            // 圆角封面裁剪：XML 的 clipToOutline 要 API31，改用 API21 的 View 方法。
+            holder.ivIndexCover.clipToOutline = true
             view.tag = holder
             (view as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
 

@@ -2,6 +2,7 @@ package com.tilixibiesi.util
 
 import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
+import com.tilixibiesi.data.StoragePaths
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -12,10 +13,25 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 
+/**
+ * 启动时的权限引导。
+ *
+ * - Android 13+ 申请通知权限（`POST_NOTIFICATIONS`）。
+ * - 默认存储根是应用私有目录（`/data/data/com.tilixibiesi`），不需要任何存储权限；
+ *   只有用户把存储根显式切到外部存储时，才在 API 30+ 引导「所有文件访问权限」。
+ * - API 21/22 没有运行时权限模型，安装时授权即可，整段直接跳过。
+ */
+
 object AppPermissions {
     private const val PERMISSION_REQUEST_CODE = 100
 
     fun requestPermissions(activity: Activity) {
+        // API 21/22 没有运行时权限 API；API 23-32 没有需要动态申请的运行时权限
+        // （存储权限在 API 30 之前属于安装时授权），直接进入特殊权限检查。
+        if (Build.VERSION.SDK_INT < 23) {
+            checkSpecialPermissions(activity)
+            return
+        }
         val runtimePermissions = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) {
             runtimePermissions.add("android.permission.POST_NOTIFICATIONS")
@@ -47,7 +63,10 @@ object AppPermissions {
     }
 
     private fun checkSpecialPermissions(activity: Activity) {
-        if (!Environment.isExternalStorageManager()) {
+        // 默认私有根：不弹任何存储权限框（这是 API 21 能安静启动的关键之一）。
+        if (StoragePaths.isAppPrivateRoot(activity)) return
+        // 只有外部存储根才需要全盘文件访问；API 30 之前外部存储由安装时权限兜底。
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
             requestAllFilesPermission(activity)
         }
     }

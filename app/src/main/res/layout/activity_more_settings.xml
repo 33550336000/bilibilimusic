@@ -184,7 +184,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:max="24"
-                android:min="12"
                 android:progress="15"
                 android:minHeight="18dp"
                 android:maxHeight="18dp"

@@ -8,6 +8,7 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
 import com.tilixibiesi.util.MediaNotificationBuilder
 import com.tilixibiesi.util.NotificationHelper
+import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.VideoPlaybackController
 
 import android.app.Notification
@@ -93,7 +94,7 @@ class VideoPlaybackService : Service() {
                 if (subtitle != null) putExtra(EXTRA_SUBTITLE, subtitle)
             }
             runCatching {
-                if (asForeground) context.startForegroundService(intent)
+                if (asForeground) PlatformCompat.startForegroundService(context, intent)
                 else context.startService(intent)
             }.onFailure { AppLog.d("VideoPlaybackService", "启动播放服务失败: ${it.message}") }
         }
@@ -443,7 +444,7 @@ class VideoPlaybackService : Service() {
         currentSubtitle = ""
         currentLyric = null
         releaseMediaSession()
-        bestEffort { stopForeground(STOP_FOREGROUND_REMOVE) }
+        bestEffort { PlatformCompat.stopForegroundRemove(this) }
         stopSelf()
     }
 

@@ -41,7 +41,8 @@
             android:textColor="#000000"
             android:background="@drawable/button_background"
             android:textAllCaps="false"
-            android:paddingHorizontal="16dp" />
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp" />
     </LinearLayout>
 
     <TextView

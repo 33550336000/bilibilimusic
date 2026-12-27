@@ -6,7 +6,9 @@ import com.tilixibiesi.data.StoragePaths
 import android.os.SystemClock
 
 import java.io.File
-import java.time.LocalDate
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -26,7 +28,7 @@ object PlaybackStatsWriter {
 
     private val todayTotals = LinkedHashMap<String, Long>()
 
-    private var activeDate: String = LocalDate.now().toString()
+    private var activeDate: String = todayString()
 
     private var todayLoaded = false
 
@@ -46,6 +48,16 @@ object PlaybackStatsWriter {
 
     private class CachedShard(val lastModified: Long, val parsed: Map<String, Long>)
 
+    /**
+     * 今天的日期字符串（`yyyy-MM-dd`，本地时区）。
+     *
+     * 不用 `java.time.LocalDate`：它在 API 26 以下没有（除非开 desugaring），
+     * 而这里从对象初始化到跨天判断都在热路径上，走 `SimpleDateFormat` 最稳。
+     * 每次调用新建实例——`SimpleDateFormat` 本身不是线程安全的，不能共享。
+     */
+    private fun todayString(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
     private fun detailDir(): File = StoragePaths.resolveWrite(PlaybackDetails.DIR_REL)
 
     private fun fileOf(date: String): File = File(detailDir(), "$date.json")
@@ -62,7 +74,7 @@ object PlaybackStatsWriter {
     }
 
     private fun rollDateIfNeededLocked() {
-        val today = LocalDate.now().toString()
+        val today = todayString()
         if (today == activeDate) return
 
         // 跨天前先把旧日快照落盘：直接 clear() 会丢掉最后一次 flush 以来

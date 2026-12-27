@@ -197,6 +197,21 @@ class RootPrefs(
 
     private val lastPersistedSeq = AtomicLong(0)
 
+    /**
+     * 把 [lastPersistedSeq] 推进到 `max(旧值, seq)`。
+     *
+     * 不用 `AtomicLong.updateAndGet`：它是 API 24+。这里用 compareAndSet 循环
+     * 保持完全相同的"只增不减取最大值"语义——若发现当前值已经 >= seq，
+     * 说明别的线程已经写过更大的序号，直接返回即可。
+     */
+    private fun advanceLastPersistedSeq(seq: Long) {
+        while (true) {
+            val prev = lastPersistedSeq.get()
+            if (prev >= seq) return
+            if (lastPersistedSeq.compareAndSet(prev, seq)) return
+        }
+    }
+
     private fun persistAsync(snapshot: Map<String, Any?>) {
         val seq = writeSeq.incrementAndGet()
         AppExecutors.io.execute { persist(snapshot, seq) }
@@ -219,7 +234,7 @@ class RootPrefs(
             }
             val ok = AtomicFileWriter.writeText(target, root.toString(), sync = false)
             if (ok) {
-                lastPersistedSeq.updateAndGet { prev -> maxOf(prev, seq) }
+                advanceLastPersistedSeq(seq)
                 loadedStamp = currentStamp()
             } else {
                 AppLog.d(TAG, "配置文件写入失败(seq=$seq): ${target.absolutePath}")

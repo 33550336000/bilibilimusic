@@ -255,7 +255,11 @@ object BiliCoverLoader {
         val files = dir.listFiles() ?: return emptyMap()
         val map = HashMap<String, String>(files.size)
         files.forEach { file ->
-            if (file.isFile) map.putIfAbsent(file.name.substringBeforeLast('.'), file.name)
+            if (file.isFile) {
+                // 不用 HashMap.putIfAbsent（API 24+）：同名（去扩展名后）以先扫到的为准
+                val key = file.name.substringBeforeLast('.')
+                if (!map.containsKey(key)) map[key] = file.name
+            }
         }
         return map
     }

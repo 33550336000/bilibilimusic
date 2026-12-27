@@ -28,6 +28,7 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
+import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
@@ -294,7 +295,8 @@ class SongsPage(base: Context) : BasePage(base) {
     }
 
     private fun startMusicService() {
-        startForegroundService(Intent(this, MusicPlayerService::class.java))
+        // API 26 起才要求用 startForegroundService 拉起需进前台的音乐服务，低版本走 startService
+        PlatformCompat.startForegroundService(this, Intent(this, MusicPlayerService::class.java))
     }
 
     /**
@@ -483,7 +485,8 @@ class SongsPage(base: Context) : BasePage(base) {
 
             val merged = LinkedHashMap<String, MusicBean>()
             for (bean in fetched) bean.biliKey?.let { merged[it] = bean }
-            for (bean in cached) bean.biliKey?.let { merged.putIfAbsent(it, bean) }
+            // 与 putIfAbsent 同语义（先到先得），但不用 API 24 才有的 Map.putIfAbsent
+            for (bean in cached) bean.biliKey?.let { if (!merged.containsKey(it)) merged[it] = bean }
             val mergedList = merged.values.toList()
             val nextPage = maxOf(BiliMusicZone.loadCachedNextPage(), 2)
             BiliMusicZone.saveCache(mergedList, nextPage)

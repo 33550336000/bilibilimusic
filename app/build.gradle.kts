@@ -40,7 +40,8 @@ android {
 
     defaultConfig {
         applicationId = "com.tilixibiesi"
-        minSdk = 30
+        // 兼容 Android 5.0（API 21）：兼容层与 API 判断见 README / AGENTS.md
+        minSdk = 21
         targetSdk = 37
         versionCode = 13
         versionName = buildVersionName
@@ -95,7 +96,7 @@ android {
             )
         }
         dex {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
     }
 
