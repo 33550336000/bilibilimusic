@@ -63,13 +63,18 @@ object TvCompat {
     }
 
     /**
-     * 把列表行标记为「行可聚焦、子控件不可聚焦」，并套用焦点高亮。
+     * 把列表行设为「行与子控件都不可聚焦」，让焦点留在 ListView 自身，并套用焦点高亮。
      *
-     * ListView 的 D-pad 上下移动与 `KEYCODE_DPAD_CENTER` 点击依赖行 View 自身可聚焦；
-     * 子控件（如行内 + 按钮）若抢焦点会拦住上下键，这里统一关掉子控件焦点。
+     * 真机踩坑（8H87_G7200 / API21）：TV 下如果把行 View 设为 isFocusable=true，
+     * D-pad 上下确实能移动选中高亮，但 AbsListView.keyPressed() 里有
+     * `if (v.hasFocusable()) return;`，ListView 自己不会被置为 pressed，于是
+     * onKeyUp 的 `isClickable() && isPressed()` 不成立，按确认键永远不触发
+     * performItemClick，表现为「确定键无法播放音乐」。
+     * 焦点留在 ListView 上时，由系统管理选中项与确认键点击；行内按钮仍通过
+     * FOCUS_BLOCK_DESCENDANTS 屏蔽，避免抢走上下键。
      */
     fun prepareListRow(row: View) {
-        row.isFocusable = true
+        row.isFocusable = false
         row.isFocusableInTouchMode = false
         if (row is ViewGroup) {
             row.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
