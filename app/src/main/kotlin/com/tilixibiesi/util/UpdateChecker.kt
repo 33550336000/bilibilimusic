@@ -16,6 +16,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * 应用自更新：查询 GitHub Release 的 APK 列表，与本机 versionName 比对。
@@ -271,6 +273,11 @@ object UpdateChecker {
      * 而不是逐条串行的 N 倍超时；并发度由 [PROBE_CONCURRENCY] 限制。
      * 超时的条目直接淘汰，不会排进下载候选。
      *
+     * 共享状态用 [AtomicInteger] / [AtomicReferenceArray] 而不是 `synchronized`：
+     * Kotlin 2.5 编译器在「SAM lambda 内 `while` + `synchronized { break }`」的组合下
+     * 会陷入无限循环，导致 `:app:compileDebugKotlin` 永远不结束（已用 kotlinc 复现）。
+     * 原子类既绕开这个编译器缺陷，也让各 worker 互不阻塞。
+     *
      * @param urls 待测链接，来自 [candidateUrls]
      * @param probe 单条测速函数，默认发真实 HTTP 请求；单测可注入以复现乱序/失败
      * @return 按耗时升序排列的可用链接；全部失败时返回空列表，调用方回退原始顺序
@@ -280,9 +287,8 @@ object UpdateChecker {
         probe: (String) -> Long? = ::probeOne
     ): List<String> {
         if (urls.size <= 1) return urls
-        val results = HashMap<String, Long>(urls.size)
-        val lock = Any()
-        var next = 0
+        val latencies = AtomicReferenceArray<Long?>(urls.size)
+        val next = AtomicInteger(0)
         val workers = minOf(PROBE_CONCURRENCY, urls.size)
         val latch = CountDownLatch(workers)
 
@@ -291,20 +297,14 @@ object UpdateChecker {
                 AppExecutors.io.execute {
                     try {
                         while (true) {
-                            val index: Int
-                            synchronized(lock) {
-                                if (next >= urls.size) break
-                                index = next++
-                            }
-                            val url = urls[index]
+                            val index = next.getAndIncrement()
+                            if (index >= urls.size) break
                             val elapsed = try {
-                                probe(url)
+                                probe(urls[index])
                             } catch (_: Exception) {
                                 null
                             }
-                            if (elapsed != null) {
-                                synchronized(lock) { results[url] = elapsed }
-                            }
+                            latencies[index] = elapsed
                         }
                     } finally {
                         latch.countDown()
@@ -321,9 +321,13 @@ object UpdateChecker {
             Thread.currentThread().interrupt()
             return emptyList()
         }
-        if (results.isEmpty()) return emptyList()
-        // 未完成的条目不在 results 里，自然被淘汰；同耗时保持池内原有顺序。
-        return urls.filter { it in results }.sortedBy { results[it] }
+        // 按下标保序：未完成的条目为 null，自然被淘汰；同耗时保持池内原有顺序。
+        val ranked = ArrayList<Pair<String, Long>>(urls.size)
+        for (i in urls.indices) {
+            val ms = latencies[i] ?: continue
+            ranked.add(urls[i] to ms)
+        }
+        return ranked.sortedBy { it.second }.map { it.first }
     }
 
     /** 测速选出的最优下载地址；全军覆没时退回链接池原顺序（原站排第一）。 */
