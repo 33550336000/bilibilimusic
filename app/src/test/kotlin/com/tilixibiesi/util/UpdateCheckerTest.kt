@@ -201,9 +201,9 @@ class UpdateCheckerTest {
         val raw = "https://github.com/x/y/releases/download/V16/a.apk"
         val mirrored = UpdateChecker.MIRROR_PREFIX + raw
         val urls = UpdateChecker.candidateUrls(mirrored)
-        assertTrue(mirrored in urls)
-        assertTrue(raw in urls)
-        assertFalse("https://cdn.gh-proxy.org/$mirrored" in urls)
+        assertEquals(UpdateChecker.candidateUrls(raw), urls)
+        assertEquals(raw, urls.first())
+        assertEquals(mirrored, urls[1])
     }
 
     @Test

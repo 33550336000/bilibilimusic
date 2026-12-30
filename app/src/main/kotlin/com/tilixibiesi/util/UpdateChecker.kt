@@ -210,14 +210,16 @@ object UpdateChecker {
     /**
      * 构造链接池里所有可直接请求的 URL（含原站），保持池内顺序、去重。
      *
-     * 已经带某个前缀的 URL 不再重复拼接：既方便测试直接传入镜像地址，
-     * 也避免调用方把 [mirrorUrl] 的结果再传进来时叠成两层前缀。
+     * 先剥掉输入 URL 上可能已有的镜像前缀，再逐个拼接池内前缀：
+     * 这样即便调用方传入的是 [mirrorUrl] 的结果，也不会叠成两层前缀。
      */
     fun candidateUrls(url: String): List<String> {
         if (url.isEmpty()) return emptyList()
+        val raw = MIRROR_PREFIXES.firstOrNull { it.isNotEmpty() && url.startsWith(it) }
+            ?.let { url.removePrefix(it) } ?: url
         val out = ArrayList<String>(MIRROR_PREFIXES.size)
         for (prefix in MIRROR_PREFIXES) {
-            val candidate = mirrorUrl(url, prefix)
+            val candidate = mirrorUrl(raw, prefix)
             if (candidate !in out) out.add(candidate)
         }
         return out
