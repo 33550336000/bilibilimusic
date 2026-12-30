@@ -698,7 +698,7 @@ class MePage(base: Context) : BasePage(base) {
         )
     }
 
-    /** 下载（走国内镜像）→ 有安装权限就装，没有就引导授权，回来再装。 */
+    /** 下载（从链接池测速选出最快的一条）→ 有安装权限就装，没有就引导授权，回来再装。 */
     private fun downloadAndInstall(update: UpdateChecker.Update) {
         if (updateBusy) return
         updateBusy = true

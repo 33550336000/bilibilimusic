@@ -183,6 +183,61 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `链接池包含原站和多个镜像且原站排第一`() {
+        val raw = "https://github.com/x/y/releases/download/V16/a.apk"
+        val urls = UpdateChecker.candidateUrls(raw)
+        assertTrue(urls.size > 1)
+        assertEquals(raw, urls.first())
+        assertEquals(UpdateChecker.MIRROR_PREFIXES.size, urls.size)
+        // 每个前缀都拼了一次，且没有重复
+        assertEquals(urls.toSet().size, urls.size)
+        UpdateChecker.MIRROR_PREFIXES.drop(1).forEach { prefix ->
+            assertTrue(prefix + raw in urls)
+        }
+    }
+
+    @Test
+    fun `已带镜像前缀的地址不重复叠加`() {
+        val raw = "https://github.com/x/y/releases/download/V16/a.apk"
+        val mirrored = UpdateChecker.MIRROR_PREFIX + raw
+        val urls = UpdateChecker.candidateUrls(mirrored)
+        assertTrue(mirrored in urls)
+        assertTrue(raw in urls)
+        assertFalse("https://cdn.gh-proxy.org/$mirrored" in urls)
+    }
+
+    @Test
+    fun `测速按耗时升序选出最短链接并淘汰失败项`() {
+        val raw = "https://github.com/x/y/releases/download/V16/a.apk"
+        val urls = UpdateChecker.candidateUrls(raw)
+        val latency = mapOf(
+            urls[0] to 1200L,   // 原站
+            urls[1] to 300L,    // 最快镜像
+            urls[2] to null,    // 不可用
+            urls[3] to 800L,
+            urls[4] to null,
+            urls[5] to 500L
+        )
+        val ranked = UpdateChecker.rankByLatency(urls) { latency[it] }
+        assertEquals(
+            listOf(urls[1], urls[5], urls[3], urls[0]),
+            ranked
+        )
+    }
+
+    @Test
+    fun `测速全部失败时返回空列表以便回退原顺序`() {
+        val urls = listOf("https://a/1.apk", "https://b/1.apk")
+        assertTrue(UpdateChecker.rankByLatency(urls) { null }.isEmpty())
+    }
+
+    @Test
+    fun `同耗时保持链接池原有顺序`() {
+        val urls = listOf("https://a/1.apk", "https://b/1.apk", "https://c/1.apk")
+        assertEquals(urls, UpdateChecker.rankByLatency(urls) { 100L })
+    }
+
+    @Test
     fun `检查间隔是三小时`() {
         assertEquals(3L * 60 * 60 * 1000, UpdateChecker.CHECK_INTERVAL_MS)
     }
