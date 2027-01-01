@@ -657,12 +657,13 @@ class LiquidGlassLayout @JvmOverloads constructor(
             // 着色器 uniform 与 effect 缓存判据都要用最新值。
             syncGlassFrameState()
             var drawn = false
-            if (canvas.isHardwareAccelerated && renderer?.shaderSupported == true) {
+            val r = renderer
+            if (canvas.isHardwareAccelerated && r != null && r.shaderSupported) {
                 drawn = try {
-                    renderer?.drawShaderPass(canvas, bmp) == true
+                    r.drawShaderPass(canvas, bmp)
                 } catch (_: Throwable) {
                     AppLog.d(TAG, "shader 绘制失败，回退模糊毛玻璃")
-                    renderer?.markShaderBroken()
+                    r.markShaderBroken()
                     false
                 }
             }

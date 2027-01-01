@@ -219,11 +219,12 @@ object StoragePaths {
     private fun deleteUserDataRecursively(dir: File, appDataDir: File): Boolean {
         if (sameDir(dir, appDataDir)) {
             val children = dir.listFiles() ?: return false
+            var ok = true
             for (child in children) {
                 if (isSystemManagedChild(child, appDataDir, true)) continue
-                runCatching { child.deleteRecursively() }
+                if (!child.deleteRecursively()) ok = false
             }
-            return true
+            return ok
         }
         return dir.deleteRecursively()
     }

@@ -23,7 +23,7 @@ import org.junit.Test
  */
 class JsonExtTest {
 
-    private fun expectJsonException(message: String, block: () -> Unit) {
+    private fun expectJsonException(message: String, block: () -> Any?) {
         try {
             block()
             fail(message)

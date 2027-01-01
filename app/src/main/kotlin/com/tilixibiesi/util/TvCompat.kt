@@ -163,7 +163,6 @@ object TvCompat {
         if (root.visibility != View.VISIBLE) return null
         if (root is EditText && root.isFocusable) return root
         if (root is ScrollView || root is android.widget.HorizontalScrollView) {
-            if (root !is ViewGroup) return null
             for (i in 0 until root.childCount) {
                 findFirstControl(root.getChildAt(i))?.let { return it }
             }
@@ -230,6 +229,7 @@ object TvCompat {
             paint.colorFilter = colorFilter
         }
 
+        @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
