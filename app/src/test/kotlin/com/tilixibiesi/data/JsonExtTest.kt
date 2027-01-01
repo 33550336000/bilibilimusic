@@ -25,6 +25,7 @@ class JsonExtTest {
 
     private fun expectJsonException(message: String, block: () -> Any?) {
         try {
+            @Suppress("RETURN_VALUE_NOT_USED")
             block()
             fail(message)
         } catch (_: JSONException) {
