@@ -15,19 +15,15 @@ object BiliHistoryHelper {
     private const val HISTORY_FILE_REL = AppPaths.APPDATA_REL + "/bilibili/history.json"
 
     /**
-     * 读文件 + 解析的锁。
-     *
-     * `addEntry` 是"读-改-写"：没有锁时两个 io 线程并发调用会互相覆盖，后写者
-     * 把前一条挤掉。搜索页记录历史就是从 [com.tilixibiesi.util.AppExecutors.io]
-     * 并发调用的。
+     * 读文件 + 解析 + 读改写的锁。
+     * [addEntry] 是读-改-写，搜索页从 [com.tilixibiesi.util.AppExecutors.io] 并发调用，
+     * 写操作（[addEntry] / [removeByBvid]）必须串行化以免互相覆盖。
      */
     private val lock = Any()
 
     private fun readJsonArray(): JSONArray {
         val file = StoragePaths.resolveRead(HISTORY_FILE_REL)
         if (!file.exists()) return JSONArray()
-        // readText 也可能抛（权限/拔出 SD 卡），旧实现把它放在 try 之外，
-        // 会让 IOException 直接冲出整个 loadAll()
         val text = runCatching { file.readText() }.getOrElse {
             AppLog.d(TAG, "读取观看历史失败: ${it.message}")
             return JSONArray()
@@ -41,13 +37,7 @@ object BiliHistoryHelper {
         }
     }
 
-    /**
-     * 逐条解析，坏记录跳过。
-     *
-     * 旧实现里 `parseEntry` 用 `getString("title")` / `getString("bvid")`，
-     * 历史遗留条目只要缺一个字段就抛 JSONException，而外层没有逐条兜底，
-     * 结果是**一条坏记录让整份观看历史变空**。
-     */
+    /** 逐条解析，坏记录跳过，不让单条坏数据清空整份历史。 */
     private fun parseAll(durationAsSeconds: Boolean): List<MusicBean> {
         val jsonArray = readJsonArray()
         val list = mutableListOf<MusicBean>()

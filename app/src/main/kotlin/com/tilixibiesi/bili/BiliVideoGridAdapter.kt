@@ -37,14 +37,12 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
         const val MAX_DECODE_DIMENSION = 720
         const val RETRY_SLICE_MS = 50L
 
-        /** pendingHolders 保留的 key 上限，超出后淘汰最久未访问且可安全丢弃的条目。 */
+        /** [pendingHolders] 的 key 上限，超出后淘汰最久未访问且可安全丢弃的条目。 */
         const val PENDING_HOLDERS_MAX = 128
 
         /**
-         * 兜底串行池的排队上限。
-         * 主池（2 线程 + 64 队列）和兜底池同时塞满，说明系统已经严重过载，
-         * 此时再排队只会把内存和延迟一起拖垮；放弃本次加载并回收在飞标记，
-         * 让下一次 getView 能干净地重新发起。
+         * 兜底串行池排队上限：主池与兜底池同时饱和即视为严重过载，放弃本次加载并回收在飞标记。
+         * 见 [BiliVideoGridAdapter.handleCoverRejection]。
          */
         const val FALLBACK_QUEUE_CAPACITY = 32
     }
@@ -65,34 +63,24 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
 
     private object FooterTag
 
-    /** 正在加载中的封面 URL。与 [pendingHolders] 共用同一把锁（[pendingHolders] 的对象锁）。 */
+    /** 正在加载中的封面 URL，与 [pendingHolders] 共用其对象锁。 */
     private val inFlight = HashSet<String>()
 
     /**
-     * 每个封面 URL 对应的 ImageView 弱引用列表，等加载完成后回填。
-     *
-     * 以前是普通 HashMap：任务被 DiscardPolicy 静默丢弃后，这些 key 永远不会被
-     * [dispatchBitmap] / [finishInFlight] 移除，随列表滚动无上限增长。
-     * 现在改成 accessOrder=true 的 [LinkedHashMap]（按访问顺序，最久未用的在最前），
-     * 并由 [trimPendingHoldersLocked] 把 key 数硬限制在 [PENDING_HOLDERS_MAX] 以内。
+     * 封面 URL → ImageView 弱引用列表，加载完成后按 URL 回填。
+     * accessOrder=true 的 LRU，由 [trimPendingHoldersLocked] 把 key 数限制在 [PENDING_HOLDERS_MAX]。
      */
     private val pendingHolders = LinkedHashMap<String, MutableList<WeakReference<ImageView>>>(16, 0.75f, true)
 
     /**
-     * 把 [pendingHolders] 的 key 数压到 [PENDING_HOLDERS_MAX] 以内。调用方必须已持有它的锁。
-     *
-     * 两阶段淘汰，尽量不误伤可见的 View：
-     * 1. 先清掉每个 value 里的死引用（View 已被回收），再淘汰"holder 列表已空且不在飞"的键——
-     *    这些键没有任何任务会再来回填，删掉是纯粹的垃圾回收，零副作用。
-     * 2. 极端情况（大量任务正在飞）下仍超限时，按 LRU 继续淘汰最久未用的键。
-     *    被淘汰的键对应的任务跑完后，[dispatchBitmap]/[finishInFlight] 依旧会清 inFlight；
-     *    而位图已落 [coverCache]，下次绑定直接命中缓存，所以不会造成封面永久不加载，
-     *    但 key 数量有了确定的上界，任何漏删路径都兜得住。
+     * 把 [pendingHolders] 的 key 数压到 [PENDING_HOLDERS_MAX]，调用方必须已持有其锁。
+     * 先清死引用并删掉"无等待者且不在飞"的键；仍超限时按迭代序（近似 LRU）淘汰多余键。
+     * 被淘汰键的任务完成后仍会清 [inFlight]，且位图已入 [coverCache]，下次绑定直接命中。
      */
     private fun trimPendingHoldersLocked() {
         if (pendingHolders.size <= PENDING_HOLDERS_MAX) return
 
-        // 阶段 1：清死引用 + 淘汰"没人等且不在飞"的键。
+        // 阶段 1：清死引用 + 淘汰"没人等且不在飞"的键
         val deadCleaner = pendingHolders.entries.iterator()
         while (pendingHolders.size > PENDING_HOLDERS_MAX && deadCleaner.hasNext()) {
             val entry = deadCleaner.next()
@@ -100,26 +88,15 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
             if (entry.value.isEmpty() && !inFlight.contains(entry.key)) deadCleaner.remove()
         }
 
-        // 阶段 2：仍有大量在飞任务，继续淘汰以保证硬上限。
-        //
-        // 注意这里**不是严格 LRU**：迭代器遍历不会触发 accessOrder 的重新排序
-        // （只有 get/getOrDefault 会），所以淘汰顺序实际是"插入序 + 期间被 get 过的项
-        // 被挪到尾部"的混合顺序。对这个用途足够——目的是给 key 数量一个确定上界，
-        // 而不是精确命中率；被淘汰的 key 对应的位图仍可能已落在 coverCache，
-        // 下次绑定直接命中缓存。
-        // 直接把迭代序最前的 excess 个 key 物化成列表再按 key 删除：
-        // accessOrder 的 LinkedHashMap 头部即最久未访问；先物化避开遍历中改 map 的 CME，
-        // 也避免直接丢弃迭代器 next() 的返回值触发 RETURN_VALUE_NOT_USED。
+        // 阶段 2：仍有大量在飞任务，按迭代序淘汰以保证硬上限（近似 LRU，非严格 accessOrder）。
+        // 先物化 key 列表再删除，避开遍历中改 map 的 CME。
         val excess = pendingHolders.size - PENDING_HOLDERS_MAX
         pendingHolders.keys.take(excess).forEach { pendingHolders.remove(it) }
     }
 
     /**
-     * 主池饱和后的降级串行池：宁可慢，也不丢任务、更不占用 UI 线程。
-     *
-     * 思路参考 AppExecutors 的 OverflowHandler，但这里是为封面加载单独准备的池
-     * （封面解码有独立的并发与内存预算），不与全局 IO 池共享。
-     * 声明在主池之前，主池的拒绝策略可以直接引用它。
+     * 主池饱和后的降级串行池：单线程、不占 UI 线程，有独立并发与内存预算，不与全局 IO 池共享。
+     * 声明在主池之前以便主池拒绝策略直接引用。
      */
     private val fallbackExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
         1,
@@ -132,25 +109,16 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
                 priority = Thread.NORM_PRIORITY - 1
             }
         },
-        // 兜底池也满：抛出拒绝异常，由调用方（主池拒绝策略 / getView）统一回收在飞标记。
-        // 与 AbortPolicy 等价，这里写显式是为了说明"这里的抛出是有意为之"。
+        // 兜底池也满：抛拒绝异常，由调用方统一回收在飞标记
         RejectedExecutionHandler { _, _ ->
             throw RejectedExecutionException("bili-cover-fallback 队列已满")
         }
     )
 
     /**
-     * 封面下载主池。
-     *
-     * 这里**不能**再用 [ThreadPoolExecutor.DiscardPolicy]：队列满时它静默丢弃任务、不抛异常，
-     * 于是 getView 里 catch 中的 inFlight 回收永不执行，该 URL 会永远标记"在飞"，
-     * 封面此后永远不再加载，pendingHolders 里的 key 也跟着一起泄漏。
-     *
-     * 也不能用 CallerRunsPolicy：getView 在 UI 线程调用 execute，那会把带 10s 超时的
-     * 网络请求搬到主线程执行，直接制造 ANR。
-     *
-     * 所以改用 [handleCoverRejection]：先降级到单线程串行池，串行池也塞不下时才放弃本次
-     * 加载——但一定先回收 inFlight / pendingHolders 并记日志，绝不留下卡死的"在飞"标记。
+     * 封面下载主池；饱和时走 [handleCoverRejection] 降级到 [fallbackExecutor]。
+     * 拒绝策略必须抛异常或降级执行，不能用 DiscardPolicy 静默丢任务（会留下永不清理的 inFlight 标记，
+     * 让该 URL 的封面永久不再加载），也不能用 CallerRunsPolicy（getView 在 UI 线程提交，会在主线程做网络 IO）。
      */
     private val imageLoadExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
         2,
@@ -196,26 +164,16 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
     }
 
     /**
-     * 主池拒绝策略：先降级到 [fallbackExecutor] 串行执行；串行池也满时才放弃本次加载，
-     * 但**任何分支都先把该 URL 的在飞标记回收掉**。
-     *
-     * 为什么必须回收：inFlight 是"这个 URL 已经有任务在路上"的标记，只有任务跑完回调
-     * （[dispatchBitmap] / [finishInFlight]）才会移除。旧代码用 DiscardPolicy 静默丢任务、
-     * 不抛异常，提交处 catch 里的回收分支永远进不去，于是该 URL 永远"在飞"、
-     * 封面永远不再加载，pendingHolders 的 key 也随之无法清理。
-     *
-     * 这里放弃加载是安全的：inFlight 已清掉，下次 getView 绑定这个 URL 会重新提交。
-     * 注意本方法会在主线程（getView 调用 execute 时）同步执行，因此绝不在当前线程跑下载——
-     * 那会把带 10s 超时的网络 IO 搬到 UI 线程（CallerRunsPolicy 的 ANR 问题）。
-     *
-     * 线程安全：本方法可能从主线程（提交时拒绝）或兜底池的提交路径进入；
-     * 对 [inFlight] / [pendingHolders] 的访问一律经 [finishInFlight]，内部持有同一把锁。
+     * 主池拒绝策略：先降级 [fallbackExecutor] 串行执行；两池都满或已 [shutdown] 时放弃本次加载，
+     * 但任何分支都必须经 [finishInFlight] 回收在飞标记，以便下次 getView 重新提交。
+     * 本方法可能在主线程或兜底池提交路径同步执行，绝不在当前线程跑下载。
+     * 线程安全：[inFlight]/[pendingHolders] 访问一律经 [finishInFlight] 持有的同一把锁。
      */
     private fun handleCoverRejection(task: Runnable) {
         val coverUrl = (task as? CoverLoadTask)?.coverUrl
 
         if (released) {
-            // 已 shutdown：任务不会再被执行，直接回收，避免留下永不清理的脏标记。
+            // 已 shutdown：任务不会再执行，直接回收避免脏标记
             if (coverUrl != null) finishInFlight(coverUrl)
             return
         }
@@ -224,14 +182,13 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
             fallbackExecutor.execute(task)
             AppLog.d(TAG, "封面加载池已满，任务转入兜底线程: $coverUrl")
         } catch (e: RejectedExecutionException) {
-            // 兜底池也满：系统已严重过载，放弃本次加载，但必须回收在飞标记，
-            // 否则该 URL 会卡在"在飞"状态、封面永久不再加载。
+            // 兜底池也满：放弃加载并回收在飞标记，等待下次绑定重试
             if (coverUrl != null) finishInFlight(coverUrl)
             AppLog.d(TAG, "封面加载池与兜底池均已饱和，已回收在飞标记，等待下次绑定重试: $coverUrl (${e.message})")
         }
     }
 
-    /** 封面加载任务：自带 coverUrl，拒绝策略据此回收 inFlight / pendingHolders。 */
+    /** 封面加载任务：自带 coverUrl，拒绝策略据此回收 [inFlight] / [pendingHolders]。 */
     private inner class CoverLoadTask(
         val coverUrl: String,
         private val maxRetries: Int
@@ -300,8 +257,7 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
                 try {
                     imageLoadExecutor.execute(CoverLoadTask(coverUrl, maxRetries = 2))
                 } catch (e: Exception) {
-                    // 拒绝策略自身的异常兜底：一定要走 finishInFlight，同时回收 inFlight 与 pendingHolders，
-                    // 否则该 URL 会永远停在"在飞"状态。
+                    // 拒绝策略自身异常兜底：必须走 finishInFlight 回收在飞标记
                     finishInFlight(coverUrl)
                     AppLog.d(TAG, "封面加载任务提交失败: ${e.message}")
                 }

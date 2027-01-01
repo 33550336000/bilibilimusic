@@ -46,19 +46,11 @@ import android.widget.TextView
 
 import kotlin.math.roundToInt
 
-/**
- * 应用主界面：一个横向翻页容器，装着六个 [BasePage]（歌单 / 歌曲 / 搜索 / 我的 / 设置 / 更多设置）。
+/** 应用主界面：横向翻页容器，持有六个 [BasePage]（歌单/歌曲/搜索/我的/设置/更多设置）。
  *
- * 这个 Activity 只负责"框架"：
- * - 创建并持有六个页面实例，通过 [PageHost] 把切页、请求权限、startActivityForResult
- *   等能力转交给页面
- * - 维护背景层（[backgroundLayer]）、悬浮播放条等跨页面共用的视图
- * - 处理 VideoPlayer 全屏时的返回键拦截
- *
- * 各页面自己的 UI 与逻辑都在 `ui/page/` 下，这里不要写业务代码。
- *
- * 页面下标见 [PAGE_PLAYLIST] 等常量；外部跳转到某个页面时用
- * [EXTRA_TARGET_PAGE] 传下标即可。
+ * 本 Activity 只负责框架：创建页面并通过 [PageHost] 转交切页/权限/startActivityForResult；
+ * 维护 [backgroundLayer] 与悬浮播放条等跨页视图；处理 VideoPlayer 全屏时的返回键拦截。
+ * 业务代码在 `ui/page/`；外部跳页用 [EXTRA_TARGET_PAGE] 传下标（见 [PAGE_PLAYLIST] 等）。
  */
 class MainPagerActivity : BaseActivity(), PageHost {
 
@@ -76,12 +68,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         private const val TAG_BOTTOM_NAV = "bottom_nav_bar"
         private const val NAV_HEIGHT_DP = 56
 
-        /**
-         * 底部导航栏的玻璃外观。
-         *
-         * 不启用 `adaptiveContent`：图标/文字颜色由 [updateNavHighlight] 按选中状态
-         * 和背景明暗自行维护，再交给玻璃统一映射会互相覆盖。
-         * 关闭玻璃时用 `0xCC000000` 纯色底（不是卡片的半透明底），与播放条/卡片不同。
+        /** 底部导航栏玻璃外观：不启用 adaptiveContent（高亮色由 [updateNavHighlight] 维护）；
+         * 关闭玻璃时用 0xCC000000 纯色底，与播放条/卡片不同。
          */
         private val BOTTOM_NAV_GLASS_STYLE = GlassStyle(
             cornerDp = 28f,
@@ -114,10 +102,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 冷启动时 ADB 的 storage_root extra 只能在宿主处理：页面是懒创建的，
-        // 若等页面 onNewIntent，extra 可能因页面尚未创建而丢失。必须在建页前完成切根迁移，
-        // 这样各页面随后创建时读到的就是新根。这里不提前 return/recreate：尚未建页时
-        // 销毁实例会访问未初始化的 pages/backgroundLayer。
+        // 冷启动时 ADB 的 storage_root extra 须在建页前处理，否则页面懒创建会丢失；
+        // 此时 pages/backgroundLayer 尚未初始化，不能提前 return/recreate。
         if (applyStorageRootExtra(intent)) {
             LanguageUtils.refreshLanguageMap(this)
             requestedOrientation = SpUtils.getScreenOrientation(this)
@@ -179,13 +165,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         root.addView(contentLayer)
         floatingPlayerBar = layoutInflater.inflate(R.layout.layout_floating_player, root, false)
         (floatingPlayerBar as? LiquidGlassLayout)?.apply {
-            // 采样源暂保持 contentLayer（内容透出观感）。
-            //
-            // 曾经改成过 backgroundLayer 以消除列表滚动时的整树重采样
-            // （contentLayer 含整个 Pager，列表滚动会让 scrollSignature 每秒变化
-            //  数十次，每次 miss 都要把整棵树软件重绘进离屏 Bitmap 再模糊）。
-            // 但那样播放条下方就不再透出页面内容了，属于观感变化，
-            // 因此回退为默认保留内容透出，计划后续做成用户可选设置项。
+            // 采样源保持 contentLayer，使播放条透出页面内容；PlaybackBar.configureGlass 负责配置。
             PlaybackBar.configureGlass(this@apply, contentLayer)
         }
         floatingPlayerBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -200,8 +180,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val safeTarget =
             if (target == PAGE_SEARCH && !SpUtils.getSearchMode(this)) PAGE_SONGS else target
         currentPosition = safeTarget
-        // 设置页与更多设置页都不在底部导航里，指定跳到它们时要先把临时可见标上，
-        // 否则 setCurrentPage 会因页面不可用而直接返回，界面停在别的页。
+        // 设置页/更多设置页不在底部导航里，跳到它们前须先标临时可见，否则 setCurrentPage 直接返回。
         if (safeTarget == PAGE_SETTINGS || safeTarget == PAGE_MORE_SETTINGS) {
             pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)
         }
@@ -210,7 +189,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
         pager.setCurrentPage(safeTarget, false)
         if (TvCompat.isTv(this)) {
-            // TV 上遥控器靠焦点树导航；启动时把焦点落到导航项，否则按 D-pad 无目标。
+            // TV 遥控器靠焦点树导航，启动时把焦点落到导航项。
             requestNavFocus(safeTarget)
         }
 
@@ -219,15 +198,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
         primeBackAnimation()
     }
 
-    /**
-     * 预测性返回的预热，**只在 onCreate 调用一次**。
-     *
-     * 系统要等本进程发生过一次 Activity 切换后才会派发返回手势的进度帧；
-     * 没有这一步，冷启动后所有页面的预测性返回预览都会失效（返回本身仍可用），
-     * 必须切后台再回来才恢复。预热页见 [BackGesturePrimerActivity]。
-     *
-     * 它不继承高刷新率，会以 60Hz 运行，所以绝不能放进 onResume —
-     * 那样每次回到本页都会把帧率拉到 60Hz 再升回 120Hz，表现为明显卡顿。
+    /** 预测性返回预热，只在 onCreate 调一次：系统需先发生一次 Activity 切换才派发返回进度帧，
+     * 否则冷启动后所有页面的返回预览失效（见 [BackGesturePrimerActivity]）。
+     * 该 Primer 以 60Hz 运行，绝不能放进 onResume，以免每次回前台帧率在 60/120Hz 间抖动。
      */
     private fun primeBackAnimation() {
         if (Build.VERSION.SDK_INT < 34) return
@@ -239,16 +212,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
     }
 
-    /**
-     * 按页下标取页面并转型成具体类型。
-     *
-     * [pages] 声明为 `Array<BasePage>`，而宿主需要调用具体页的公开方法
-     * （`SongsPage.enterAdjustModeFromHost`、`SearchPage.isVideoFullscreenActive` 等），
-     * 所以每个调用点都要转型。把「取下标 + 判空 + 安全转型」收敛到这里，
-     * 避免 `(pages.getOrNull(PAGE_X) as? XxxPage)?.foo()` 在全文件重复出现——
-     * 那样改页面类型时得逐个搜索修改。
-     *
-     * @return 指定下标的页面，类型不匹配或下标越界时返回 null。
+    /** 按页下标取并转型为具体页面；[pages] 为 [BasePage] 数组，宿主需调用各页公开方法。
+     * @return 指定下标的页面，类型不匹配或越界时返回 null
      */
     private inline fun <reified T : BasePage> pageAt(index: Int): T? =
         pages.getOrNull(index) as? T
@@ -261,11 +226,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
     }
 
-    /**
-     * [BaseActivity.onStart] 的底栏钩子：底栏只属于主界面，创建/移除/玻璃刷新都在这里。
-     *
-     * 关闭底栏开关时移除已有底栏并回退各 child 的底部 padding；开启时复用已有底栏、
-     * 只刷新玻璃，没有才新建。
+    /** [BaseActivity.onStart] 的底栏钩子：关闭时移除底栏并回退各 child 的底部 padding；
+     * 开启时复用已有底栏并刷新玻璃，没有才新建。
      */
     override fun onStartBottomNav() {
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return
@@ -288,8 +250,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             gravity = Gravity.CENTER
             elevation = 12f
             tag = TAG_BOTTOM_NAV
-            // 导航栏的最底层是 content（其中包含它自己与页面内容）；真正要采的是
-            // 整个内容层，而不是背景层，才能透出列表/卡片的滚动内容。
+            // 采样源为整个 content（含页面内容），才能透出列表/卡片的滚动效果。
             backdropSource = content
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -297,7 +258,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
             )
         }
         applyBottomNavGlass(navBar)
-        // 亮度变化时只刷新高亮色，不能在这里调 refreshContentTint（会递归）。
         navBar.onBackdropLumaChanged = { updateNavHighlight() }
 
         for (i in 0 until content.childCount) {
@@ -325,7 +285,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         addPagerNavButton(navBar, LanguageUtils.getString(this, R.string.me_title), PAGE_ME, R.drawable.ic_nav_me)
     }
 
-    /** 移除已有底栏，并把之前给各 child 加上的底部 padding 回退掉。 */
+    /** 移除已有底栏并回退之前给各 child 加上的底部 padding。 */
     private fun removeBottomNav() {
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return
         val existing = content.findViewWithTag<View>(TAG_BOTTOM_NAV) ?: return
@@ -343,11 +303,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
     }
 
-    /**
-     * 按当前设置与设备能力配置底部导航栏的液态玻璃外观。
-     *
-     * 底部导航不启用 [LiquidGlassLayout.adaptiveContent]：它的图标/文字颜色由
-     * [updateNavHighlight] 按选中状态和背景明暗自行维护，再交给玻璃统一映射会互相覆盖。
+    /** 按设置与设备能力配置底栏玻璃；不启用 [LiquidGlassLayout.adaptiveContent]，
+     * 高亮色由 [updateNavHighlight] 按选中状态与背景明暗维护。
      */
     private fun applyBottomNavGlass(nav: LiquidGlassLayout) {
         val enabled =
@@ -361,9 +318,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         nav.refreshContentTint()
     }
 
-    /**
-     * 重新配置已有底部导航栏的玻璃外观并强制重采背景。
-     *
+    /** 重新配置已有底栏的玻璃外观并强制重采背景。
      * @param nav 指定的导航栏视图；为 null 时按 [TAG_BOTTOM_NAV] 查找
      */
     private fun refreshBottomNavGlass(nav: View? = null) {
@@ -419,12 +374,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         navBar.addView(item)
     }
 
-    /**
-     * TV 模式把焦点落到当前页首个可操作控件。
-     *
-     * 底栏开启时优先聚焦对应导航项，方便左右键切页；底栏关闭（这是电视上常见的
-     * 精简设置）时，不能停在找不到底栏的分支上，否则设置页/搜索页的 ScrollView
-     * 会保留焦点而 D-pad 无法进入按钮或搜索栏，必须退回页面自身的首个控件。
+    /** TV 模式把焦点落到当前页首个可操作控件：底栏存在时优先聚焦对应导航项，
+     * 底栏关闭时退回页面自身首个控件，避免 D-pad 卡在 ScrollView。
      */
     private fun requestNavFocus(page: Int) {
         if (!TvCompat.isTv(this)) return
@@ -457,9 +408,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (!page.created) return
         page.onPageShow()
         updateNavHighlight()
-        // 页面的 onResume/onPause 只在"切页"时由这里驱动一次。
-        // Activity 自己的 onResume 也会调当前页的 onResume，两处都调会让
-        // SongsPage.onResume 这类带 IO 与整表 notify 的实现一次切换跑两遍。
+        // 切页时由本处驱动当前页 onResume/其它页 onPause；Activity.onResume 不重复调用，避免 IO 跑两遍。
         if (started) {
             page.onResume()
             pages.forEachIndexed { i, p ->
@@ -547,8 +496,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (position != PAGE_SEARCH && !isPageAvailable(PAGE_SEARCH)) {
             pager.requestClearTemporaryVisible(PAGE_SEARCH)
         }
-        // 设置页与更多设置页互相切换时要保留设置页（更多设置页的返回目标），
-        // 只有离开这两页时才清理设置页；离开更多设置页就清理更多设置页。
+        // 设置页/更多设置页互切时保留设置页（更多设置页的返回目标），离开这两页才清理。
         if (position != PAGE_SETTINGS && position != PAGE_MORE_SETTINGS) {
             pager.requestClearTemporaryVisible(PAGE_SETTINGS)
         }
@@ -563,12 +511,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val nav = content.findViewWithTag<View>(TAG_BOTTOM_NAV) as? ViewGroup
             ?: return
         val glass = nav as? LiquidGlassLayout
-        // 未采样前按暗底兜底；updateNavHighlight 里不能调 refreshContentTint，
-        // 否则会经 onBackdropLumaChanged 再次回到这里形成递归。
+        // 未采样前按暗底兜底；本方法不能调 refreshContentTint，否则经 onBackdropLumaChanged 递归。
         val dark = glass?.let { if (it.hasSampledBackdrop) it.isBackdropDark else true } ?: true
         val highlight = Color.parseColor("#00A0FF")
         val idleColor = if (dark) Color.WHITE else 0xFF16181D.toInt()
-        // 设置页与更多设置页都不在底部导航里，高亮它们所属的“我的”。
         val activeNavPage = when (currentPosition) {
             PAGE_SETTINGS, PAGE_MORE_SETTINGS -> PAGE_ME
             else -> currentPosition
@@ -585,8 +531,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
     private fun applyBackground(landscape: Boolean? = null) {
         BackgroundHelper.applyBackground(this, backgroundLayer, SpUtils.getBackgroundAlpha(this), landscape)
-        // 背景图/透明度变了，所有玻璃都要重采；播放条在 refreshBackground 里
-        // 还会再调一次 invalidateGlassBackdrop，这里不重复。
+        // 背景变化需通知所有玻璃重采；播放条由 refreshBackground 单独刷新，此处不重复。
         LiquidGlassLayout.notifyContentChanged()
     }
 
@@ -600,9 +545,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         WindowUtils.setFullScreen(this)
         applyBackground()
         BackgroundHelper.setActive(backgroundLayer, true)
-        // 当前页的 onResume 由 onStart 里的 notifyPageShown 驱动（onStart 一定先于
-        // onResume 执行），这里不再重复调用——否则每次回到前台页面 onResume 会跑两遍，
-        // 而 SongsPage.onResume 里有文件遍历与整表 notify。
+        // 当前页 onResume 由 onStart 的 notifyPageShown 驱动（onStart 先于 onResume），此处不重复调用。
         PredictiveBack.register(
             this,
             PredictiveBack.TAG_PAGER,
@@ -630,7 +573,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (currentPosition == PAGE_SONGS) return
         val from = pager.pageScrollX(currentPosition) ?: return
 
-        // 设置页从“我的”进入、更多设置页从设置页进入；预览要朝对应的返回目标滑。
+        // 更多设置页 → 设置页 → 我的页 → 歌曲页；返回预览朝对应目标滑。
         val backTarget = when (currentPosition) {
             PAGE_MORE_SETTINGS -> PAGE_SETTINGS
             PAGE_SETTINGS -> PAGE_ME
@@ -660,7 +603,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // 运行中切根：成功就重建界面，让各页按新根重新加载数据与缓存。
         if (applyStorageRootExtra(intent)) {
             recreate()
             return
@@ -674,10 +616,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         }
     }
 
-    /**
-     * 处理 ADB 传入的 `storage_root` extra（如切到 `/data/data/com.tilixibiesi`）。
-     *
-     * @return 是否真的切换成功；未携带、与当前根相同或迁移失败均返回 false。
+    /** 处理 ADB 传入的 `storage_root` extra。
+     * @return 是否切换成功；未携带、与当前根相同或迁移失败均返回 false
      */
     private fun applyStorageRootExtra(intent: Intent?): Boolean {
         val path = intent?.getStringExtra(StoragePaths.EXTRA_STORAGE_ROOT)
@@ -696,7 +636,6 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         pages.forEach { if (it.created) it.onConfigurationChanged(newConfig) }
-        // 横竖屏各有一张默认背景，方向变了要立刻换上对应那张
         applyBackground(BackgroundHelper.isLandscapeFromOrientation(newConfig.orientation))
         invalidateGlassBackdrop()
         rootView.forceLayout()
@@ -766,8 +705,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onKeyDown(keyCode, event)) return true
-        // TV 遥控器左右键切页：仅在焦点不在输入框/进度条/可横向滚动列表时消费，
-        // 避免干扰页内自身的横向焦点导航（如 B 站视频网格、SeekBar）。
+        // TV 遥控器左右键切页：焦点在输入框/进度条/横向列表时交给页内处理。
         if (event.repeatCount == 0 && TvCompat.isTv(this) &&
             !TvCompat.shouldIgnoreHorizontalDpad(currentFocus)
         ) {
@@ -789,8 +727,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             }
         }
         val handled = super.onKeyDown(keyCode, event)
-        // 悬浮播放条在自己那层，和当前页不在同一个 ViewGroup 里，系统焦点搜索
-        // 到它之后就出不来了（尤其底栏关闭时）。上下键走出播放条后把焦点带回当前页。
+        // 悬浮播放条与当前页不在同一 ViewGroup，上下键走出播放条后把焦点带回当前页。
         if (!handled && TvCompat.isTv(this) && currentFocus != null &&
             (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
         ) {
@@ -872,8 +809,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         pager.clearPendingTemporaryClear()
         applySearchPageAvailability()
 
-        // 重新对齐设置页链的临时可见状态：它们不参与常规翻页，
-        // 但当前页必须留在可见顺序里，否则 refreshPages 会把它踢到别的页。
+        // 设置页链不参与常规翻页，须保持当前页在可见顺序里，否则 refreshPages 会踢走它。
         when (currentPosition) {
             PAGE_MORE_SETTINGS -> {
                 pager.markTemporaryVisible(PAGE_SETTINGS, takeFocus = false)

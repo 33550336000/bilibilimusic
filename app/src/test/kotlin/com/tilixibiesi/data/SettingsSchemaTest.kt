@@ -11,18 +11,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [SettingsSchema] 的纯 JVM 测试。
- *
- * ### 为什么值得测
- * `SpUtils` / `SettingsStore` / `DebugBridge` 都从这张表派生，表里一个 key 写错就会
- * 静默破坏旧数据：导出 key 改名 = 旧备份恢复不了；存储 key 改名 = 用户设置丢失；
- * debug key 漏一个 = `pref` 命令突然报 unknown。这里不依赖 Android（`Context`/`Build`
- * 都不碰），只测纯映射、默认值与编解码；平台默认通过 [SettingsSchema.defaultValueFor]
- * 把 `sdkInt` 作为参数传入来测。
+ * [SettingsSchema] 是 `SpUtils` / `SettingsStore` / `DebugBridge` 的共享映射表：
+ * 存储 key、导出 key、debug key 及字段顺序决定已有备份/设置能否恢复，不得漂移。
+ * 纯 JVM 测试，平台默认通过 [SettingsSchema.defaultValueFor] 的 `sdkInt` 参数覆盖。
  */
 class SettingsSchemaTest {
 
-    /** 旧 `SettingsStore.saveToFile` 写出的 30 个字段（29 个 schema key + language）。 */
+    /** `SettingsStore` 导出 JSON 的 30 个字段（29 个 schema key + language）及顺序。 */
     private val expectedExportKeys = setOf(
         "font_color", "font_size", "background_alpha",
         "default_background_path", "default_background_portrait_path", "default_background_landscape_path",
@@ -36,7 +31,7 @@ class SettingsSchemaTest {
         SettingsSchema.LANGUAGE_EXPORT_KEY
     )
 
-    /** 旧 `DebugBridge.writePref` 能写的 25 个 debug key。 */
+    /** `DebugBridge.writePref` 的 25 个 debug key。 */
     private val expectedDebugKeys = setOf(
         "font_color", "font_size", "background_alpha", "play_mode",
         "dialog_bg_color", "dialog_font_color", "dialog_alpha", "audio_focus_mode",
@@ -47,7 +42,7 @@ class SettingsSchemaTest {
         "auto_load_default", "app_orientation", "danmaku_enabled"
     )
 
-    /** 旧 `DebugBridge.buildState` 里 `prefs` 段的 18 个输出字段，顺序也一致。 */
+    /** `DebugBridge.buildState` 的 `prefs` 段 18 个输出字段及顺序。 */
     private val expectedStatePrefKeys = listOf(
         "font_size", "font_color", "background_alpha", "search_mode",
         "bottom_nav", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
@@ -62,8 +57,7 @@ class SettingsSchemaTest {
     fun `存储 key 全部唯一且数量符合预期`() {
         val keys = SettingsSchema.entries.map { it.key }
         assertEquals("存储 key 必须唯一", keys.size, keys.toSet().size)
-        // 35 个存储项 = 29 个导出项 + auto_load_default + app_orientation +
-        // last_update_check_at + current_music_name + is_playing + bili_cookie
+        // 35 个存储项 = 29 个导出项 + 6 个非导出状态项。
         assertEquals(35, SettingsSchema.entries.size)
     }
 
@@ -79,8 +73,7 @@ class SettingsSchemaTest {
 
     @Test
     fun `导出字段顺序与旧版 saveToFile 一致`() {
-        // language 由 SettingsStore 在 show_today_duration 之后单独写入，
-        // 这里把它插到对应位置，核对整份导出 JSON 的字段顺序与旧实现相同。
+        // language 由 SettingsStore 跟在 show_today_duration 后写入。
         val ordered = SettingsSchema.exportEntries.map { it.exportKey!! }.toMutableList()
         ordered.add(ordered.indexOf("show_today_duration") + 1, SettingsSchema.LANGUAGE_EXPORT_KEY)
         assertEquals(
@@ -105,8 +98,7 @@ class SettingsSchemaTest {
         val renamed = SettingsSchema.exportEntries
             .filter { it.exportKey != it.key }
             .associate { it.key to it.exportKey }
-        // 以旧 SettingsStore.saveToFile 的实际写法为准：除了任务描述里提到的 4 项，
-        // liquid_glass_cards_enabled 与 main_delete_button_visible 的导出名也去掉了 _enabled/_visible。
+
         assertEquals(
             mapOf(
                 "bottom_nav_enabled" to "bottom_nav",
@@ -118,7 +110,7 @@ class SettingsSchemaTest {
             ),
             renamed
         )
-        // 其余导出项的导出 key 必须与存储 key 同名（防止手滑改名）
+        // 其余导出项与存储 key 同名。
         assertTrue(
             SettingsSchema.exportEntries
                 .filter { it.key !in renamed }
@@ -196,7 +188,7 @@ class SettingsSchemaTest {
 
     @Test
     fun `各项默认值与旧实现一致`() {
-        // SpUtils.PlayMode 的声明顺序是 SEQUENCE, SINGLE_LOOP, RANDOM，默认档是 SINGLE_LOOP（ordinal 1）。
+        // 默认播放档为 SpUtils.PlayMode.SINGLE_LOOP（ordinal 1）。
         assertEquals(1, SettingsSchema.DEFAULT_PLAY_MODE)
         assertEquals(SettingsSchema.DEFAULT_PLAY_MODE, SettingsSchema.PLAY_MODE.defaultValue)
         assertEquals("#1A1B21", SettingsSchema.FONT_COLOR.defaultValue)
@@ -236,8 +228,7 @@ class SettingsSchemaTest {
 
     @Test
     fun `默认播放模式跟随 PlayMode 枚举`() {
-        // 旧默认值是 PlayMode.SINGLE_LOOP.ordinal；枚举顺序若被调整，这里会立刻失败。
-        // 只引用嵌套枚举类，不触发 SpUtils 的 Android 依赖（Context/Build 都不会被加载）。
+        // 引用嵌套枚举类，不触发 SpUtils 的 Android 依赖。
         assertEquals(SpUtils.PlayMode.SINGLE_LOOP.ordinal, SettingsSchema.DEFAULT_PLAY_MODE)
         assertEquals(SpUtils.PlayMode.SINGLE_LOOP.ordinal, SettingsSchema.PLAY_MODE.defaultValue)
     }
@@ -250,7 +241,7 @@ class SettingsSchemaTest {
             val json = JSONObject()
             val encoded = SettingsSchema.encodeExportValue(entry, entry.defaultValue)
             json.put(entry.exportKey!!, encoded)
-            // 经过字符串序列化再解析，确保写出的 JSON 形态也能读回
+
             val reparsed = JSONObject(json.toString())
             val decoded = SettingsSchema.decodeExportValue(entry, reparsed)
             assertEquals("${entry.key} 默认值往返不一致", entry.defaultValue, decoded)
@@ -276,7 +267,7 @@ class SettingsSchemaTest {
         assertEquals(false, SettingsSchema.decodeExportValue(SettingsSchema.LIQUID_GLASS_ENABLED, json))
         assertEquals(2, SettingsSchema.decodeExportValue(SettingsSchema.PLAY_MODE, json))
         assertEquals(false, SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_MODE, json))
-        // 导出 key 名与存储 key 不同的项必须按导出 key 读取
+
         assertTrue(json.has("bottom_nav"))
         assertFalse(json.has("bottom_nav_enabled"))
     }
@@ -294,7 +285,7 @@ class SettingsSchemaTest {
         val json = JSONObject().put("collapsed_sections", JSONArray().put("").put("ui").put("").put("music"))
         assertEquals(setOf("ui", "music"), SettingsSchema.decodeExportValue(entry, json))
 
-        // 空集合仍导出一个空数组，读回为空集合（与旧版一致）
+        // 空集合导出空数组，读回空集合。
         val empty = JSONObject().put("collapsed_sections", JSONArray())
         assertEquals(emptySet<String>(), SettingsSchema.decodeExportValue(entry, empty))
     }
@@ -313,7 +304,7 @@ class SettingsSchemaTest {
         assertEquals(123.5f, SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_X, json))
         assertEquals(456.25f, SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_Y, json))
 
-        // 导出 JSON 实际序列化后（123.5 可能写成 123.5）仍能读回
+
         val reparsed = JSONObject(json.toString())
         assertEquals(123.5f, SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_X, reparsed))
         assertEquals(456.25f, SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_Y, reparsed))
@@ -357,20 +348,19 @@ class SettingsSchemaTest {
                 ?: error("缺少 debug key: $expected")
             assertEquals(expected, entry.debug!!.key)
         }
-        // 导出名与存储名不同的 6 项里，debug 桥用的是导出名（旧实现如此），
-        // 只有 danmaku 例外：debug 用存储名 danmaku_enabled 而不是导出名 danmaku
+        // 5 项用导出名作 debug key；danmaku 例外，用存储名 danmaku_enabled。
         assertEquals(SettingsSchema.BOTTOM_NAV_ENABLED, SettingsSchema.debugEntry("bottom_nav"))
         assertEquals(SettingsSchema.LIQUID_GLASS_ENABLED, SettingsSchema.debugEntry("liquid_glass"))
         assertEquals(SettingsSchema.LIQUID_GLASS_CARDS_ENABLED, SettingsSchema.debugEntry("liquid_glass_cards"))
         assertEquals(SettingsSchema.MAIN_ADD_BUTTON_VISIBLE, SettingsSchema.debugEntry("main_add_button"))
         assertEquals(SettingsSchema.MAIN_DELETE_BUTTON_VISIBLE, SettingsSchema.debugEntry("main_delete_button"))
         assertEquals(SettingsSchema.DANMAKU_ENABLED, SettingsSchema.debugEntry("danmaku_enabled"))
-        // danmaku（导出名）不是 debug key
+
         assertNull(SettingsSchema.debugEntry("danmaku"))
-        // 带 _visible/_enabled 的存储 key 本身也不是 debug key
+
         assertNull(SettingsSchema.debugEntry("bottom_nav_enabled"))
         assertNull(SettingsSchema.debugEntry("liquid_glass_enabled"))
-        // 未知 key 返回 null，由 DebugBridge 报 unknown pref
+        // 未知 key 返回 null，由 DebugBridge 报 unknown pref。
         assertNull(SettingsSchema.debugEntry("no_such_key"))
     }
 
@@ -395,7 +385,7 @@ class SettingsSchemaTest {
         for (q in BiliAudioQuality.entries) {
             assertTrue("缺少音质档位 ${q.id}", q.id in quality.allowed)
         }
-        // 不在枚举里的 id（如 30250）必须被拒绝，否则会存进无法识别的档位
+        // 不在音质枚举里的 id 须拒绝。
         assertFalse(30250 in quality.allowed)
         assertEquals("unknown bili audio quality: ", quality.allowedErrorPrefix)
     }

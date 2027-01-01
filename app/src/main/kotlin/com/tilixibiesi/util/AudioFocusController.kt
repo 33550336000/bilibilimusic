@@ -10,29 +10,16 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 
-/**
- * 音频焦点（AudioFocus）的申请 / 释放与参数构建。
+/** 音频焦点的申请/释放与参数构建；档位由设置页 [SpUtils.getAudioFocusMode] 决定。
  *
- * 焦点的三种档位由设置页决定（见 [SpUtils.AUDIO_FOCUS_CALL_LEVEL] 等）：
- * 「通话等级 / 完全独占」用 GAIN，「打断模式」用 GAIN_TRANSIENT_MAY_DUCK，
- * 从而决定别的 App 出声时本应用是抢占还是让路。
- *
- * ## API 26 分界
- * - API 26+：用 `AudioFocusRequest`（支持 `USAGE_*` / `setAcceptsDelayedFocusGain`），
- *   申请可能返回 `AUDIOFOCUS_REQUEST_DELAYED`。
- * - API 21-25：没有 `AudioFocusRequest`，退回旧接口
- *   `requestAudioFocus(listener, streamType, gain)` / `abandonAudioFocus(listener)`。
- *   旧接口不存在「延迟授予」语义，只会返回 GRANTED / FAILED；「通话等级」用
- *   `STREAM_VOICE_CALL`，其余用 `STREAM_MUSIC`。
- *
- * `AudioFocusRequest` 只出现在独立的 [Api26FocusRequest] 里，本类字段/方法签名都不出现
- * 该类型；工厂只在 `Build.VERSION.SDK_INT >= 26` 分支实例化它，保证 API 21 上不会解析
- * 到不存在的类。
+ * API 26+ 走 [Api26FocusRequest]（`AudioFocusRequest`，支持延迟授予与回调 Handler），
+ * API 21-25 走 [LegacyFocusRequest]（流类型：通话等级用 STREAM_VOICE_CALL，其余 STREAM_MUSIC）。
+ * `AudioFocusRequest` 只出现在独立的 [Api26FocusRequest] 中，本类字段/方法签名都不暴露该类型，
+ * 保证 API 21 上不会解析到不存在的类。
  *
  * @param context 用于取系统服务与读取设置
  * @param listener 焦点变化回调（由 Service 实现）
- * @param handler 回调投递所用的 Handler（与 Service 一致，保证在主线程）；
- *   仅 API 26+ 的 `AudioFocusRequest` 路径使用，旧接口的监听器由系统回调。
+ * @param handler 回调投递的 Handler（与 Service 一致，保证主线程）；仅 API 26+ 路径使用
  */
 class AudioFocusController(
     private val context: Context,
@@ -69,7 +56,7 @@ class AudioFocusController(
                 focusGain
             )
         } else {
-            // 旧接口按音频流类型申请：通话等级走通话音量流，其余走媒体流
+            // API 21-25 按流类型申请：通话等级走通话音量流，其余走媒体流。
             val streamType = if (mode == SpUtils.AUDIO_FOCUS_CALL_LEVEL) {
                 AudioManager.STREAM_VOICE_CALL
             } else {
@@ -79,16 +66,8 @@ class AudioFocusController(
         }
     }
 
-    /**
-     * 音频焦点申请的三态结果。
-     *
-     * API 26+ 的路径设置了 [AudioFocusRequest.Builder.setAcceptsDelayedFocusGain]，
-     * 通话/导航占用期间申请会返回 `AUDIOFOCUS_REQUEST_DELAYED`——它既不是
-     * GRANTED 也不是 FAILED。旧实现把 DELAYED 当失败返回，调用方又全部忽略返回值，
-     * 于是"点播放没反应"，而且通话结束后没有任何回调来续播。
-     *
-     * 注意：API 21-25 没有延迟授予语义，旧接口只会返回 GRANTED / FAILED，
-     * 因此 [DELAYED] 在这类系统上永远不会出现。
+    /** 音频焦点申请的三态结果；[DELAYED] 仅 API 26+ 可能出现（API 21-25 只返回 GRANTED/FAILED），
+     * 调用方须记住「待续播」，在通话/导航结束后收到的焦点回调里继续播放。
      */
     enum class Result {
         /** 已拿到焦点，可以正常播放。 */
@@ -148,12 +127,7 @@ class AudioFocusController(
         }
     }
 
-    /**
-     * API 21-25：旧接口。没有延迟授予，返回值只区分 GRANTED / FAILED。
-     *
-     * 旧接口要求把请求时的 `AudioManager` 与同一个 listener 传给
-     * `requestAudioFocus` / `abandonAudioFocus`，所以这里自己持有音频管理器。
-     */
+    /** API 21-25：旧接口，无延迟授予；request/abandon 必须传入同一个 listener 与本类的 audioManager。 */
     @Suppress("DEPRECATION")
     private class LegacyFocusRequest(
         private val audioManager: AudioManager,

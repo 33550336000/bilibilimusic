@@ -142,11 +142,7 @@ object ViewUtils {
         }
     }
 
-    /**
-     * 缩放动画的唯一实现：原先 8 处手写的
-     * `animate().scaleX(x).scaleY(x).setDuration(d).start()` 链完全相同，统一收在这里。
-     * 只负责发动画，触摸事件的转发与返回值仍由各自的 listener 决定，不合并 listener。
-     */
+    /** 缩放动画的唯一实现；只发动画，触摸事件转发与返回值由各自的 listener 决定。 */
     private fun animateScale(v: View, scale: Float, duration: Long) {
         v.animate()
             .scaleX(scale)

@@ -8,24 +8,10 @@ import android.os.Build
 
 import java.io.File
 /**
- * 全部**应用设置项**的读写门面（名字沿用自早期用 SharedPreferences 的时期）。
- *
- * 每个设置项一对方法：`getXxx(context)` 带默认值，`saveXxx(context, v)` 写入。
- * 底层不是 SharedPreferences，而是 [PrefsManager] 提供的 JSON 文件（见 [RootPrefs]）；
- * `context` 参数只是为了调用点统一，绝大多数方法并不会真的用它。
- *
- * key、类型、默认值、导出/调试映射都在 [SettingsSchema] 一张表里；本类只做带类型的
- * 薄读写与历史上的特殊行为（平台默认、只存文件名、clearAll 保留背景路径等）。
- *
- * ## 加新设置项的步骤
- * 1. 在 [SettingsSchema] 里加一个 `Entry`（含 key、类型、默认值）
- * 2. 在这里加 get/save 一对方法，get 一定给默认值（老版本配置文件里没有这个键）
- * 3. 如果要支持"导出/恢复默认设置"，在表项里填 `exportKey`；
- *    要支持 debug 桥 `pref` 命令，在表项里填 `debug`
- *
- * ## 注意
- * 歌曲列表**不在这里**，已统一到 `DataFileUtils.saveMusicList/loadMusicList`。
- * 旧版把列表写在偏好设置 `music_list` 键里的格式已不再支持（v14 起停用迁移）。
+ * 全部应用设置项的读写门面。底层为 [PrefsManager] 提供的 JSON 文件（[RootPrefs]），
+ * `context` 仅用于保持调用点签名一致。key、类型、默认值与导出/debug 映射均在 [SettingsSchema]；
+ * 新增设置项须先在 [SettingsSchema] 加 `Entry`，再在此加带默认值的 get/save 一对方法。
+ * 歌曲列表不在这里，统一走 `DataFileUtils.saveMusicList/loadMusicList`。
  */
 object SpUtils {
 
@@ -35,11 +21,10 @@ object SpUtils {
 
     const val DEFAULT_FONT_COLOR = SettingsSchema.DEFAULT_FONT_COLOR
 
-    /** 偏好读写统一走 [PrefsManager]；context 参数只是为了保持调用点签名一致，实际未使用。 */
+    /** 偏好读写统一走 [PrefsManager]；context 参数仅保持调用点签名一致，实际未使用。 */
     private fun getSp(@Suppress("UNUSED_PARAMETER") context: Context?): Prefs =
         PrefsManager.main()
 
-    // ---- 表驱动的读写底层 ----
 
     @Suppress("UNCHECKED_CAST")
     private fun asStringSet(value: Any?): Set<String>? = value as? Set<String>
@@ -62,11 +47,7 @@ object SpUtils {
         }
     }
 
-    /**
-     * 布尔项读取。液态玻璃两项有平台相关默认：
-     * - `liquid_glass_enabled` 未存储时默认 API 31+ 开启；
-     * - `liquid_glass_cards_enabled` 未存储时回落到 `liquid_glass_enabled` 的当前值。
-     */
+    /** 布尔项读取：液态玻璃两项未存储时按 [SettingsSchema.defaultValueFor] 取平台默认。 */
     private fun readBool(context: Context, entry: SettingsSchema.Entry): Boolean {
         val sp = getSp(context)
         val isPlatformDefault = entry.key == SettingsSchema.KEY_LIQUID_GLASS_ENABLED ||
@@ -96,20 +77,15 @@ object SpUtils {
         updated.apply()
     }
 
-    /**
-     * 供 [SettingsStore] / `DebugBridge` 表驱动读写使用：按 [SettingsSchema.Entry] 读当前值。
-     *
-     * 与各 `getXxx` 方法完全同源（同一 [readValue]），平台默认、类型转换不会两套。
-     */
+    /** 供 [SettingsStore] / `DebugBridge` 按 [SettingsSchema.Entry] 表驱动读，与各 `getXxx` 同源。 */
     internal fun readEntry(context: Context, entry: SettingsSchema.Entry): Any? =
         readValue(context, entry)
 
-    /** 供 [SettingsStore] / `DebugBridge` 表驱动写入使用；值类型须与 [SettingsSchema.Entry.type] 匹配。 */
+    /** 供 [SettingsStore] / `DebugBridge` 表驱动写；值类型须与 [SettingsSchema.Entry.type] 匹配。 */
     internal fun writeEntry(context: Context, entry: SettingsSchema.Entry, value: Any?) {
         writeValue(context, entry, value)
     }
 
-    // ---- 播放状态 ----
 
     fun savePlayState(context: Context, musicName: String?, isPlaying: Boolean) {
         getSp(context).edit()
@@ -121,7 +97,6 @@ object SpUtils {
     fun getCurrentMusicName(context: Context): String? =
         readValue(context, SettingsSchema.CURRENT_MUSIC_NAME) as String?
 
-    // ---- 播放模式 / 外观 ----
 
     fun savePlayMode(context: Context, mode: Int) {
         writeValue(context, SettingsSchema.PLAY_MODE, mode)
@@ -147,7 +122,6 @@ object SpUtils {
     fun getBackgroundAlpha(context: Context): Int =
         readValue(context, SettingsSchema.BACKGROUND_ALPHA) as Int
 
-    // ---- 底部导航 / 液态玻璃 ----
 
     fun getBottomNavEnabled(context: Context): Boolean =
         readValue(context, SettingsSchema.BOTTOM_NAV_ENABLED) as Boolean
@@ -178,12 +152,11 @@ object SpUtils {
             .apply()
     }
 
-    // ---- 视频背景液态玻璃抓帧节奏（内部自动值，不向用户提供设置项） ----
-    // 值即目标 fps，默认 30；设置视频背景时由 VideoFpsProbe 自动对齐到视频帧率。
+    /** 视频背景液态玻璃抓帧节奏（内部自动值，不向用户提供设置项） */
     const val GLASS_FPS_MIN = SettingsSchema.GLASS_FPS_MIN
     const val GLASS_FPS_144 = SettingsSchema.GLASS_FPS_144
 
-    /** 视频背景抓帧目标帧率（fps）。读到的值不一定是合法档位，调用方自行 coerce。 */
+    /** 视频背景抓帧目标帧率（fps）；读到的值未必是合法档位，调用方自行 coerce。 */
     fun getGlassRefreshFps(context: Context): Int =
         readValue(context, SettingsSchema.GLASS_REFRESH_FPS) as Int
 
@@ -191,15 +164,11 @@ object SpUtils {
         writeValue(context, SettingsSchema.GLASS_REFRESH_FPS, fps)
     }
 
-    /**
-     * 视频背景抓帧间隔（ms）：按 [getGlassRefreshFps] 节流 TextureView.getBitmap，
-     * 下限 4ms 防极端值打满 CPU。
-     */
+    /** 按 [getGlassRefreshFps] 计算 `TextureView.getBitmap` 节流间隔（ms），下限 4ms 防打满 CPU。 */
     fun glassFrameIntervalMs(context: Context): Long =
         (1000L / getGlassRefreshFps(context).coerceIn(SettingsSchema.GLASS_FPS_MIN, GLASS_FPS_144))
             .coerceAtLeast(4L)
 
-    // ---- 主界面按钮 / 数据源 / 更新 ----
 
     fun isMainAddButtonVisible(context: Context): Boolean =
         readValue(context, SettingsSchema.MAIN_ADD_BUTTON_VISIBLE) as Boolean
@@ -230,13 +199,7 @@ object SpUtils {
         writeValue(context, SettingsSchema.AUTO_CHECK_UPDATE, enabled)
     }
 
-    /**
-     * 是否接受预发布版更新，**默认关闭**。
-     *
-     * 预发布包来自 test 分支的自动构建，没有经过正式发布前的真机验证。
-     * 默认不接受，用户显式开启后才会把 `app_Pre-release-` 也纳入更新判定
-     * （见 [com.tilixibiesi.util.UpdateChecker.pickLatest]）。
-     */
+    /** 是否接受预发布更新，默认关闭；开启后 `app_Pre-release-` 纳入 [com.tilixibiesi.util.UpdateChecker.pickLatest]。 */
     fun isAcceptPreReleaseUpdate(context: Context): Boolean =
         readValue(context, SettingsSchema.ACCEPT_PRE_RELEASE_UPDATE) as Boolean
 
@@ -244,12 +207,7 @@ object SpUtils {
         writeValue(context, SettingsSchema.ACCEPT_PRE_RELEASE_UPDATE, enabled)
     }
 
-    /**
-     * 上次检查更新的时间戳（毫秒）。
-     *
-     * 用"上次检查时间"而不是"上次弹窗时间"：检查失败也得记账，
-     * 否则网络不通时每次打开应用都会重新请求一遍 GitHub。
-     */
+    /** 上次检查更新的时间戳（毫秒）；检查失败也记账，避免网络不通时每次启动都请求 GitHub。 */
     fun getLastUpdateCheckAt(context: Context): Long =
         readValue(context, SettingsSchema.LAST_UPDATE_CHECK_AT) as Long
 
@@ -257,7 +215,6 @@ object SpUtils {
         writeValue(context, SettingsSchema.LAST_UPDATE_CHECK_AT, at)
     }
 
-    // ---- 屏幕方向 ----
 
     const val APP_ORIENTATION_FOLLOW_SYSTEM = SettingsSchema.APP_ORIENTATION_FOLLOW_SYSTEM
     const val APP_ORIENTATION_LANDSCAPE = SettingsSchema.APP_ORIENTATION_LANDSCAPE
@@ -276,7 +233,6 @@ object SpUtils {
         else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
-    // ---- 折叠分区 / 搜索 ----
 
     @Suppress("UNCHECKED_CAST")
     fun getCollapsedSections(context: Context): Set<String> =
@@ -285,12 +241,7 @@ object SpUtils {
         writeValue(context, SettingsSchema.COLLAPSED_SECTIONS, sections)
     }
 
-    /**
-     * 清空所有设置，但**保留三个默认背景路径**（文件名）。
-     *
-     * 背景文件本身是用户拷进来的资源，未被要求清理；如果一次"恢复默认"把路径也清掉，
-     * 文件就成孤儿了。
-     */
+    /** 清空所有设置，但保留三个默认背景路径（文件名），避免用户拷入的背景文件成为孤儿。 */
     fun clearAll(context: Context) {
         val defaultBg = getDefaultBackgroundPath(context)
         val portraitBg = getDefaultBackgroundPortraitPath(context)
@@ -324,12 +275,7 @@ object SpUtils {
     fun getSearchButtonY(context: Context): Float =
         readValue(context, SettingsSchema.SEARCH_BUTTON_Y) as Float
 
-    /**
-     * 默认背景只存**文件名**（如 `default_background.jpg`），不存绝对路径。
-     *
-     * 绝对路径绑死了当时的存储根：用户换根之后它会指向旧目录（图就"没了"），
-     * 导出到别的设备上也还原不了。解析统一走 [AppPaths.defaultBackgroundDir]。
-     */
+    /** 默认背景只存文件名、不存绝对路径，解析统一走 [AppPaths.defaultBackgroundDir]（兼容换存储根与跨设备导出）。 */
     internal fun writeBackgroundName(context: Context, entry: SettingsSchema.Entry, path: String) {
         val name = if (path.contains('/')) File(path).name else path
         writeValue(context, entry, name)
@@ -341,7 +287,7 @@ object SpUtils {
     fun getDefaultBackgroundPath(context: Context): String =
         readValue(context, SettingsSchema.DEFAULT_BACKGROUND_PATH) as String
 
-    /** 竖屏 / 横屏默认背景各自存文件名，未单独设置时回落到旧的单张默认背景。 */
+    /** 横竖屏默认背景各存文件名，未设置时回落到单张默认背景（见 [writeBackgroundName]）。 */
     fun saveDefaultBackgroundPortraitPath(context: Context, path: String) {
         writeBackgroundName(context, SettingsSchema.DEFAULT_BACKGROUND_PORTRAIT_PATH, path)
     }
@@ -354,7 +300,6 @@ object SpUtils {
     fun getDefaultBackgroundLandscapePath(context: Context): String =
         readValue(context, SettingsSchema.DEFAULT_BACKGROUND_LANDSCAPE_PATH) as String
 
-    // ---- 音频 / 缓存 ----
 
     fun getAudioFocusMode(context: Context): Int =
         readValue(context, SettingsSchema.AUDIO_FOCUS_MODE) as Int
@@ -374,26 +319,15 @@ object SpUtils {
         writeValue(context, SettingsSchema.BILI_AUDIO_QUALITY, qualityId)
     }
 
-    // ---- B 站 Cookie（存储已迁到 BiliCookieStore） ----
+    /** B 站 Cookie：存储已迁到 [BiliCookieStore]。 */
 
     /**
-     * **请求侧** Cookie：登录身份不可用时会自动回退到游客身份（`buvid3`/`buvid4`），
-     * 只有连游客身份都还没取到时才返回空串（匿名）。
-     *
-     * 绝大多数 B 站接口都该用这个——它自带"登录 Cookie 失效就临时降级"的回退语义，
-     * 不需要调用点自己判断。见 [BiliCookieStore.get]。
-     *
-     * 注意返回非空**不等于**"用户已登录"：判断"这次是不是登录身份"请用
-     * [BiliCookieStore.isLoginIdentity]。
+     * 请求侧 Cookie：登录身份不可用时自动回退游客身份（[BiliCookieStore.get]），
+     * 绝大多数 B 站接口用此值；非空不等于已登录，登录态判定用 [BiliCookieStore.isLoginIdentity]。
      */
     fun getBiliCookie(context: Context): String = BiliCookieStore.get(context)
 
-    /**
-     * 磁盘上真实的 Cookie，**不受降级影响**。
-     *
-     * 只给"用户到底有没有登录"这类界面用（我的页、登录流程、退出登录）。
-     * 用 [getBiliCookie] 会把降级期误判成"未登录"，把已登录用户显示成掉线。
-     */
+    /** 磁盘上真实的 Cookie，不受降级影响；仅用于「是否已登录」等界面，见 [BiliCookieStore.getRaw]。 */
     fun getRawBiliCookie(context: Context): String = BiliCookieStore.getRaw(context)
 
     fun saveBiliCookie(context: Context, cookie: String) = BiliCookieStore.save(context, cookie)
@@ -411,7 +345,6 @@ object SpUtils {
 
     enum class PlayMode { SEQUENCE, SINGLE_LOOP, RANDOM }
 
-    // ---- 弹窗外观 ----
 
     fun saveDialogBgColor(context: Context, color: String) {
         writeValue(context, SettingsSchema.DIALOG_BG_COLOR, color)

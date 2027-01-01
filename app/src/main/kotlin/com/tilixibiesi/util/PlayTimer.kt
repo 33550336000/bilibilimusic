@@ -8,14 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-/**
- * 「播放 xx 后停止」定时器。
- *
- * 调度方式是一次性绝对时刻唤醒，而不是每秒轮询：
- * 旧实现 `postDelayed(1000)` 每秒醒一次主线程来比对时间，一小时的定时器要醒 3600 次；
- * 进 Doze 或被系统推迟时，`postDelayed` 的延迟会被顺延，醒来还要再等下一轮，
- * 误差会累积到秒级。现在只排一个 `postAtTime` 到到期时刻，正常运行下单个定时器
- * 最多触发 2 次 Runnable（首次 + 极少数被提前唤醒后的一次补排）。
+/** 「播放 xx 后停止」定时器：用 [SystemClock.elapsedRealtime] 定绝对到期时刻，
+ * 单次 postAtTime 唤醒并在 [timeoutRunnable] 中按剩余时长补排，不轮询。
  */
 class PlayTimer(
     private val context: Context,
@@ -24,28 +18,15 @@ class PlayTimer(
 
     private val handler = Handler(Looper.getMainLooper())
 
-    /**
-     * 用 [SystemClock.elapsedRealtime] 而不是墙上时钟：用户改系统时间或 NTP 校时
-     * 会让 `currentTimeMillis` 跳变，定时器会提前或延后触发。
-     *
-     * 它包含深睡时间，所以「屏幕熄灭半小时后自动停止」的语义依然正确。
-     *
-     * ### 为什么调度要换算而不是直接用它
-     * 本字段是 **elapsedRealtime** 基准，而 `Handler.postAtTime` 吃的是 **uptimeMillis**
-     * （不含深睡）。两者不能混用，所以 [scheduleAt] 一律先算出"还剩多久"
-     * （`endElapsedMs - elapsedRealtime()`），再叠加到当前 uptime 上。这样两条基准
-     * 之间的差值关系始终成立，深睡期间被推迟的那部分会被"剩余时长变小"自然抵消；
-     * 若剩余已经为负，消息会立刻触发，由 [timeoutRunnable] 的二次判定收尾。
+    /** 到期绝对时刻（elapsedRealtime 基准，含深睡时间，不受墙上时钟跳变影响）。
+     * 与 [android.os.Handler.postAtTime] 的 uptimeMillis 基准不同，[scheduleAt] 先换算剩余时长再排程；
+     * 剩余为负时立即触发，由 [timeoutRunnable] 二次判定收尾。
      */
     private var endElapsedMs = 0L
     private var running = false
 
-    /**
-     * 到期判定与重新排程。同一个实例只存在一份，[cancel] 时按它移除回调。
-     *
-     * 必须再判一次时间：`postAtTime` 用的是 [SystemClock.uptimeMillis]，它不含深睡，
-     * 系统唤醒/休眠切换时 Handler 可能提前把我们叫醒。提前到了就按剩余量补排到
-     * 新的绝对时刻，绝不退回秒级轮询。
+    /** 到期判定与补排；同一实例只存在一份，[cancel] 按它移除回调。
+     * uptimeMillis 不含深睡，唤醒切换时可能提前回调，故须再判 [endElapsedMs] 并按剩余量补排。
      */
     private val timeoutRunnable = object : Runnable {
         override fun run() {
@@ -61,7 +42,7 @@ class PlayTimer(
     }
 
     fun start(seconds: Int) {
-        // start() 里先 cancel 一次是"替换已有定时"，不该再吼一句"已取消"
+        // start() 替换已有定时，不应提示「已取消」。
         cancel(notify = false)
         running = true
         endElapsedMs = SystemClock.elapsedRealtime() + seconds * 1000L
@@ -72,11 +53,8 @@ class PlayTimer(
         scheduleAt(endElapsedMs)
     }
 
-    /**
-     * 取消定时。
-     *
-     * @param notify 是否提示"已取消"。`start()` 内部的替换、到期自动结束、
-     *   页面销毁时的清理都不该弹这句。
+    /** 取消定时。
+     * @param notify 是否提示「已取消」；start() 内部替换、到期自动结束、页面销毁清理均传 false。
      */
     fun cancel(notify: Boolean = true) {
         handler.removeCallbacks(timeoutRunnable)
@@ -86,13 +64,7 @@ class PlayTimer(
         }
     }
 
-    /**
-     * 把 [timeoutRunnable] 排到 [targetElapsedMs] 这个绝对时刻。
-     *
-     * `postAtTime` 吃的是 uptime 基准，所以要换算成
-     * `uptimeMillis() + (targetElapsedMs - elapsedRealtime())`：两者差值即剩余时长，
-     * 只有把「还剩多久」换成「到点时的 uptime」才能保证中途被打断后重排依然准确。
-     */
+    /** 把 [timeoutRunnable] 排到 [targetElapsedMs]（elapsedRealtime 基准）对应的 uptime 时刻。 */
     private fun scheduleAt(targetElapsedMs: Long) {
         handler.removeCallbacks(timeoutRunnable)
         val delayMs = (targetElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)

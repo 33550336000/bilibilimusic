@@ -33,24 +33,17 @@ data class GlassStyle(
     val disabledBackgroundColor: Int? = null
 )
 
-/**
- * 按 [style] 配置这块玻璃的外观。
+/** 按 [style] 配置玻璃外观；赋值顺序保证 setter 副作用可控：
+ * [LiquidGlassLayout.backdropSource] detach/attach 采样 watcher，
+ * [LiquidGlassLayout.adaptiveContent] post [LiquidGlassLayout.refreshContentTint]，
+ * [LiquidGlassLayout.glassEnabled] invalidate 并更新倾斜传感器。
  *
- * 赋值顺序对照各站点原先手写的顺序，避免触发 setter 副作用时产生差异：
- * - [LiquidGlassLayout.backdropSource] 会 detach/attach 采样 watcher；
- * - [LiquidGlassLayout.adaptiveContent] 变化时会 post [LiquidGlassLayout.refreshContentTint]；
- * - [LiquidGlassLayout.glassEnabled] 会 invalidate 并更新倾斜传感器。
- *
- * 调用方仍各自负责其后的 `refreshContentTint()` / `invalidateGlassBackdrop()` /
- * `LiquidGlassLayout.notifyContentChanged()`。
- *
- * @param enabled 是否启用液态玻璃（由调用方按各自设置项与 [LiquidGlassLayout.isAvailable] 计算）
- * @param backdrop 采样源；为 null 时保持原有 [LiquidGlassLayout.backdropSource] 不变
- * @param overlay 叠加层采样源；为 null 时不修改 [LiquidGlassLayout.overlaySource]
- * @param style 外观配置
- * @param styleWhenDisabled 关闭玻璃时是否仍然应用 tilt/press/corner/blur/backdrop/overlay。
- *   底部导航栏与播放条在关闭时仍会写这些属性；设置页/我的页的卡片关闭时只切回卡片底，
- *   不碰这些属性（保持原有行为）。
+ * 调用方仍各自负责其后的 refreshContentTint() / invalidateGlassBackdrop() / notifyContentChanged()。
+ * @param enabled 是否启用玻璃（调用方按设置与 [LiquidGlassLayout.isAvailable] 计算）
+ * @param backdrop 采样源；null 时保持 [LiquidGlassLayout.backdropSource] 不变
+ * @param overlay 叠加层采样源；null 时不修改 [LiquidGlassLayout.overlaySource]
+ * @param styleWhenDisabled 关闭玻璃时是否仍应用 tilt/press/corner/blur/backdrop/overlay：
+ *   底栏与播放条为 true，设置页/我的页卡片为 false（只切回卡片底）
  */
 fun LiquidGlassLayout.applyGlassStyle(
     enabled: Boolean,

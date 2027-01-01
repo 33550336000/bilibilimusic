@@ -21,47 +21,23 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * 应用自更新：查询 GitHub Release 的 APK 列表，与本机 versionName 比对。
- *
- * ## 为什么版本比较是"字符串时间戳比较"而不是语义化版本
- * 本项目的 versionName 自 20261213 起就是构建时间戳 `yyyyMMdd-HHmmss`（见
- * `app/build.gradle.kts`），文件名后缀也取自它。所以"谁更新"等价于"谁的时间戳更大"，
- * 定长且字典序与时序一致的格式让比较退化成字符串比较，不需要解析。
- *
- * 更早的版本 versionName 是 `33550336` 这类固定数字，与时间戳无法比较——那种情况下
- * 一律认为"有更新"，让用户升到新格式，避免因为比较不了而永远收不到更新。
- *
- * ## 为什么取 assets 里时间戳最大的，而不是 latest release 的某一个
- * 一个 Release 下会累积多个 APK（CI 每推一次 main 就传一个，保留最近 KEEP_ASSETS 个）。
- * 资产顺序由 API 决定、不保证有序，所以必须自己挑最大时间戳，不能取第一个。
- *
- * ## 网络
- * 只用 [HttpUtils.get]（无第三方依赖）。GitHub API 对匿名请求限流较严，
- * 因此调用方必须遵守 [CHECK_INTERVAL_MS] 的节流，不要每次启动都问。
- *
- * 下载地址不写死单一镜像：镜像存活期短、且不同国家/运营商的最优节点完全不同。
- * [MIRROR_PREFIXES] 列出候选（含原站 github.com），下载前用 [rankByLatency]
- * 并发测速挑耗时最短的一条，失败时按测速结果依次回退（见 [download]）。
+ * versionName 为定长时间戳 `yyyyMMdd-HHmmss`（见 `app/build.gradle.kts`），故 [isNewer] 用字符串比较；
+ * 本机为非时间戳的老版本名时，只要候选带时间戳即认为可升级。
+ * Release 下累积多个 APK 且资产顺序不保证有序，须由 [pickLatest] 取时间戳最大者。
+ * 网络只用 [HttpUtils.get]，调用方须遵守 [CHECK_INTERVAL_MS] 节流；
+ * 下载地址从 [MIRROR_PREFIXES] 经 [rankByLatency] 并发测速择优，失败按名次回退（见 [download]）。
  */
 object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
 
-    /** 发布页 API。匿名可读，无需 token。 */
+    /** 发布页 API，匿名可读。 */
     private const val RELEASE_API =
         "https://api.github.com/repos/33550336000/bilibilimusic/releases/latest"
 
-    /**
-     * 下载链接池：元素均为**前缀**，拼在原始 GitHub 地址前。
-     *
-     * `""` 代表原站（`github.com`），必须留在池里：海外网络直连往往比任何镜像都快，
-     * 而国内代理又随时可能失效；两者互为兜底。
-     *
-     * 镜像采用 `https://<host>/<原始URL>` 的前缀拼接形式（与旧版 [MIRROR_PREFIX] 一致），
-     * 例如 `https://cdn.gh-proxy.org/https://github.com/...`。
-     * 不写死"最优"镜像：每次下载前由 [rankByLatency] 对池里每一条并发发 HEAD 实测耗时。
-     */
+    /** 下载链接池：前缀拼在原始 GitHub 地址前，`""` 代表原站（兜底）；每次下载前由 [rankByLatency] 测速。 */
     val MIRROR_PREFIXES: List<String> = listOf(
-        "",                             // 原站 github.com
+        "",
         "https://cdn.gh-proxy.org/",
         "https://gh-proxy.com/",
         "https://v6.gh-proxy.org/",
@@ -69,51 +45,37 @@ object UpdateChecker {
         "https://ghproxy.net/"
     )
 
-    /** 兼容旧调用方的默认镜像前缀（即链接池里第一个镜像）。 */
+    /** 兼容旧调用方的默认镜像前缀（池中第一个镜像）。 */
     const val MIRROR_PREFIX = "https://cdn.gh-proxy.org/"
 
-    /** 单条测速请求的超时（毫秒）：超时即判不可用，避免拖住整轮测速。 */
+    /** 单条测速超时（毫秒），超时即判不可用。 */
     private const val PROBE_TIMEOUT_MS = 5000
 
-    /** 测速阶段同一时间发出的请求数上限，避免占满 [AppExecutors.io]。 */
+    /** 测速并发上限，避免占满 [AppExecutors.io]。 */
     private const val PROBE_CONCURRENCY = 4
 
     /** 检查间隔：3 小时。 */
     const val CHECK_INTERVAL_MS = 3L * 60 * 60 * 1000
 
-    /**
-     * 正式包文件名前缀。与 `build-release.yml` 里 `app_Releases-` 必须保持一致。
-     *
-     * 同一个 Release 下还挂着 test 分支的 `app_Pre-release-*` 预发布包，
-     * 默认**不**参与更新判定（见 [pickLatest] 的 `includePreRelease`）。
-     */
+    /** 正式包文件名前缀，必须与 `build-release.yml` 的 `app_Releases-` 一致；预发布包默认不参与判定（见 [pickLatest]）。 */
     const val RELEASE_PREFIX = "app_Releases-"
 
-    /**
-     * 预发布包文件名前缀，与 `build-release.yml` 里 `app_Pre-release-` 保持一致。
-     *
-     * 只有用户显式开启「接受预发布版更新」后才纳入更新判定。
-     */
+    /** 预发布包文件名前缀，与 `build-release.yml` 一致；仅用户显式开启后纳入更新判定。 */
     const val PRE_RELEASE_PREFIX = "app_Pre-release-"
 
     internal val STAMP_PATTERN = Regex("(\\d{8}-\\d{6})")
 
-    /** 一个可下载的新版本。[stamp] 即 versionName，[url] 是**原始** GitHub 地址。 */
+    /** 一个可下载的新版本；[stamp] 即 versionName，[url] 为原始 GitHub 地址。 */
     data class Update(
         val stamp: String,
         val url: String,
         val sizeBytes: Long
     )
 
-    /** 下载到本地后的 APK 目录。 */
+    /** 下载到本地的 APK 目录。 */
     fun downloadDir(): File = AppPaths.updateDir()
 
-    /**
-     * 本机 versionName。
-     *
-     * 必须走 PackageManager 而不是 BuildConfig：本项目 `buildConfig = false`，
-     * 没有生成 BuildConfig 类。
-     */
+    /** 本机 versionName；项目 `buildConfig = false`，须经 PackageManager 读取。 */
     fun currentVersionName(context: Context): String = try {
         context.packageManager
             .getPackageInfo(context.packageName, 0)
@@ -124,16 +86,7 @@ object UpdateChecker {
         ""
     }
 
-    /**
-     * 判定 [candidate] 是否比 [current] 新。
-     *
-     * 两边都是时间戳时按字符串比较（定长格式下等价于时间先后）。
-     * 候选没有时间戳时一律不算更新——发布资产名里必然带时间戳（CI 生成），
-     * 解析不出来说明那是个异常/历史资产，不该推给用户。
-     *
-     * 反过来，**本机**版本名没有时间戳（老版本 `33550336`）时，只要候选有时间戳
-     * 就认为可升级：否则老用户会被永久困在旧版本上，永远收不到更新。
-     */
+    /** 判定 [candidate] 是否比 [current] 新：两者均为时间戳时按字符串比较；本机无时间戳时只要有候选时间戳即认为可升级。 */
     fun isNewer(candidate: String, current: String): Boolean {
         val a = STAMP_PATTERN.find(candidate)?.value ?: return false
         val b = STAMP_PATTERN.find(current)?.value ?: return true
@@ -141,19 +94,8 @@ object UpdateChecker {
     }
 
     /**
-     * 从 Release JSON 里挑出比 [currentVersionName] 更新的最大版本。
-     *
-     * 抽成独立函数（不直接发网络请求）是为了能纯 JVM 单测：
-     * 资产挑选取错是典型的"静默失效"——用户永远收不到更新，却没有任何报错。
-     *
-     * @param includePreRelease 是否把 `app_Pre-release-` 预发布包也纳入候选。
-     *   默认 false（只认正式包）。test 分支的预发布包文件名里同样是时间戳、
-     *   同样是 .apk，若默认放进来，测试分支一推送就会把未验证的 Pre-release
-     *   当成正式更新推给所有用户——这是"发错包"，比不更新更糟。
-     *   只有用户显式开启「接受预发布版更新」才传 true；开启后两类包一起比，
-     *   时间戳更大的那个胜出（预发布包通常比正式包新，自然会优先）。
-     *
-     * 未知前缀一律忽略：Release 页里允许有其它资产（如日志）。
+     * 从 Release JSON 挑出比 [currentVersionName] 新的最大版本（纯函数，便于 JVM 单测）。
+     * @param includePreRelease 是否纳入 `app_Pre-release-`，默认 false（只认正式包，见 [RELEASE_PREFIX]）；未知前缀忽略。
      */
     fun pickLatest(
         json: String,
@@ -171,8 +113,6 @@ object UpdateChecker {
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             val url = asset.optString("browser_download_url")
             if (url.isEmpty()) continue
-            // 文件名形如 app_Releases-20261213-232325.apk（或 app_Pre-release-…），
-            // 取其中的时间戳做版本
             val stamp = STAMP_PATTERN.find(name)?.value ?: continue
             if (!isNewer(stamp, currentVersionName)) continue
             if (best == null || stamp > best.stamp) {
@@ -182,11 +122,7 @@ object UpdateChecker {
         return best
     }
 
-    /**
-     * 同步查询最新版本。**调用方负责放到 [AppExecutors.io]**。
-     *
-     * @return 有更新时返回它；已是最新返回 null；网络/解析失败抛异常由调用方降级。
-     */
+    /** 同步查询最新版本；调用方负责放到 [AppExecutors.io]，网络/解析失败抛异常由调用方降级。 */
     fun fetchLatest(
         currentVersionName: String,
         includePreRelease: Boolean = false
@@ -203,16 +139,11 @@ object UpdateChecker {
         return pickLatest(body, currentVersionName, includePreRelease)
     }
 
-    /** 把原始 GitHub 下载地址按给定前缀拼成镜像地址；`""` 即原站。 */
+    /** 把原始 GitHub 地址按前缀拼成镜像地址；`""` 即原站。 */
     fun mirrorUrl(url: String, prefix: String = MIRROR_PREFIX): String =
         if (prefix.isEmpty() || url.startsWith(prefix)) url else prefix + url
 
-    /**
-     * 构造链接池里所有可直接请求的 URL（含原站），保持池内顺序、去重。
-     *
-     * 先剥掉输入 URL 上可能已有的镜像前缀，再逐个拼接池内前缀：
-     * 这样即便调用方传入的是 [mirrorUrl] 的结果，也不会叠成两层前缀。
-     */
+    /** 构造链接池内所有可直接请求的 URL（含原站），保持顺序、去重；先剥离已有镜像前缀防止叠加两层。 */
     fun candidateUrls(url: String): List<String> {
         if (url.isEmpty()) return emptyList()
         val raw = MIRROR_PREFIXES.firstOrNull { it.isNotEmpty() && url.startsWith(it) }
@@ -225,15 +156,7 @@ object UpdateChecker {
         return out
     }
 
-    /**
-     * 对一条候选发 HEAD 请求，返回从发起到拿到 2xx 响应头的耗时（毫秒）；失败返回 null。
-     *
-     * 用 [System.nanoTime] 而非 `currentTimeMillis`：测速差值只有几十到几百毫秒，
-     * 墙上时钟会被系统时间校准搅乱。
-     *
-     * 只认 2xx：镜像返回的 404/503/HTML 错误页哪怕很快也不能算可用链接；
-     * 若镜像不支持 HEAD（405/501），退回一次小范围 Range GET，避免把可用镜像误杀。
-     */
+    /** 单条 HEAD 测速，返回 2xx 响应耗时（毫秒），失败返回 null；405/501 回退 Range GET，用 [System.nanoTime] 计时。 */
     private fun probeOne(url: String): Long? {
         var conn: HttpURLConnection? = null
         val start = System.nanoTime()
@@ -269,20 +192,9 @@ object UpdateChecker {
     }
 
     /**
-     * 并发测算链接池里每一条 URL 的耗时，按耗时从短到长返回可用链接。
-     *
-     * 测速全部并发发出，总耗时约等于**最慢的一条**（受 [PROBE_TIMEOUT_MS] 封顶），
-     * 而不是逐条串行的 N 倍超时；并发度由 [PROBE_CONCURRENCY] 限制。
-     * 超时的条目直接淘汰，不会排进下载候选。
-     *
-     * 共享状态用 [AtomicInteger] / [AtomicReferenceArray] 而不是 `synchronized`：
-     * Kotlin 2.5 编译器在「SAM lambda 内 `while` + `synchronized { break }`」的组合下
-     * 会陷入无限循环，导致 `:app:compileDebugKotlin` 永远不结束（已用 kotlinc 复现）。
-     * 原子类既绕开这个编译器缺陷，也让各 worker 互不阻塞。
-     *
-     * @param urls 待测链接，来自 [candidateUrls]
-     * @param probe 单条测速函数，默认发真实 HTTP 请求；单测可注入以复现乱序/失败
-     * @return 按耗时升序排列的可用链接；全部失败时返回空列表，调用方回退原始顺序
+     * 并发测算 [urls] 耗时，返回按耗时升序的可用链接；超时条目淘汰，由 [PROBE_CONCURRENCY] 限流。
+     * 共享状态用 [AtomicInteger] / [AtomicReferenceArray] 而非 `synchronized`；结果按下标保序，同耗时保持池内顺序。
+     * @param probe 单条测速函数，默认真实 HTTP 请求，单测可注入
      */
     internal fun rankByLatency(
         urls: List<String>,
@@ -313,17 +225,14 @@ object UpdateChecker {
                     }
                 }
             }
-            // 线程池极端饱和导致任务被丢弃时，也要递减 latch，否则调用方会白等
             if (submitted.isFailure) latch.countDown()
         }
-        // 调用方已切到 AppExecutors.io，此处只等待并发探测结果（受超时封顶）
         try {
             latch.await(PROBE_TIMEOUT_MS * 2L, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             return emptyList()
         }
-        // 按下标保序：未完成的条目为 null，自然被淘汰；同耗时保持池内原有顺序。
         val ranked = ArrayList<Pair<String, Long>>(urls.size)
         for (i in urls.indices) {
             val ms = latencies[i] ?: continue
@@ -348,20 +257,9 @@ object UpdateChecker {
     }
 
     /**
-     * 下载 APK 到 [downloadDir]，返回本地文件。**调用方负责放到 [AppExecutors.io]**。
-     *
-     * 先对链接池并发测速（[rankByLatency]），用耗时最短的镜像下载；该链接在
-     * 下载中途失败时，按测速名次依次换下一条，而不是把一次失败直接抛给用户。
-     * 全部链接都失败时才抛出最后一个异常。
-     *
-     * 先写 `.tmp` 再改名：下载中断时不会留下一个"看起来完整"的半截 APK，
-     * 否则系统安装器会报"解析软件包出错"，用户完全无法理解发生了什么。
-     *
-     * 已存在同版本的完整文件就直接复用，避免用户重试时白下载一遍。
-     *
-     * 用流式读取替代 `getBytes().writeBytes()`：APK 动辄几十 MB，一次性驻留内存
-     * 既容易 OOM，也无法向通知栏报告进度。[onProgress] 在每读到一块数据时回调，
-     * 百分比为 0..100（长度未知时为 -1）。
+     * 下载 APK 到 [downloadDir]，调用方负责放到 [AppExecutors.io]。
+     * 先经 [rankByLatency] 测速，按名次尝试链接，全失败才抛最后一个异常；同版本完整文件直接复用。
+     * 流式写入 `.tmp` 后改名，防中断留下半截 APK；[onProgress] 回调 0..100（长度未知为 -1）。
      */
     fun download(update: Update, onProgress: ((Int) -> Unit)? = null): File {
         val dir = downloadDir()

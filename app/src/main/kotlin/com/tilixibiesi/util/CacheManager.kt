@@ -63,70 +63,36 @@ class CacheManager {
             return result.sortedWith(compareBy({ isBiliAudioFile(it) }, { it.name }))
         }
 
-        /*
-         * 音频缓存的内存索引：`baseName -> File`。
-         *
-         * 为什么需要它：[findAudioFile] 原本每次调用都 `listFiles()` 两个目录 + 过滤 + 排序。
-         * 这个函数在**每次切歌**时都会经由 [getCachedFilePath] 走一遍（还有 [biliCacheQualityMismatch]
-         * 之类的路径），而 `/sdcard` 是 FUSE 挂载，冷缓存下一次目录扫描实测可达几十毫秒——
-         * 那是实打实的切歌掉帧。
-         *
-         * 现在扫描只在索引失效后的第一次查询时做一次，切歌路径退化成 HashMap 查表 + 一次
-         * `isFile`。`isFile` 是为了兜住"用户用文件管理器把缓存删了"这种外部改动——索引过期的
-         * 代价只是回到扫描一次，不会误播一个已经不存在的文件。
-         *
-         * 写法与 [BiliCoverLoader.localCoverName] 的封面索引保持一致：`@Volatile` 持有不可变
-         * Map，双重检查锁重建，调用方可以是任意线程。失效点集中在 CacheManager 内部
-         * （写入新缓存后、删除过期缓存后各一次），外界只读，不需要关心它的存在。
+        /**
+         * 音频缓存的内存索引：`baseName -> File`，供切歌路径 [findAudioFile] 免目录扫描。
+         * `@Volatile` 持有不可变 Map，双重检查锁重建，任意线程可读；命中后多做一次 `isFile`
+         * 兜住用户外部删除，过期代价仅是一次重扫。失效集中在写入新缓存、删除过期缓存与 [invalidateAudioIndex]。
          */
         @Volatile
         private var audioIndex: Map<String, File>? = null
 
-        /*
-         * 音质索引 `quality_index.json` 的进程内副本：`缓存文件名 -> 音质 id`。
-         *
-         * 为什么需要：[readQualityIndexFromDisk] 要 `readText()` + `JSONObject` 解析，
-         * 而它的调用方里有两条在**主线程**上：`PlaybackResolver.refreshCacheQuality`
-         * （切歌时探测缓存音质）和 `reloadWithNewQuality`（切音质）。文件不大，但解析
-         * JSON 是纯 CPU 抖动，放在切歌/切音质的关键帧上就是一次掉帧。
-         *
-         * 现在索引只在"第一次访问"或显式 [refreshAudioIndex] 时读盘，之后都是查表。
-         * 写入（[writeQualityIndexLocked]）成功后同步更新这份副本，因此不存在
-         * "刚写完缓存、索引还是旧的"的窗口；写失败则丢掉副本，下次重新以文件为准。
-         *
-         * 线程安全：`@Volatile` + 不可变 Map 换引用，读取方不加锁；重建走
-         * [qualityIndexCacheLock] 双重检查，避免多个线程同时读盘。
+        /**
+         * `quality_index.json` 的进程内副本：`缓存文件名 -> 音质 id`，供主线程切歌/切音质免读盘解析 JSON。
+         * `@Volatile` 不可变 Map 换引用，重建走 [qualityIndexCacheLock] 双重检查；
+         * 写入经 [writeQualityIndexLocked] 成功后同步更新副本，失败则 [invalidateQualityIndex]。
          */
         @Volatile
         private var qualityIndexCache: Map<String, Int>? = null
 
         private val qualityIndexCacheLock = Any()
 
-        /**
-         * 音频索引的代际号：任何一次失效（新缓存落地、删除过期缓存、切换存储根）都会自增。
-         *
-         * ### 为什么必须有它
-         * [buildAudioIndex] 是一次真实的目录扫描（`/sdcard` 是 FUSE，冷缓存可达几十毫秒）。
-         * 如果扫描期间发生了失效，这份快照就已经过期——把过期快照发布到 [audioIndex]，
-         * 会把这个失效动作**吞掉**，新落地（或换根后）的文件在索引里根本不存在。
-         *
-         * 发布前比对代际号即可丢弃这类迟到的结果。同理，[findAudioFile] 的兜底重建
-         * 与 [refreshAudioIndex] 的预热都走这套校验，因此"预热"与"运行期更新"不会互相覆盖。
-         */
+        /** 音频索引代际号：失效时自增，[buildAudioIndex] 扫描期间若发生失效则丢弃过期快照。 */
         private val audioIndexEpoch = AtomicLong(0L)
 
-        /** 音质索引的代际号；语义与 [audioIndexEpoch] 相同。 */
+        /** 音质索引代际号；语义同 [audioIndexEpoch]。 */
         private val qualityIndexEpoch = AtomicLong(0L)
 
-        /** 预热索引。放在 io 线程调，把首次扫描的代价挪出切歌路径。 */
+        /** 预热索引；由 io 线程调用，把首次扫描挪出切歌路径。 */
         fun refreshAudioIndex() {
-            // 扫描前记下代际：扫描期间若发生失效，这份结果就是过期的，不能发布。
             val epoch = audioIndexEpoch.get()
             val built = buildAudioIndex()
             if (epoch == audioIndexEpoch.get()) audioIndex = built
 
-            // 音质索引一并预载：切音质路径要读它，不能等主线程第一次访问时才去读盘。
-            // "未填则填"整体放在锁内判断，避免与后台下载刚发布的更新快照交错。
             synchronized(qualityIndexCacheLock) {
                 if (qualityIndexCache == null) {
                     val epoch = qualityIndexEpoch.get()
@@ -137,24 +103,21 @@ class CacheManager {
         }
 
         /**
-         * 使索引失效；下次 [findAudioFile] 触发一次重建。
-         *
-         * **切换存储根后必须调用**（见 `StoragePaths` 的根变更回调）：索引里存的是
-         * `File` 绝对路径，换根后旧目录会被删除，而 `audioIndex != null` 会让重建分支
-         * 永远进不去 —— 表现为整个进程生命周期内所有本地缓存"消失"。
+         * 使音频索引失效，下次 [findAudioFile] 重建；**切换存储根后必须调用**
+         * （见 `StoragePaths` 根变更回调），否则索引中的绝对 `File` 路径在换根后全失效。
          */
         fun invalidateAudioIndex() {
             audioIndexEpoch.incrementAndGet()
             audioIndex = null
         }
 
-        /** 使音质索引的内存副本失效；下次读取重新解析 `quality_index.json`。 */
+        /** 使音质索引内存副本失效；下次读取重新解析 `quality_index.json`。 */
         fun invalidateQualityIndex() {
             qualityIndexEpoch.incrementAndGet()
             synchronized(qualityIndexCacheLock) { qualityIndexCache = null }
         }
 
-        /** 发布新的音质索引快照。所有写入都必须经过这里，保证不会与预载交错。 */
+        /** 发布新的音质索引快照；所有写入须经此，避免与预载交错。 */
         private fun publishQualityIndex(map: Map<String, Int>) {
             synchronized(qualityIndexCacheLock) { qualityIndexCache = map }
         }
@@ -163,8 +126,6 @@ class CacheManager {
             qualityIndexCache?.let { return it }
             synchronized(qualityIndexCacheLock) {
                 qualityIndexCache?.let { return it }
-                // 读盘期间若发生失效（例如换存储根、后台下载重写索引），这份结果
-                // 指向的可能是已被删除的旧根，不能发布进缓存；只返回给本次查询。
                 val epoch = qualityIndexEpoch.get()
                 return readQualityIndexFromDisk().also {
                     if (epoch == qualityIndexEpoch.get()) qualityIndexCache = it
@@ -190,12 +151,7 @@ class CacheManager {
             }
         }
 
-        /**
-         * 按原始文件名（去扩展名）查缓存音频。
-         *
-         * 命中判定多一次 `isFile`：兜住"用户用文件管理器把缓存删了"这类外部改动，
-         * 索引过期的代价只是回到扫描一次，不会误播一个已经不存在的文件。
-         */
+        /** 按原始文件名（去扩展名）查缓存音频；命中后校验 `isFile` 兜住外部删除。 */
         fun findAudioFile(name: String): File? {
             val target = AppPaths.sanitizeName(name)
             if (target.isEmpty()) return null
@@ -203,12 +159,7 @@ class CacheManager {
             return index[target]?.takeIf { it.isFile }
         }
 
-        /**
-         * 取音频索引，未建立时在主线程同步建一次。
-         *
-         * 扫描期间若发生失效（[audioIndexEpoch] 变化），这份快照就是过期的，
-         * **不发布**、直接返回它供本次查询使用，下次查询会重新扫描。
-         */
+        /** 取音频索引，未建立时同步建一次；扫描期间若发生失效则不发布过期快照。 */
         private fun cachedAudioIndex(): Map<String, File> {
             audioIndex?.let { return it }
             synchronized(this) {
@@ -223,8 +174,6 @@ class CacheManager {
         private fun buildAudioIndex(): Map<String, File> {
             val files = listAudioFiles()
             val map = HashMap<String, File>(files.size)
-            // 不用 HashMap.putIfAbsent（API 24+）：同名文件以先扫到的为准，
-            // 显式 containsKey 判断在 API 21 上完全可用。
             files.forEach { file ->
                 val name = nameOf(file)
                 if (!map.containsKey(name)) map[name] = file
@@ -301,7 +250,6 @@ class CacheManager {
                     backup?.delete()
                     if (isBili) writeQuality(finalFile, qualityId)
                     musicBean.localPath = finalFile.absolutePath
-                    // 目录里多了一个文件，索引必须失效，否则切歌时查不到这份新缓存。
                     invalidateAudioIndex()
                     DownloadNotifier.finish(
                         context,
@@ -450,29 +398,14 @@ class CacheManager {
     fun biliCacheQualityMismatch(musicBean: MusicBean, qualityId: Int): Boolean {
         val file = findAudioFile(baseNameOf(musicBean)) ?: return false
         if (!isBiliAudioFile(file)) return false
-        // 这份调用在切歌路径上（PlaybackResolver.refreshCacheQuality），属于主线程，
-        // 所以只查内存副本、绝不在这里读盘。索引由 MusicPlayerService.onCreate 里的
-        // CacheManager.refreshAudioIndex() 在 io 线程预载；万一还没预热完（极窄的启动竞态），
-        // 按"无音质不一致"处理——只是这一次不触发后台补缓存，不影响播放。
         val index = qualityIndexCache ?: return false
         return index[file.name] != qualityId
     }
 
     /**
-     * 删掉"音质不匹配的 B 站缓存"，并顺带判断要不要重新解析地址。
-     *
-     * 这是切音质路径上的清理动作（[com.tilixibiesi.service.playback.PlaybackResolver.reloadWithNewQuality]
-     * 调用）：读 `quality_index.json`、`File.delete()`、重写索引，全是磁盘 IO。
-     * 改造前它整段在主线程同步执行，切音质那一下必然掉帧。现在整段丢给
-     * [AppExecutors.io]，结果回主线程回调。
-     *
-     * @param onDone 在**主线程**回调。参数为 true 表示"当前缓存不可用，需要重新解析
-     * 播放地址"（原来的返回值语义是 removed，这里把调用方紧接着做的
-     * `getCachedFilePath() == null` 也一并算进来，避免主线程再碰一次磁盘）：
-     * ```
-     * val needReResolve = removeOutdatedBiliCacheBlocking(bean, qualityId) ||
-     *     getCachedFilePath(bean) == null
-     * ```
+     * 在 io 线程删除音质不匹配的 B 站缓存，并在**主线程**回调 [onDone]。
+     * 由 `PlaybackResolver.reloadWithNewQuality` 调用；参数表示「当前缓存不可用，需重新解析播放地址」
+     * （含 `getCachedFilePath() == null` 的情形，避免主线程再碰磁盘）。
      */
     fun removeOutdatedBiliCache(musicBean: MusicBean, qualityId: Int, onDone: (Boolean) -> Unit) {
         AppExecutors.io.execute {
@@ -487,11 +420,7 @@ class CacheManager {
         }
     }
 
-    /**
-     * [removeOutdatedBiliCache] 的同步实现，**只允许在 io 线程调用**。
-     *
-     * 返回 true 表示确实删掉了一份音质不匹配的缓存。
-     */
+    /** [removeOutdatedBiliCache] 的同步实现，只允许在 io 线程调用；返回是否删掉了音质不匹配的缓存。 */
     private fun removeOutdatedBiliCacheBlocking(musicBean: MusicBean, qualityId: Int): Boolean {
         val file = findAudioFile(baseNameOf(musicBean)) ?: return false
         if (!isBiliAudioFile(file)) return false
@@ -499,7 +428,6 @@ class CacheManager {
             val recorded = readQualityIndexCached()[file.name] ?: return false
             if (recorded == qualityId) return false
             if (!file.delete()) return false
-            // 目录里少了一个文件：索引里还留着它，下次切歌会命中一个不存在的路径。
             invalidateAudioIndex()
             writeQualityIndexLocked(readQualityIndexCached().toMutableMap().apply { remove(file.name) })
         }
@@ -522,7 +450,6 @@ class CacheManager {
             val obj = JSONObject()
             map.forEach { (name, id) -> obj.put(name, id) }
             if (AtomicFileWriter.writeText(indexFile, obj.toString())) {
-                // 写成功才让内存副本跟进；失败的话保留旧副本也没意义，直接失效重读。
                 publishQualityIndex(map)
             } else {
                 invalidateQualityIndex()
@@ -551,6 +478,6 @@ class CacheManager {
 
     private val qualityIndexLock = Any()
 
-    /** 回主线程用的 handler：异步清理完成后要把结果交给调用方（播放解析在主线程）。 */
+    /** 回主线程用的 handler：异步清理结果交给调用方（播放解析在主线程）。 */
     private val mainHandler = Handler(Looper.getMainLooper())
 }

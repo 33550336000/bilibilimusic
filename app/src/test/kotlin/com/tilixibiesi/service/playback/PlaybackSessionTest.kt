@@ -9,22 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [PlaybackSession] 的播放状态机测试（纯 JVM，不触 Android 运行时）。
- *
- * ### 为什么值得测
- * 原实现把播放态拆成 `isPlaying` / `isPaused` / `isUserPaused` 三个独立布尔，
- * 写入点各自只改其中一两个字段，随时可能拼出 `isPlaying && isPaused` 这类
- * 没有读取点能正确解释的组合（"新歌播了但 isPaused 还是 true"）。现在合并成
- * [PlaybackSession.PlayState] 四态，读取点继续用派生 getter：
- *
- * - `PLAYING`      → `(isPlaying, isPaused, isUserPaused) = (true,  false, false)`
- * - `PAUSED_USER`  → `(false, true,  true)`
- * - `PAUSED_FOCUS` → `(false, true,  false)`
- * - `IDLE`         → `(false, false, false)`
- *
- * 本测试逐条钉住迁移入口与原三元组的对应关系，尤其是会被
- * `onFocusGainResume` 的 `!isPaused || isUserPaused` 闸门读到的 `isUserPaused`：
- * 焦点打断的暂停一旦被记成用户主动暂停，系统稍后授予焦点也永远不续播。
+ * [PlaybackSession] 播放状态机（纯 JVM）：[PlaybackSession.PlayState] 四态与派生 getter
+ * 一一对应（PLAYING=true,false,false / PAUSED_USER=false,true,true /
+ * PAUSED_FOCUS=false,true,false / IDLE=false,false,false），不可出现非法组合。
+ * `isUserPaused` 决定 `onFocusGainResume` 是否续播：仅 PAUSED_FOCUS 允许自动续播。
  */
 class PlaybackSessionTest {
 
@@ -81,7 +69,7 @@ class PlaybackSessionTest {
     @Test
     fun `resetForNewTrack 落成 PLAYING 并清掉待恢复状态`() {
         val session = PlaybackSession()
-        // 先摆成暂停态与脏的待恢复字段，验证换歌把它们全部清干净。
+        // 换歌须清掉暂停态与待恢复字段。
         session.markPausedByUser()
         session.pendingResumePosition = 1234
         session.pendingResumePlaying = true
@@ -154,7 +142,7 @@ class PlaybackSessionTest {
 
     @Test
     fun `onPrepared 出声且有待续播焦点时仍为 PLAYING`() {
-        // startPlaying 优先：原实现 isPlaying=startPlaying=true 时另外两个布尔都为 false。
+        // startPlaying 为 true 时优先落 PLAYING。
         val session = PlaybackSession()
         session.onPlayerPrepared(startPlaying = true, pendingFocusResume = true)
         assertEquals(PlaybackSession.PlayState.PLAYING, session.state)
@@ -165,8 +153,7 @@ class PlaybackSessionTest {
 
     @Test
     fun `onPrepared 未出声且待系统授予焦点时落成 PAUSED_FOCUS`() {
-        // 原实现 isPlaying=false, isPaused=true, isUserPaused=!startPlaying && !pendingFocusResume=false。
-        // 不能记成用户主动暂停：onFocusGainResume 会直接 return，永远等不到续播。
+        // 待焦点恢复时不得记成用户主动暂停，否则焦点恢复不会续播。
         val session = PlaybackSession()
         session.onPlayerPrepared(startPlaying = false, pendingFocusResume = true)
         assertEquals(PlaybackSession.PlayState.PAUSED_FOCUS, session.state)
@@ -177,7 +164,7 @@ class PlaybackSessionTest {
 
     @Test
     fun `onPrepared 未出声且无待续播焦点时落成 PAUSED_USER`() {
-        // 原实现 isPlaying=false, isPaused=true, isUserPaused=!startPlaying && !pendingFocusResume=true。
+
         val session = PlaybackSession()
         session.onPlayerPrepared(startPlaying = false, pendingFocusResume = false)
         assertEquals(PlaybackSession.PlayState.PAUSED_USER, session.state)
@@ -230,10 +217,8 @@ class PlaybackSessionTest {
     }
 
     /**
-     * 镜像服务端 `onFocusGainResume` 的第一行闸门：`if (!session.isPaused || session.isUserPaused) return`。
-     *
-     * 返回 true 表示允许继续走 `resumePlay()`。只有焦点打断的暂停（PAUSED_FOCUS）才允许；
-     * 用户主动暂停（PAUSED_USER）必须拦住，否则"用户按了暂停，系统一回焦点就自动响"。
+     * 镜像服务端 `onFocusGainResume` 的闸门：只有 PAUSED_FOCUS 才允许继续 `resumePlay()`，
+     * PAUSED_USER 必须拦住。
      */
     private fun focusGainWouldResume(session: PlaybackSession): Boolean =
         !(!session.isPaused || session.isUserPaused)
@@ -266,7 +251,7 @@ class PlaybackSessionTest {
     @Test
     fun `暂停请求在暂停态下记成 PAUSED_USER`() {
         val session = PlaybackSession()
-        // 例如被焦点打断后用户又按了暂停：此后焦点恢复不应自动续播。
+        // 焦点暂停期间用户按暂停后，焦点恢复不再自动续播。
         session.markPausedByFocus()
         session.markUserPauseRequested()
         assertEquals(PlaybackSession.PlayState.PAUSED_USER, session.state)
@@ -275,8 +260,7 @@ class PlaybackSessionTest {
 
     @Test
     fun `暂停请求不会把 PLAYING 改成非法组合`() {
-        // 原实现无条件写 isUserPaused=true，在 PLAYING 下会拼出 (true,false,true) 非法组合；
-        // 四态里保持 PLAYING，等 onPrepared 按真实出声结果重新落地。
+        // PLAYING 下保持 PLAYING，由 onPrepared 按真实出声结果落地。
         val session = PlaybackSession()
         session.markPlaying()
         session.markUserPauseRequested()
@@ -300,7 +284,7 @@ class PlaybackSessionTest {
         session.markPausedByUser()
         session.clearUserPaused()
         assertEquals(PlaybackSession.PlayState.PAUSED_FOCUS, session.state)
-        // 仍是暂停态，但焦点恢复时允许自动续播。
+
         assertTrue(session.isPaused)
         assertFalse(session.isUserPaused)
         assertTrue(focusGainWouldResume(session))
@@ -322,7 +306,7 @@ class PlaybackSessionTest {
     fun `markPausedKeepingUserPause 保留用户主动暂停且从其他状态落成 PAUSED_FOCUS`() {
         val session = PlaybackSession()
 
-        // 用户主动暂停的会话：onFocusLossPause / 重配置失败都不能把 isUserPaused 洗掉。
+        // onFocusLossPause / 重配置失败不得洗掉用户主动暂停标记。
         session.markPausedByUser()
         session.markPausedKeepingUserPause()
         assertEquals(PlaybackSession.PlayState.PAUSED_USER, session.state)
@@ -343,7 +327,7 @@ class PlaybackSessionTest {
     @Test
     fun `onError 与停止类迁移把状态落成 IDLE`() {
         val session = PlaybackSession()
-        // onError 的落地：原实现把三个布尔全部清掉 → IDLE。
+
         session.markPlaying()
         session.markIdle()
         assertEquals(PlaybackSession.PlayState.IDLE, session.state)
@@ -351,7 +335,7 @@ class PlaybackSessionTest {
         assertFalse(session.isPaused)
         assertFalse(session.isUserPaused)
 
-        // resetForStop 同样归 IDLE。
+
         session.markPausedByUser()
         session.resetForStop()
         assertEquals(PlaybackSession.PlayState.IDLE, session.state)
@@ -359,8 +343,7 @@ class PlaybackSessionTest {
 
     @Test
     fun `恢复上次播放的暂停态是 IDLE 而非 PAUSED`() {
-        // restorePlayState 原实现只清 isPlaying，isPaused 保持 false（不经过 prepare，
-        // resumePlay 也起不来）→ 对应 (false,false,false) = IDLE。
+        // 恢复上次播放的暂停态对应 IDLE，不经过 prepare 不续播。
         val session = PlaybackSession()
         session.resetForNewTrack(MusicBean("歌", ""), "歌.m4a")
         session.markIdle()

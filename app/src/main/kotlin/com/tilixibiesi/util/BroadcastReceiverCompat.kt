@@ -6,28 +6,13 @@ import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
 
-/**
- * `registerReceiver` 的 API 33 兼容封装。
- *
- * Android 13（API 33）起，targetSdk >= 33 的应用注册广播接收器必须显式声明
- * `RECEIVER_EXPORTED` / `RECEIVER_NOT_EXPORTED`，否则系统直接抛
- * `SecurityException`；但 minSdk 21 的旧系统上又没有这个带 flag 的重载。
- * 于是此前 BaseActivity / BasePage / PlaybackBar 三处各写了一遍
- * `if (Build.VERSION.SDK_INT >= 33) ... else ...` 的同构分支。
- *
- * 本封装保留完全一致的行为：API 33+ 走 [Context.RECEIVER_EXPORTED]，
- * 旧系统走不带 flag 的重载；后者在 lint 上由 [SuppressLint] 统一豁免
- * （`UnspecifiedRegisterReceiverFlag` 只在缺 flag 的那条调用上触发）。
+/** `registerReceiver` 的 API 33 兼容封装，供 BaseActivity / BasePage / PlaybackBar 共用。
+ * API 33+ 必须显式声明 [Context.RECEIVER_EXPORTED] / RECEIVER_NOT_EXPORTED，
+ * 否则抛 SecurityException；低版本无带 flag 的重载，走原重载并由 [SuppressLint] 统一豁免。
  */
 object BroadcastReceiverCompat {
 
-    /**
-     * 以导出（exported）方式注册广播接收器。
-     *
-     * 与原先各处内联分支逐字等价：
-     * - `Build.VERSION.SDK_INT >= 33`：`registerReceiver(receiver, filter, RECEIVER_EXPORTED)`
-     * - 否则：`registerReceiver(receiver, filter)`
-     */
+    /** 以导出（exported）方式注册广播接收器；API 33+ 带 RECEIVER_EXPORTED，低版本不带 flag。 */
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun registerExported(context: Context, receiver: BroadcastReceiver, filter: IntentFilter) {
         if (Build.VERSION.SDK_INT >= 33) {

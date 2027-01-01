@@ -72,15 +72,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 主页面 3「搜索」：搜索歌曲、搜索 B 站视频、全屏播放、下载。
- *
- * 两套结果共用一个输入框，由设置项 `search_mode` 决定展示哪一种。
- * 搜索结果是分页的（[currentPage] / [hasMorePage]），滚动到底部自动加载下一页；
- * 命中的标题会过一遍 [DataFileUtils.loadBlockedWords] 做屏蔽词过滤。
- *
- * 页面里有一块"全屏视频层"，它叠在整个主界面之上而不是新建 Activity——
- * 这样切到后台再回来时播放器不用重建。全屏状态会影响 [HorizontalPager] 的手势
- * （见 [isVideoFullscreenActive] 与 MainPagerActivity 的 dragGuard）。
+ * 主页面 3「搜索」：歌曲与 B 站视频共用输入框，由设置项 `search_mode` 决定展示哪一种。
+ * 结果分页（[currentPage] / [hasMorePage]），滚动到底自动加载；标题过 [DataFileUtils.loadBlockedWords] 过滤。
+ * 全屏视频层叠在主界面之上而非新建 Activity，切后台再回来不重建播放器；
+ * 全屏状态通过 [isVideoFullscreenActive] 影响 [HorizontalPager] 手势（见 MainPagerActivity 的 dragGuard）。
  */
 class SearchPage(base: Context) : BasePage(base) {
 
@@ -110,17 +105,7 @@ class SearchPage(base: Context) : BasePage(base) {
     private var isLoadingMore = false
     private var lastSourceSize = -1
 
-    /**
-     * 搜索源加载的请求号。
-     *
-     * [refreshSearchSource] 的读盘任务跑在 [AppExecutors.io] 上，那个池用
-     * `SynchronousQueue` 立即扩容到 `MAX_THREADS`，**提交顺序不等于完成顺序**。
-     * 而 `onCreate` / `onPageShow` / `onResume` 三处都会提交读盘任务，落地时又无条件
-     * 覆盖 `allMusicList`：先提交的旧快照后落地，就会把新数据刷回旧内容
-     * （改造前是同步赋值、严格有序，所以这是异步化引入的回归）。
-     *
-     * 落地前比对请求号即可丢弃迟到的旧结果，与 [biliSearchRequestId] 同一套模式。
-     */
+    /** 读盘请求号：按请求号丢弃迟到的旧结果，与 [biliSearchRequestId] 同一模式（见 [refreshSearchSource]）。 */
     private val sourceRequestId = AtomicInteger(0)
     private lateinit var progressBar: ProgressBar
     private lateinit var tvSearchingHint: TextView
@@ -137,14 +122,12 @@ class SearchPage(base: Context) : BasePage(base) {
     override fun onCreate(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_search)
 
-        // 屏蔽词与搜索历史都要读 `/sdcard` 上的 JSON，预热到内存，
-        // 别让第一次过滤/弹历史时在 UI 线程读盘。
+        // 屏蔽词与搜索历史预读到内存，避免首次过滤/弹历史时在 UI 线程读盘。
         AppExecutors.io.execute {
             blockedWords()
             SearchHistoryStore.load()
         }
 
-        // buildSourceList 会读 music.txt 并解析整份 JSON；先在后台建好再回主线程。
         allMusicList = mutableListOf()
 
         searchResultList = mutableListOf()
@@ -155,9 +138,7 @@ class SearchPage(base: Context) : BasePage(base) {
         initFullscreenVideo()
         applySettings()
 
-        // SongsPage.musicList 只在主线程被增删改，进后台前先在这里复制一份快照，
-        // 否则后台线程会与主线程的 add/clear 并发，读到半更新的列表甚至 CME。
-        // 与 refreshSearchSource 共用 sourceRequestId：谁后发起谁生效。
+        // [SongsPage.musicList] 只由主线程增删改，进后台前复制快照；与 refreshSearchSource 共用 sourceRequestId。
         val snapshot = SongsPage.musicList.toList()
         val requestId = sourceRequestId.incrementAndGet()
         AppExecutors.io.execute {
@@ -194,7 +175,7 @@ class SearchPage(base: Context) : BasePage(base) {
 
     override fun onPageShow() {
         refreshSearchSource()
-        // 切回页面时背景可能已经变了（例如列表/封面更新），通知所有玻璃重采。
+        // 切回页面时背景可能已变，通知所有玻璃重采。
         LiquidGlassLayout.notifyContentChanged()
     }
 
@@ -206,22 +187,19 @@ class SearchPage(base: Context) : BasePage(base) {
     private fun refreshSearchSource() {
         val sourceSize = SongsPage.musicList.size
         if (sourceSize == lastSourceSize && ::allMusicList.isInitialized && sourceSize != 0) return
-        // 去重判据按"已提交"记账：一次切页触发的 onPageShow/onResume 可能连着进来，
-        // 先写 lastSourceSize 才能保证同一个 size 只提交一份读盘任务。
+        // 先写 lastSourceSize 记账，避免 onPageShow/onResume 连入时对同一 size 提交多份读盘任务。
         lastSourceSize = sourceSize
 
-        // 快照必须在主线程取：SongsPage.musicList 只由主线程增删改，
-        // 直接把引用丢进后台会与其并发，读到半更新的列表。
+        // 快照必须在主线程取，避免与主线程对 [SongsPage.musicList] 的增删改并发。
         val snapshot = SongsPage.musicList.toList()
         val requestId = sourceRequestId.incrementAndGet()
 
-        // buildSourceList 会 readText 整份 music.txt 再 JSONArray 解析，
-        // 绝不放在主线程；建好后回主线程替换列表并补做一次过滤。
+        // buildSourceList 需读盘并解析整份 JSON，只在 [AppExecutors.io] 执行，回主线程替换。
         AppExecutors.io.execute {
             val source = buildSourceList(snapshot)
             runOnUiThread {
                 if (pageView == null) return@runOnUiThread
-                // 已经有更新的请求在路上：本次结果已过期，丢弃。
+                // 已有更新请求在路上，丢弃本次过期结果。
                 if (requestId != sourceRequestId.get()) return@runOnUiThread
                 allMusicList = source.toMutableList()
 
@@ -249,8 +227,7 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     override fun onDestroy() {
-        // 本页自己的 handler 与 BasePage.mainHandler 是两套队列，后台任务回主线程的
-        // post 都排在它上面；销毁时一并清空，否则回调继续持有已销毁的页面。
+        // 本页 handler 与 BasePage.mainHandler 是两套队列，销毁时一并清空，防止回调持有已销毁页面。
         handler.removeCallbacksAndMessages(null)
         dismissDownloadLoading()
         runCatching { dismissSearchHistory() }
@@ -411,13 +388,7 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
-    /**
-     * 装配搜索结果页里的全屏视频层。
-     *
-     * 这个层叠在主界面之上，包含 TextureView、标题、进度条、控制按钮和弹幕层。
-     * 真正的播放逻辑在 [BiliVideoPlayer] 里，这里只做"控件 → 播放器"的接线，
-     * 以及全屏状态下的沉浸式系统栏切换（通过 [BiliVideoPlayer.Callback] 回传）。
-     */
+    /** 装配叠在主界面之上的全屏视频层：只做「控件 → [BiliVideoPlayer]」接线与沉浸式系统栏切换。 */
     private fun initFullscreenVideo() {
         val layout = findViewById<FrameLayout>(R.id.layout_fullscreen_video)!!
         val vv = findViewById<TextureView>(R.id.vv_fullscreen)!!
@@ -590,7 +561,6 @@ class SearchPage(base: Context) : BasePage(base) {
         val host = activity as? MainPagerActivity
         glass.backdropSource = host?.backgroundLayer
         glass.overlaySource = findViewById<View>(R.id.layout_search_root)
-        // 初始 overlay 是 GONE，玻璃先按当前开关配好；show 时会再按开关同步一次。
         applySearchHistoryGlassEnabled(glass)
         val adapter = ArrayAdapter<String>(this, R.layout.item_search_history)
         list.adapter = adapter
@@ -653,19 +623,13 @@ class SearchPage(base: Context) : BasePage(base) {
         overlay.setPadding(left, anchor[1] - origin[1] + etSearch.height, parent.width - left - etSearch.width, 0)
 
         applySearchHistoryGlassEnabled(glass)
-        // 配置值可能在设置页被改过，show 时保持玻璃参数一致。
         applySearchHistoryGlassStyle(glass)
         overlay.visibility = View.VISIBLE
         glass.post { glass.refreshContentTint() }
         LiquidGlassLayout.notifyContentChanged()
     }
 
-    /**
-     * 搜索历史浮层玻璃的外观参数。
-     *
-     * 位置固定在 `initSearchHistory`（首次按开关配置）与 `showSearchHistory`
-     * （每次显示前按最新开关与参数同步）两处调用，避免两处字面量漂移。
-     */
+    /** 搜索历史浮层玻璃外观，由 [initSearchHistory] 与 [showSearchHistory] 共用，避免两处字面量漂移。 */
     private fun applySearchHistoryGlassStyle(glass: LiquidGlassLayout) {
         glass.solidWhenDisabled = false
         glass.cornerRadiusDp = 28f
@@ -674,9 +638,7 @@ class SearchPage(base: Context) : BasePage(base) {
         glass.pressEnabled = true
     }
 
-    /**
-     * 按当前「液态玻璃卡片」开关与设备能力，同步搜索历史浮层的启停与降级背景。
-     */
+    /** 按「液态玻璃卡片」开关与设备能力同步浮层启停与降级背景。 */
     private fun applySearchHistoryGlassEnabled(glass: LiquidGlassLayout) {
         val enabled = SpUtils.getLiquidGlassCardsEnabled(this) && LiquidGlassLayout.isAvailable()
         glass.background = if (enabled) null
@@ -812,8 +774,7 @@ class SearchPage(base: Context) : BasePage(base) {
             val result = searchWithFallback(page)
             if (id != biliSearchRequestId.get()) {
                 handler.post {
-                    // 页面已销毁时不能再碰 View：onDestroy 的 removeCallbacksAndMessages
-                    // 只清当时已入队的消息，网络请求在销毁之后才返回的仍会走这里。
+                    // 销毁后网络请求仍可能返回，此时不能再碰 View（pageView == null）。
                     if (pageView == null) return@post
                     isLoadingMore = false
                     progressBar.visibility = View.GONE
@@ -827,14 +788,11 @@ class SearchPage(base: Context) : BasePage(base) {
                 hideSearchingHint()
 
                 if (BiliLoginHelper.isAuthInvalid(result.errorCode)) {
-                    // 旧实现到这里只复位标记就 return —— 界面既无结果也无提示，
-                    // 用户看到"转圈然后空白"，只能反复点。现在给出明确原因。
                     isLoadingMore = false
                     showSearchFailedToast(result.errorCode)
                     return@post
                 }
-                // 风控/网络失败：搜不到结果时必须告诉用户"是被限流了"，
-                // 否则他会以为是关键词没匹配上，然后更频繁地重试。
+                // 搜不到结果且非 0 错误码时明确提示限流/失败原因。
                 if (result.videos.isEmpty() && result.errorCode != 0) {
                     isLoadingMore = false
                     showSearchFailedToast(result.errorCode)
@@ -864,38 +822,19 @@ class SearchPage(base: Context) : BasePage(base) {
     }
 
     /**
-     * 带**回退**的搜索：一次请求失败后自动换成游客身份重试，而不是把空结果甩给界面。
-     *
-     * ### 为什么搜索页需要单独一段回退
-     * 搜索接口是 B 站风控最敏感的一个（真机实测：cookie 有效时连打 10 次，
-     * 约一半会返回风控页）。而它的失败在旧实现里是**完全静默**的：
-     * 风控码只把 `isLoadingMore` 复位就 return，界面既没有结果也没有提示，
-     * 用户看到的是"转圈然后空白"——只能反复点、越点越糟。
-     *
-     * ### 现在的顺序（登录身份 → 游客身份）
-     * 1. 先用手上最合适的身份搜一次：[SpUtils.getBiliCookie] 已经在登录 Cookie 不可用时
-     *    回退到游客身份，只有游客身份也还没取到时才返回空串（匿名）；
-     * 2. 若结果是**风控**或**登录失效**，就**明确用游客身份**再试一次 —— 第 1 步可能
-     *    带的还是登录 Cookie（登录态被风控连坐的典型情形），而 B 站允许游客搜索；
-     * 3. 仍然失败 → 返回最后一次的结果，由界面负责提示（不再静默）。
-     *
-     * 第 2 步是"登陆饼干不可用时回退到游客饼干"这条需求的落点：取号走
-     * [BiliGuestCookie.ensure]（会阻塞，本方法本来就在 io 线程），取不到就退化成匿名。
-     *
-     * 注意第 2 步**不**去碰 Cookie 的降级窗口（`BiliCookieStore`）：是否降级由
-     * `BiliRateLimit.noteBusinessCode` / `noteHttpRateLimit` 根据"这次是不是登录身份"
-     * 统一决定，这里只负责"换一种身份再给一次机会"。两处都改会互相覆盖。
-     *
-     * @return 最后一次请求的结果；调用方只关心它的 errorCode 与内容。
+     * 带游客身份回退的搜索：先用 [biliCookie]，若身份相关失败则换游客身份重试一次。
+     * 取号走 [BiliGuestCookie.ensure]（阻塞，调用方在 io 线程），取不到退化为匿名。
+     * Cookie 降级窗口由 [BiliRateLimit] 按身份统一决定，本方法不碰 [BiliCookieStore]，避免互相覆盖。
+     * @return 最后一次请求的结果，调用方只关心 errorCode 与内容。
      */
     private fun searchWithFallback(page: Int): BiliSearchHelper.SearchResult {
         val cookie = biliCookie()
         val first = BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie)
         if (!needsGuestRetry(first.errorCode, cookie)) return first
-        // 走游客身份：已落盘就直接读，否则后台取一次号（本方法在 io 线程）。
+        // 走游客身份：已落盘直接读，否则 io 线程取号。
         val guest = BiliGuestCookie.ensure()
         if (guest.isEmpty()) {
-            // 取号失败：退回匿名，至少不要因为"没身份"直接放弃。
+            // 取号失败退化为匿名，不放弃重试。
             AppLog.d(TAG, "搜索失败(code=${first.errorCode})，游客 Cookie 取号失败，改用匿名重试")
             return BiliSearchHelper.searchVideosPage(currentKeyword, page, cookie = "")
         }
@@ -903,13 +842,7 @@ class SearchPage(base: Context) : BasePage(base) {
         return BiliSearchHelper.searchVideosPage(currentKeyword, page, guest)
     }
 
-    /**
-     * 把搜索失败的原因告诉用户。
-     *
-     * 只区分"被限流"与"其它失败"两类：前者要用户**别再点**（越点窗口越长），
-     * 后者多半是网络问题，稍后重试即可。文案复用「我的」页已有的限流说明，
-     * 不新增字符串资源——同一件事在两处用两种说法会让用户以为是两个问题。
-     */
+    /** 把失败原因提示给用户：区分限流（提示勿再点）与其它失败；文案复用「我的」页限流说明。 */
     private fun showSearchFailedToast(errorCode: Int) {
         val message = when {
             errorCode == BiliAuthApi.CODE_RATE_LIMITED ||
@@ -923,18 +856,11 @@ class SearchPage(base: Context) : BasePage(base) {
         ToastUtils.show(this, message)
     }
 
-    /**
-     * 这次失败值不值得换成游客身份重试。
-     *
-     * 两个条件都要满足：
-     * - 失败原因必须指向**这个身份**（[BiliAuthApi.isIdentityRelatedFailure]）；
-     * - 这次请求**带的不是游客身份**（[BiliCookieStore.isLoginIdentity]）——
-     *   已经是游客身份（或退化成匿名）还失败，重试只会白打一次。
-     */
+    /** 身份相关失败且当前为登录身份时才值得换游客身份重试（见 [searchWithFallback]）。 */
     private fun needsGuestRetry(errorCode: Int, cookie: String): Boolean =
         BiliCookieStore.isLoginIdentity(cookie) && BiliAuthApi.isIdentityRelatedFailure(errorCode)
 
-    /** 屏蔽词缓存：翻页时每页都会过滤一次，不能每次都读盘。 */
+    /** 屏蔽词缓存：翻页逐页过滤，避免重复读盘。 */
     private var blockedWordsCache: Set<String>? = null
 
     private fun blockedWords(): Set<String> =
@@ -983,23 +909,11 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
-    /**
-     * 弹出"选择下载清晰度/字幕"对话框。
-     *
-     * 流程分三段，任何一段失败都只提示并中止，不抛异常：
-     * 1. 取视频详情（拿 cid、标题）
-     * 2. **并发**取播放地址与字幕轨道——两者互不依赖，串行会白白多等一个网络往返
-     * 3. 回主线程拼装勾选框并展示
-     *
-     * 勾选规则：视频最多选 1 个、音频最多选 1 个（互斥，选中新的自动取消旧的），
-     * 字幕可以多选。只选字幕也允许——那就是"只下载字幕"。
-     */
-    /**
-     * 下载质量对话框解析期间展示的 loading。
-     *
-     * 以前它是局部变量，只在三条成功/失败分支里 dismiss；用户中途退出页面时
-     * 没有任何销毁路径，会留下 WindowLeaked 并让已销毁的页面挂在 WindowManager 上。
-     */
+/**
+ * 下载清晰度/字幕选择的完整流程（[doShowDownloadQualityDialog]）：取详情 → 并发取播放地址与字幕
+ * → 回主线程展示勾选框；任一段失败只提示并中止。勾选规则：视频/音频各单选互斥，字幕可多选。
+ */
+    /** 解析期间的 loading，由 [dismissDownloadLoading] 在 [onDestroy] 与各失败分支统一关闭。 */
     private var downloadLoadingDialog: AlertDialog? = null
 
     private fun dismissDownloadLoading() {
@@ -1048,13 +962,7 @@ class SearchPage(base: Context) : BasePage(base) {
         }
     }
 
-    /**
-     * 并发拉取播放地址与字幕轨道，任一失败返回 null。
-     *
-     * 播放地址是必需项（拿不到就没法下载），字幕是附加项（失败按空处理）。
-     * 用 [CountDownLatch] 等两路都返回后再继续，等价于一次 `awaitAll`；
-     * 被中断时保留已就绪的结果继续，不抛给上层。
-     */
+    /** 并发拉取播放地址（必需）与字幕轨道（失败按空）；用 [CountDownLatch] 等待，中断时保留已就绪结果。 */
     private fun fetchPlayUrlsAndSubtitles(
         detail: BiliSearchHelper.VideoDetail,
         cookie: String
@@ -1120,7 +1028,7 @@ class SearchPage(base: Context) : BasePage(base) {
         val rows = buildQualityRows(choices)
         val selection = QualitySelection()
         val checkBoxes = mutableListOf<CheckBox>()
-        // 预先声明，供勾选框回调内部互相引用（单选互斥需要回访其它勾选框）
+        // 预先声明，供勾选框回调内互相引用（单选互斥需回访其它勾选框）。
         lateinit var listenerFactory: (CheckBox, QualityTag) -> CompoundButton.OnCheckedChangeListener
 
         listenerFactory = { cb, tag ->
@@ -1215,14 +1123,7 @@ class SearchPage(base: Context) : BasePage(base) {
         return rows
     }
 
-    /**
-     * 处理"勾上某一行"。
-     *
-     * 视频和音频是单选：勾新的之前要把同类旧的那个程序化取消。
-     * 取消时会触发它的监听器、进而错误地清空 selection，所以这里必须先摘掉
-     * 监听器再改 `isChecked`，改完再把监听器挂回去——这就是 [listenerFactory]
-     * 需要能自我引用的原因。
-     */
+    /** 勾选一行：视频/音频单选，改 [selection] 前需经 [deselectPrevious] 静默取消同类旧项。 */
     private fun selectTag(
         tag: QualityTag,
         selection: QualitySelection,

@@ -42,63 +42,22 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 「液态玻璃」容器：把**下层内容**模糊、折射后绘制成一块圆角玻璃，盖在自己的子 View 之下。
+ * 「液态玻璃」容器：把下层内容模糊、折射后画成圆角玻璃，盖在自己的子 View 之下。
  *
- * ## 渲染流程
- * 玻璃效果不是靠 Overlay 或系统模糊，而是每帧自己重画一次背景，链路是：
+ * 渲染链路：[refreshBackdropIfNeeded] 按坐标换算把 [backdropSource] 画进缩小
+ * [DOWNSCALE] 倍的离屏 Bitmap → [GlassRenderer]（[createGlassRenderer] 仅在 API 31+
+ * 实例化 [Api31GlassRenderer]，外层只持接口，API 21 不加载新 API 类）做模糊与
+ * [GLASS_AGSL] 着色器折射，不支持时走 `Api31GlassRenderer.drawFallback`。
  *
- * 1. [refreshBackdropIfNeeded]：把 `backdropSource`（默认是父容器）用 `draw()` 画进一张
- *    **缩小 [DOWNSCALE] 倍**的离屏 Bitmap。缩小的目的是把模糊成本降到 1/9。
- *    绘制前要做坐标换算——`getLocationInWindow` 求两者偏移，再 `clipRect` + `scale` + `translate`，
- *    把源 View 的内容对齐到自己这块画布上（含 `scrollX/scrollY`，否则列表滚动时背景会错位）。
- * 2. `Api31GlassRenderer`：用 `RenderNode` + `RenderEffect.createBlurEffect` 对这张 Bitmap
- *    做模糊；Android 13+ 且 AGSL 可用时才走 `RuntimeShader`。所有 API>21 的渲染类型与缓存
- *    状态都隔离在 `Api31GlassRenderer` 里，本类只通过 [GlassRenderer] 接口调用，API 21 不加载它。
- * 3. `Api31GlassRenderer.drawShaderPass`：把模糊结果作为 `uBackdrop` 纹理喂给 [GLASS_AGSL]
- *    着色器，逐像素做圆角折射、边缘高光与色调适配；不支持时降级到
- *    `Api31GlassRenderer.drawFallback`（只有模糊 + 简单渐变）。
- *
- * ## 两个容易踩的点
- * - **重入保护**：捕获背景时会把「父容器」画一遍，而父容器里又包含本 View，
- *   于是 `draw()` 会递归回到 [onDraw]。用 [captureDepth] / [capturingBackdrop] 打断递归，
- *   命中时由 [drawCaptureProxy] 画占位内容而不是再捕获一次。
- * - **失效判断**：不是每帧都重新捕获。用 [backdropSignature] 与 [scrollSignature]
- *   （源 View 尺寸、滚动位置等的轻量摘要）与上次比较，没变就复用旧纹理，
- *   否则滚动时每帧全量重绘会直接掉帧。
- *
- * ## 与前台的交互
- * [trackPress] 跟踪按压、[updateTiltSensor] 依据陀螺仪做倾斜视差，
- * 按压时着色器里的 `uPress` / `uTilt` 会变化，表现为玻璃被压薄与反光位移。
- * 传感器在 [onDetachedFromWindow] 中注销，避免页面销毁后继续收数据。
- *
- * 是否启用由设置项「液态玻璃」控制；[isAvailable] 返回当前设备能否走玻璃渲染路径
- * （Android 13+ 使用 AGSL 着色器，Android 12 用 RenderNode 模糊 + 半透明 tint 降级）。
- *
- * ## ⚠️ 不建议再改这套渲染逻辑（包括"性能优化"）
- * 这里记录的是**实测过的结论**，不是保守猜测。动手改之前请先读完：
- *
- * 1. **本类的瓶颈假设不成立。** "每帧每张卡各画一遍整块源"确实看着浪费，于是做过一版
- *    同帧共享采样（一帧只画一次源，各卡从同一张快照里裁）。实测设备稳定 120 帧，
- *    渲染从来不是瓶颈，这个优化的收益接近零，而它带来的三处回归是实打实的：
- *    卡顿、背景重复绘制（同一张人物脸在每块玻璃里各复制一份）、画面定格在首帧。
- * 2. **那些回归修起来不是"补一行"的量级。** 根因分散在递归保护（[captureDepth] 必须
- *    包住 `src.draw()`，否则采样期间玻璃卡被整块跳过）、跨帧判据（按尺寸/滚动量算的
- *    签名在内容变化时不变，快照会被无限复用）、共享位图生命周期（多卡共用，谁都不能
- *    `recycle()`）。修掉这三处之后仍不如基线稳定，最终只有整体回退才收敛。
- * 3. **共享采样有一个架构级前提，本项目不满足。** 它要求"卡片与 [backdropSource] 处于
- *    同一坐标系"。而设置页/我的页的卡片挂在 [HorizontalPager] 的滚动内容里，
- *    `backdropSource`（[MainPagerActivity.backgroundLayer]）却只覆盖当前一屏：
- *    靠后的卡片算出来的取景框会指到快照之外（实测 y 到 4326，快照只有 933 高）。
- *    在这种结构下共享采样算不出正确取景框，只能退化成"越界就回退自采样"——
- *    那样优化等于没做，还多出一条只在部分卡片上出错的路径。
- * 4. **所谓"白块""玻璃里没有文字"，多半是基线既有行为，不是新 bug。** 曾经花了很多轮
- *    去追"第二张卡是白的"，最后发现是标定图接近纯白（`#F5F5FA`）+ `blurRadiusDp=5`
- *    把网格糊没了。改到这里之前，先用高饱和、粗线条的标定图复现一次，
- *    否则很容易把正常渲染当成 bug 去"修"。
- *
- * 因此：**不要再引入共享采样/全局快照一类的跨卡优化**；本类需要修改时，
- * 保持"每卡自采样 + [backdropSignature] 复用"这条基线路径，改完必须在真机上
- * 逐页（主页/歌单/设置/我的）对比滚动与转场，而不是只看编译通过。
+ * 约束：
+ * - 重入保护：采样父容器会递归回到 [onDraw]，由 [captureDepth] / [capturingBackdrop]
+ *   打断，命中时 [drawCaptureProxy] 画占位；[dispatchDraw] 跳过发起者自己的子 View。
+ * - 失效判断：[backdropSignature] / [scrollSignature] 不变则复用旧纹理；
+ *   [notifyContentChanged] 由内容变化方调用，递增 [contentVersion] 并令全部实例失效。
+ * - 保持每卡自采样 + [backdropSignature] 复用；不要引入跨卡共享采样/全局快照，
+ *   卡片与 [backdropSource] 不在同一坐标系（见 [refreshBackdropIfNeeded]）。
+ * - [trackPress] / [updateTiltSensor] 驱动 `uPress` / `uTilt`；传感器在
+ *   [onDetachedFromWindow] 注销。启用由设置项「液态玻璃」控制，能力见 [isAvailable]。
  */
 class LiquidGlassLayout @JvmOverloads constructor(
     context: Context,
@@ -167,23 +126,13 @@ class LiquidGlassLayout @JvmOverloads constructor(
             get() = Build.VERSION.SDK_INT >= 31
 
         /**
-         * 当前设备能否走玻璃渲染路径。
-         *
-         * Android 12（31/32）没有 AGSL，但 RenderNode 模糊可用，走
-         * `Api31GlassRenderer.drawFallback` 的「模糊 + 半透明 tint」毛玻璃降级；
-         * Android 13+ 走完整着色器。
-         * Android 11 及以下没有 RenderNode / RenderEffect，这里返回 false，
-         * 调用方会退回普通半透明底；即使被强行设成 `glassEnabled = true`，
-         * `onDraw` 也会走 `drawSolid`/不绘制，不触碰任何新 API。
+         * 当前设备能否走玻璃渲染路径：Android 13+ 用 AGSL 着色器，Android 12 降级为
+         * `Api31GlassRenderer.drawFallback` 的模糊 + tint；Android 11 及以下返回 false，
+         * [onDraw] 走 [drawSolid]/不绘制，不触碰新 API。
          */
         fun isAvailable(): Boolean = blurSupported
 
-        /**
-         * 内容（封面、列表、文字、视频帧等）发生变化时由调用方主动通知。
-         *
-         * 只递增版本号并让所有已挂载的玻璃实例失效，不做任何跨卡共享采样或全局快照；
-         * 每张玻璃仍然走自己的 `refreshBackdropIfNeeded` 捕获路径。
-         */
+        /** 内容变化方主动调用：递增 [contentVersion] 并让所有已挂载实例走各自 [refreshBackdropIfNeeded] 重采。 */
         fun notifyContentChanged() {
             contentVersion++
             val shouldPost = synchronized(liveInstances) {
@@ -254,12 +203,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
             invalidate()
         }
 
-    /**
-     * 是否根据背景明暗自动映射子 View 的文字/图标颜色。
-     *
-     * 只影响「直接画在玻璃上」的控件（无背景或只有透明 ripple 背景），
-     * 自带不透明底色的按钮、输入框保持原样，避免把黑字白底翻成白字白底。
-     */
+    /** 是否按背景明暗映射直接画在玻璃上的子 View 颜色；自带不透明底的控件保持原样。 */
     var adaptiveContent: Boolean = false
         set(value) {
             if (field == value) return
@@ -312,16 +256,10 @@ class LiquidGlassLayout @JvmOverloads constructor(
 
     private var backdropGeneration = 0
 
-    /**
-     * 渲染器读取帧状态用的可复用快照。绘制前由 [syncGlassFrameState] 写入当帧数值；
-     * 只含 API 21 类型，API 21 上不会触碰任何新 API。
-     */
+    /** 渲染器读取的帧状态快照，绘制前由 [syncGlassFrameState] 写入；只含 API 21 类型。 */
     private val glassFrameState = GlassFrameState(clipPath, boundsF, tintPaint)
 
-    /**
-     * 把当前帧字段同步给渲染器快照。数值直接读原字段，语义与原实现逐项一致。
-     * 只在 API 31+（blurSupported）真的有背景可画时调用。
-     */
+    /** 把当前帧字段同步给渲染器快照；只在 API 31+（blurSupported）有背景可画时调用。 */
     private fun syncGlassFrameState() {
         val s = glassFrameState
         s.glassWidth = width
@@ -340,13 +278,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
         s.glassBlurRadiusPx = blurRadiusDp * density / DOWNSCALE
     }
 
-    /**
-     * API 31+ 的渲染实现；API 21~30 恒为 null 且不会实例化含新 API 的实现类。
-     *
-     * 构造时机与原实现一致：原来 blurNode/shaderNode 就是在构造器里创建的，这里在
-     * API 31+ 构造时实例化渲染器，API 21 走 `blurSupported == false` 分支跳过。
-     * 工厂 [createGlassRenderer] 内部再判一次 `SDK_INT >= 31`，双保险。
-     */
+    /** API 31+ 渲染实现，API 21~30 恒为 null；[createGlassRenderer] 内再判一次 SDK 版本。 */
     private val renderer: GlassRenderer? =
         if (blurSupported) createGlassRenderer(glassFrameState) else null
 
@@ -387,7 +319,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
             }
         }
 
-    // 未采样前按暗底兜底：文字用浅色、tint 用暗色，与 hasSampledBackdrop / seekbar 语义一致。
+    // 未采样前按暗底兜底：文字用浅色、tint 用暗色，与 [hasSampledBackdrop] 语义一致。
     private var adaptLuma = 0f
     private var adaptSampledSignature = Int.MIN_VALUE
     private var adaptInitialized = false
@@ -419,8 +351,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 SensorManager.getOrientation(rotationMatrix, orientationValues)
             }.isSuccess
             if (ok) {
-                // orientation[1] 是俯仰角（pitch），orientation[2] 是横滚角（roll），
-                // 直接拿 rotation vector 分量会把「设备朝向」误当成「倾斜方向」。
+                // orientation[1] 是俯仰角、orientation[2] 是横滚角，取分量会把设备朝向误当倾斜方向。
                 nx = (orientationValues[2] / TILT_RANGE_RAD).coerceIn(-1f, 1f)
                 ny = (-orientationValues[1] / TILT_RANGE_RAD).coerceIn(-1f, 1f)
             } else {
@@ -441,10 +372,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     init {
         setWillNotDraw(false)
         outlineProvider = object : ViewOutlineProvider() {
-            // `Outline.setPath` 是 API 30 才有的；这里显式按 SDK 分支，API 21~29 走
-            // setRoundRect（仍是原来的圆角近似）。方法内只有这一处新 API 调用，已加
-            // SDK 守卫，加 @SuppressLint("NewApi") 只是防止 lint 对 runCatching 内
-            // 的调用丢失版本判断。
+            // `Outline.setPath` 为 API 30+，按 SDK 分支；API 21~29 用 setRoundRect。
             @SuppressLint("NewApi")
             override fun getOutline(view: View, outline: Outline) {
                 buildSquirclePath(outlinePath, view.width.toFloat(), view.height.toFloat(), cornerPx)
@@ -532,21 +460,15 @@ class LiquidGlassLayout @JvmOverloads constructor(
         backdrop = null
         captureCanvas = null
 
-        // RenderNode 位置重置与着色器节点 / RenderEffect 缓存清理都交给渲染器；
-        // API 21 没有渲染器（blurSupported=false），不会触碰任何新 API。
+        // RenderNode 位置重置与着色器 / RenderEffect 缓存清理交给渲染器；API 21 无渲染器。
         if (blurSupported) renderer?.release()
         invalidateBackdrop()
     }
 
     /**
-     * 绘制前比对采样签名，变化就强制重采。
-     *
-     * 设置页/我的页卡片把 overlaySource 设为页面 ScrollView：滚动只改 ScrollView
-     * 的 scrollY，不会让作为采样源的 backgroundLayer 重画，单靠 onDraw 的
-     * refreshBackdropIfNeeded 可能拿不到重画机会，玻璃定格在首帧。
-     *
-     * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
-     * 先执行的那个会把它更新掉，后执行的永远看不到变化。
+     * 绘制前比对采样签名并强制重采：[overlaySource] 为页面 ScrollView 时，滚动不会让
+     * [backdropSource] 重画，只靠 [onDraw] 会定格在首帧。
+     * 只能有一个 watcher：多个 watcher 会互相覆盖 [lastPreDrawSignature]。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
@@ -554,8 +476,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
             val sig = backdropSignature(src)
             if (sig != lastPreDrawSignature) {
                 lastPreDrawSignature = sig
-                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                // 仍会拿旧 lastSignature 比对而复用旧纹理。
+                // 必须清 lastSignature：只 invalidate 仍会复用旧纹理。
                 invalidateBackdrop()
                 invalidate()
             }
@@ -613,8 +534,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        // 正在采集背景且本 View 就是采集发起者时，跳过自己的子 View：
-        // 否则卡片/播放条自己的文字会被采进自己的玻璃背景，形成重影。
+        // 采集发起者跳过自己的子 View，避免自身文字被采进自己的玻璃背景形成重影。
         if (capturingBackdrop && captureOwner === this) return
         super.dispatchDraw(canvas)
     }
@@ -650,11 +570,9 @@ class LiquidGlassLayout @JvmOverloads constructor(
             return
         }
 
-        // 只有 API 31+（blurSupported）才可能有非空 bmp；再显式用 blurSupported 门控一次，
-        // 保证 API 21 连 renderer 字段都不触碰。
+        // 显式用 blurSupported 门控，保证 API 21 连 renderer 字段都不触碰。
         if (blurSupported) {
-            // 必须在 refreshBackdropIfNeeded 之后同步：本次采样可能更新了 adaptLuma，
-            // 着色器 uniform 与 effect 缓存判据都要用最新值。
+            // 在采样之后同步：本次采样可能更新 adaptLuma，uniform 与缓存判据都要用最新值。
             syncGlassFrameState()
             var drawn = false
             val r = renderer
@@ -668,8 +586,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 }
             }
             if (!drawn) {
-                // 原 drawFallback 在模糊绘制后重算 tint / border（采样可能刚更新亮度）。
-                // 放在这里与旧时序等价：luma 在 refreshBackdropIfNeeded 后不会再变。
                 updateTintPaints()
                 renderer?.drawFallback(canvas, bmp)
             }
@@ -686,15 +602,14 @@ class LiquidGlassLayout @JvmOverloads constructor(
     }
 
     private fun drawCaptureProxy(canvas: Canvas) {
-        // 玻璃启用时把自己当透明层：采集背景时不能把自己的玻璃/文字画回去。
+        // 玻璃启用时把自己当透明层，采集背景时不能把自己的玻璃/文字画回去。
         if (!glassEnabled) {
             drawSolid(canvas)
         }
     }
 
     private fun drawSpecular(canvas: Canvas) {
-        // 只有着色器路径真正生效时才跳过纯 Canvas 高光层；API 31/32 与 API 21
-        // （renderer 为 null）都保留原来的高光渐变。
+        // 仅着色器路径生效时跳过纯 Canvas 高光层；其余路径保留高光渐变。
         if (blurSupported && renderer?.isShaderActive() == true) return
         if (abs(tiltX) <= 0.001f && abs(tiltY) <= 0.001f && touchAmt <= 0.001f) return
 
@@ -729,24 +644,14 @@ class LiquidGlassLayout @JvmOverloads constructor(
         borderPaint.strokeWidth = density
     }
 
-    /**
-     * 每张卡各自把 [backdropSource] 重画一次再裁出自己这块 —— **这是基线路径，不要改成共享采样**。
-     *
-     * 曾试过"一帧只画一次源、各卡共裁一份快照"，实测三处回归（卡顿 / 背景重复绘制 /
-     * 画面定格），且设置页的卡片与源不在同一坐标系，共享采样在那里必然错位。
-     * 详细原因见类注释「⚠️ 不建议再改这套渲染逻辑」一节。
-     */
+    /** 每卡自采样 [backdropSource] 再裁自己这块；不要改成跨卡共享采样（见类注释约束）。 */
     private fun refreshBackdropIfNeeded(): Bitmap? {
         val src = backdropSource ?: return backdrop
         if (width <= 0 || height <= 0) return backdrop
         if (capturingBackdrop) return backdrop
 
-        // 绘制阶段的可见性保护：被 HorizontalPager 非当前页 / ScrollView 视口外
-        // 裁剪的实例不必再做软件重绘与 getPixels 亮度采样，直接复用旧 backdrop。
-        // 这里只采信 getGlobalVisibleRect 的否定结果（此时尺寸已确认有效）：
-        // onDraw 能执行本身就说明本 View 正在参与绘制，若此刻再用 isShown /
-        // windowVisibility 等完整判据，首次布局/首帧可能因状态尚未同步而把首次
-        // 采样吞掉；而 getGlobalVisibleRect 明确返回 false 只表示已被父链裁剪在视口外。
+        // 被 HorizontalPager 非当前页 / ScrollView 视口外裁剪时不重绘、不采样亮度，复用旧 backdrop。
+        // 只采信 getGlobalVisibleRect 的否定结果，避免首次布局状态未同步时吞掉首帧采样。
         if (!getGlobalVisibleRect(visibleRect)) return backdrop
 
         val signature = backdropSignature(src)
@@ -875,8 +780,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         trackPress(event)
         val handled = super.dispatchTouchEvent(event)
-        // 子 View 和自身都不消费时不会再有 UP/CANCEL 事件，立刻复位按压态，
-        // 否则玻璃会一直停在"被按住"的缩放和发光上。
+        // 无 UP/CANCEL 时立刻复位按压态，否则玻璃会一直停在按住的缩放和发光上。
         if (!handled && event.actionMasked == MotionEvent.ACTION_DOWN) releasePress()
         return handled
     }
@@ -948,13 +852,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     private fun animatePress(target: Float, durationMs: Long, easing: android.animation.TimeInterpolator?) {
         if (press == target) return
         pressAnimator?.cancel()
-        // 原判据是「shaderEffect == null && !shaderSupported」直接设值、不播动画：
-        // - API 31/32：有 RenderEffect 模糊但无 AGSL，shaderSupported=false、
-        //   shaderEffect 恒为 null → 直接设值；
-        // - API 33+：shaderSupported 为 true（探测成功），即使第一次绘制前 shaderEffect
-        //   还是 null，原判据也是 false → 照常播按压动画；
-        // - API 21：没有渲染器，shaderSupported=false、shaderEffect 恒为 null → 直接设值。
-        // 等价写法：`shaderEffect != null || shaderSupported` 时播动画。
+        // 仅 `shaderEffect != null || shaderSupported` 时播按压动画，其余直接设值。
         val shaderEffectReady = blurSupported && (renderer?.let {
             it.hasShaderEffect() || it.shaderSupported
         } == true)

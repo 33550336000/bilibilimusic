@@ -19,16 +19,9 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 
 /**
- * Android TV / 遥控器操作的运行时判定与焦点辅助。
- *
- * 项目本来按手机触摸交互设计：按钮靠 `OnTouchListener` 缩放、列表行屏蔽焦点、
- * 翻页靠 `HorizontalPager` 的触摸拖拽。TV 遥控器走的是标准 KeyEvent + View 焦点树，
- * 全树没有可聚焦 View 时 D-pad 无处可去，表现为「无法切换页面」。
- *
- * 这里集中 TV 判定与焦点样式，避免每个页面各自写 `UI_MODE_TYPE_TELEVISION`：
- * - 以 `uiMode` 为 TV 模式为主判据；同时认 `FEATURE_LEANBACK`（部分 TV 盒/模拟器
- *   报告为 normal 模式但具备 leanback 功能），并兼容 `Configuration.UI_MODE_TYPE_TELEVISION`；
- * - 手机连接蓝牙键盘/手柄时 `uiMode` 不是 TV，不会被误判成 TV 而改变既有触摸行为。
+ * Android TV / 遥控器判定的焦点辅助，集中 TV 判定与焦点样式，供各页面统一调用。
+ * 以 `uiMode == UI_MODE_TYPE_TELEVISION` 或 `FEATURE_LEANBACK` 为判据；手机接蓝牙键盘/手柄不被误判为 TV。
+ * TV 遥控器走 KeyEvent + View 焦点树，全树无可聚焦 View 时 D-pad 无法切页。
  */
 object TvCompat {
 
@@ -41,17 +34,11 @@ object TvCompat {
         return context.packageManager.hasSystemFeature("android.software.leanback")
     }
 
-    /** 触摸事件是否来自触摸屏；TV 上若接了鼠标/空中鼠标，触摸源判定仍准确。 */
+    /** 触摸事件是否来自触摸屏（TV 上接鼠标时仍准确）。 */
     fun isTouchEvent(event: MotionEvent): Boolean =
         (event.source and InputDevice.SOURCE_TOUCHSCREEN) != 0
 
-    /**
-     * 给可聚焦控件设置 TV 焦点高亮背景。
-     *
-     * 用 `StateListDrawable` 而不是新增 XML 资源：`state_focused` 画蓝色描边，
-     * 其余状态透明，这样不会覆盖原控件自身通过 `selectableItemBackground`
-     * 提供的按压涟漪（调用方只在 TV 模式下替换背景）。
-     */
+    /** 给可聚焦控件设 TV 焦点高亮：`StateListDrawable` 仅 focused/hovered 画蓝色描边，保留原按压涟漪。 */
     fun applyFocusHighlight(view: View) {
         val focused = FocusRingDrawable(FOCUS_RING_COLOR)
         val states = StateListDrawable().apply {
@@ -63,15 +50,8 @@ object TvCompat {
     }
 
     /**
-     * 把列表行设为「行与子控件都不可聚焦」，让焦点留在 ListView 自身，并套用焦点高亮。
-     *
-     * 真机踩坑（8H87_G7200 / API21）：TV 下如果把行 View 设为 isFocusable=true，
-     * D-pad 上下确实能移动选中高亮，但 AbsListView.keyPressed() 里有
-     * `if (v.hasFocusable()) return;`，ListView 自己不会被置为 pressed，于是
-     * onKeyUp 的 `isClickable() && isPressed()` 不成立，按确认键永远不触发
-     * performItemClick，表现为「确定键无法播放音乐」。
-     * 焦点留在 ListView 上时，由系统管理选中项与确认键点击；行内按钮仍通过
-     * FOCUS_BLOCK_DESCENDANTS 屏蔽，避免抢走上下键。
+     * 把列表行及其子控件设为不可聚焦并套用焦点高亮，让焦点留在 ListView 自身。
+     * 焦点留在列表上时由系统管理选中项与 DPAD_CENTER 点击（行可聚焦会导致 ListView 不进入 pressed 态、确认键不触发 item 点击）。
      */
     fun prepareListRow(row: View) {
         row.isFocusable = false
@@ -97,16 +77,7 @@ object TvCompat {
         return false
     }
 
-    /**
-     * TV 页面焦点准备：把整页里充当「容器」但会抢走焦点的 ScrollView / 根布局
-     * 变为不可聚焦，并给所有原生可点击/可聚焦控件套上焦点描边。
-     *
-     * 真机踩坑：Theme.Material 下 ScrollView 默认 focusable=true（我们没给它显式
-     * 设 false），而 ScrollView 自身被焦点选中后不会把焦点下传给子按钮。在底栏关闭
-     * 或切到设置/搜索页时，它就成了整页唯一的可聚焦目标，表现为「焦点无法移动到按钮、
-     * 也进不了搜索栏」。关闭容器焦点并把焦点落到第一个真正可操作的控件后，
-     * D-pad 的上下左右与 DPAD_CENTER 才能走标准焦点遍历。
-     */
+    /** TV 页面焦点准备：关闭 ScrollView 等容器的焦点，给原生可点击/可聚焦控件加焦点描边。 */
     fun preparePageFocus(root: View?) {
         if (root == null || !isTv(root.context)) return
         disableContainerFocus(root)
@@ -114,8 +85,6 @@ object TvCompat {
     }
 
     private fun disableContainerFocus(view: View) {
-        // ScrollView / HorizontalScrollView 在 API 21+ 的 Theme.Material 下默认可聚焦，
-        // 但焦点落在它上面时 D-pad 仅在滚动内容，不会把焦点交给内部控件。
         if (view is ScrollView || view is android.widget.HorizontalScrollView) {
             view.isFocusable = false
             view.isFocusableInTouchMode = false
@@ -127,8 +96,7 @@ object TvCompat {
     }
 
     private fun highlightFocusables(view: View) {
-        // 只对 Button / ImageButton / EditText / SeekBar 等默认自带焦点的控件加描边；
-        // 自定义列表行已由 prepareListRow 单独处理，避免重复包 StateListDrawable。
+        /** 只对默认自带焦点的 Button / EditText / SeekBar 加描边；列表行由 [prepareListRow] 单独处理。 */
         if (view is android.widget.Button || view is EditText || view is SeekBar) {
             if (view.isFocusable) applyFocusHighlight(view)
         }
@@ -138,13 +106,7 @@ object TvCompat {
         }
     }
 
-    /**
-     * 在页面视图树里找到首个真正可操作的控件并请求焦点。
-     *
-     * 优先顺序：EditText（搜索栏）> Button（设置项）> 其它可聚焦控件。
-     * 跳过 ScrollView 等纯容器、GONE 视图、悬浮播放条（位于 root 之外）与
-     * 已聚焦的 View；`post` 保证布局/可见性完成后再执行。
-     */
+    /** 在页面视图树里找首个可操作控件并 `post` 请求焦点：EditText > Button > 其它可聚焦控件，跳过纯容器与 GONE。 */
     fun focusFirstControl(root: View?, fallback: View? = null): Boolean {
         if (root == null || !isTv(root.context)) return false
         var requested = false
@@ -169,7 +131,7 @@ object TvCompat {
             return null
         }
         if (root is android.widget.AdapterView<*>) {
-            // ListView / GridView 自身是焦点目标，由系统管理选中项，不往子行里钻。
+            /** ListView / GridView 自身是焦点目标，由系统管理选中项，不往子行里钻。 */
             return root.takeIf { it.isFocusable }
         }
         if (root is android.widget.Button && root.isFocusable) return root

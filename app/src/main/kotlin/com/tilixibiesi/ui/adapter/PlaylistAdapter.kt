@@ -15,12 +15,8 @@ import android.widget.BaseAdapter
 import android.widget.ImageButton
 import android.widget.TextView
 
-/**
- * 歌单行（名称 + 歌曲数 + 加入按钮）的公共适配器。
- *
- * 主「歌单」页的顶层歌单列表与歌单详情页的子歌单列表原先各有一份逐行相同的
- * BaseAdapter，现合并到这里。点击 / 长按 / 加入按钮的行为由调用方通过回调注入，
- * 适配器自己不启动页面、也不持有页面字段。
+/** 歌单行（名称 + 歌曲数 + 加入按钮）的公共适配器，供主「歌单」页与歌单详情页共用。
+ * 点击/长按/加入行为由调用方通过回调注入，适配器不启动页面、不持有页面字段。
  */
 class PlaylistAdapter(
     private val context: Context,

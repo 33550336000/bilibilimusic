@@ -61,8 +61,7 @@ object SettingsStore {
             for (entry in SettingsSchema.exportEntries) {
                 val value = SpUtils.readEntry(context, entry)
                 json.put(entry.exportKey!!, SettingsSchema.encodeExportValue(entry, value))
-                // language 不属于 SpUtils 存储，旧实现就排在 show_today_duration 之后；
-                // 这里按同样的位置单独写入，保持导出 JSON 的字段顺序与旧版一致。
+                // language 由 LanguageUtils 单独存储，排在 show_today_duration 之后以保持导出 JSON 字段顺序。
                 if (entry.key == SettingsSchema.KEY_SHOW_TODAY_DURATION) {
                     json.put(SettingsSchema.LANGUAGE_EXPORT_KEY, LanguageUtils.getLanguage(context))
                 }
@@ -116,7 +115,7 @@ object SettingsStore {
                 val exportKey = entry.exportKey!!
                 if (entry.key == SettingsSchema.KEY_SEARCH_BUTTON_Y) continue
                 if (entry.key == SettingsSchema.KEY_SEARCH_BUTTON_X) {
-                    // 旧实现要求 x/y 成对出现：只写一个时整对跳过，避免按钮落到 (x, -1)
+                    // x/y 成对出现才应用，避免按钮落到 (x, -1)。
                     if (json.has(exportKey) && json.has(SettingsSchema.SEARCH_BUTTON_Y.exportKey!!)) {
                         val x = SettingsSchema.decodeExportValue(entry, json) as Float
                         val y = SettingsSchema.decodeExportValue(SettingsSchema.SEARCH_BUTTON_Y, json) as Float
@@ -131,15 +130,14 @@ object SettingsStore {
                     entry.key == SettingsSchema.KEY_DEFAULT_BACKGROUND_PORTRAIT ||
                     entry.key == SettingsSchema.KEY_DEFAULT_BACKGROUND_LANDSCAPE
                 ) {
-                    // 背景路径只存文件名（旧实现走 saveDefaultBackgroundXxx 的截断逻辑）
+                    // 背景路径只存文件名。
                     SpUtils.writeBackgroundName(context, entry, decoded as String)
                 } else {
                     SpUtils.writeEntry(context, entry, decoded)
                 }
             }
 
-            // language 保留原分支，且仍放在最后处理：前面的字段若类型不对会先抛异常
-            // 整体返回 false，语言不会被改掉（旧实现的顺序语义）。
+            // language 放在最后处理：前面的字段类型不对时先抛异常整体返回 false，语言不被改动。
             val languageKey = SettingsSchema.LANGUAGE_EXPORT_KEY
             if (json.has(languageKey)) {
                 val savedLang = json.getString(languageKey)

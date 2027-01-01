@@ -26,22 +26,14 @@ import android.widget.TextView
 
 import java.util.Locale
 
-/**
- * 「更多设置」页：从设置页“其他设置”卡片里的 [R.id.btn_more_settings] 进入，
- * 承载原来的「显示 / 背景 / 数据工具」三张卡片。
+/** 「更多设置」页：由 [R.id.btn_more_settings] 进入，承载「显示 / 背景 / 数据工具」三张卡片。
  *
  * 复用 [SettingsPage] 的布局 inflate、卡片玻璃、折叠区块、弹窗与动作；
- * 本类只负责自己布局里多出来的控件（字体/背景/弹窗样式/自动缓存/数据工具）的绑定与刷新。
- * 左上角标题仍是“设置”，返回键回到设置页。
+ * 本类负责字体/背景/弹窗样式/自动缓存/数据工具控件的绑定与刷新。
  */
 class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_more_settings) {
 
-    /**
-     * 本页布局 [R.layout.activity_more_settings] 里的三张卡片。
-     *
-     * 不能沿用父类的 `SETTINGS_CARD_IDS`：`title_section_music / ui_nav / other`
-     * 只存在于 `activity_settings.xml`，在本页会全部查找不到，卡片玻璃就不会生效。
-     */
+    /** 本页布局 [R.layout.activity_more_settings] 的三张卡片；不可沿用父类的 SETTINGS_CARD_IDS。 */
     override val cardIds: IntArray
         get() = MORE_SETTINGS_CARD_IDS
 
@@ -101,22 +93,15 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
         view<Button>(R.id.btn_select_default_background).setOnClickListener { showDefaultBackgroundDialog() }
     }
 
-    /**
-     * 初始化字号、背景透明度滑块与字号输入框。
-     *
-     * 拖动/输入时实时预览并保存，写法与原设置页一致。
-     */
+    /** 初始化字号、背景透明度滑块与字号输入框，拖动/输入时实时预览并保存。 */
     private fun initMoreSliders() {
         sbFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                // 只有用户拖动才改字号；程序化 setProgress（恢复界面/输入框同步）由调用方自己刷新预览，
-                // 这里不能覆盖已保存的字号预览。
+                // 仅用户拖动才改字号；程序化 setProgress 由调用方自行刷新预览。
                 if (!fromUser) return
-                // XML 的 android:min 是 API26，API21 上 SeekBar 的下限恒为 0；
-                // 字体大小下限 12，先钳制再预览/回填/保存，避免拖到 0..11 把字号改坏。
+                // API21 上 SeekBar 下限恒为 0，先钳到 [SettingsSchema.FONT_SIZE_MIN] 再预览/回填/保存。
                 val size = progress.coerceIn(SettingsSchema.FONT_SIZE_MIN, SettingsSchema.FONT_SIZE_MAX)
-                // 拖到 12 以下时把滑块位置也拉回 12，模拟 API26+ 有 min 时的“拖不动”手感。
-                // setProgress 会再回调一次 onProgressChanged(fromUser=false)，上面已直接返回。
+                // 低于下限时把滑块位置拉回下限（回调 fromUser=false，上面已直接返回）。
                 if (size != progress) seekBar.progress = size
                 tvFontSizePreview.text = LanguageUtils.getString(this@MoreSettingsPage, R.string.current_font_size, size)
                 tvFontSizePreview.textSize = size.toFloat()
@@ -138,7 +123,6 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
                     val size = str.toInt()
                     if (size <= 0) etFontSizeInput.error = LanguageUtils.getString(this@MoreSettingsPage, R.string.error_font_size_positive)
                     else {
-                        // 输入框保留原有语义：>0 的原值照存；滑块只负责显示，位置钳到 12..24。
                         sbFontSize.progress = size.coerceIn(SettingsSchema.FONT_SIZE_MIN, sbFontSize.max)
                         tvFontSizePreview.text = LanguageUtils.getString(this@MoreSettingsPage, R.string.current_font_size, size)
                         tvFontSizePreview.textSize = size.toFloat()
@@ -229,10 +213,7 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
 
     /** 初始化「数据工具」卡片：自动缓存、歌单足迹、清理缓存、发送通知、导出日志。 */
     private fun initToolsSection() {
-        // 唯一没有接入 setupToggleButton 的二态开关：它的两个提示串叫
-        // dialog_msg_confirm_disable_auto_cache / _enable_auto_cache，
-        // 既不是 _on/_off 也不是问句，套进 helper 会看不出该传哪个参数，
-        // 所以保留手写。想统一的话需要先改这两个资源名。
+        // 自动缓存的确认文案资源不遵循 _on/_off 约定，故手写而不走 [SettingsPage.setupToggleButton]。
         val btnAutoCache = view<Button>(R.id.btn_auto_cache)
         updateAutoCacheButtonText()
         btnAutoCache.setOnClickListener {
@@ -276,10 +257,7 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
         loadInitialSettings { applyMoreSettingsControlsToUI() }
     }
 
-    /**
-     * 每次显示时重新自偏好刷新一遍：从设置页恢复默认设置后回到本页，
-     * 以及玻璃卡片开关变化后，界面都要与存储一致。
-     */
+    /** 每次显示时按偏好刷新控件并重应用卡片玻璃，与恢复默认/玻璃开关变化保持同步。 */
     override fun onPageShow() {
         super.onPageShow()
         applyMoreSettingsControlsToUI()
@@ -287,13 +265,8 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
         reapplyCollapsedSections()
     }
 
-    /**
-     * 刷新本页控件后，把字号滑块位置钳到有效区间 12..24。
-     *
-     * [applyMoreSettingsToUI] 里的 [applyFontControlsFromSettings] 会直接
-     * `progress = SpUtils.getFontSize()`；API21 上 SeekBar 没有 `android:min`，
-     * 若已保存字号是输入框允许的 1..11，滑块会停在 0..11 那一档。
-     * 已保存值本身保持不变，只把滑块显示位置对齐到 12 起。
+    /** 刷新本页控件后将字号滑块位置钳到 [SettingsSchema.FONT_SIZE_MIN]..[SettingsSchema.FONT_SIZE_MAX]；
+     * 已保存的输入框字号本身不变，仅对齐滑块显示位置（API21 无 android:min）。
      */
     private fun applyMoreSettingsControlsToUI() {
         applyMoreSettingsToUI()

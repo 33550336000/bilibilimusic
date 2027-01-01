@@ -16,14 +16,7 @@ import android.os.Build
 
 private const val TAG = "LiquidGlassLayout"
 
-/**
- * 与原 LiquidGlassLayout companion 的 `shaderSupported` 等价：整个进程只探测一次
- * `GLASS_AGSL` 能否创建 RuntimeShader；API 31/32 直接短路为 false。
- *
- * 放文件顶层 `internal`（而不是 private companion 字段）有两个原因：保持跨实例的
- * 进程级单次探测语义；避免访问 private 成员生成合成访问器而被 lint 报新的
- * SyntheticAccessor。它所在文件只在 API 31+ 实例化 [Api31GlassRenderer] 时才会被加载。
- */
+/** 进程级单次探测 AGSL 着色器能力；API 31/32 直接短路为 false。 */
 internal val glassShaderSupported: Boolean by lazy { probeGlassShader() }
 
 @SuppressLint("NewApi")
@@ -31,19 +24,15 @@ private fun probeGlassShader(): Boolean =
     Build.VERSION.SDK_INT >= 33 && runCatching { RuntimeShader(GLASS_AGSL) }.isSuccess
 
 /**
- * Android 12+（API 31）的液态玻璃渲染实现：从 [LiquidGlassLayout] 拆出的 RenderNode
- * 模糊、RenderEffect 着色器通道与降级毛玻璃路径，数值与缓存判据逐项保持原实现。
- *
- * **API 21 安全前提**：本类字段/方法签名里出现 `RenderNode` / `RenderEffect` /
- * `RuntimeShader`，因此只能由 [createGlassRenderer] 在 `SDK_INT >= 31` 分支里实例化；
- * 外层只持有 [GlassRenderer] 接口，不直接引用本类。
+ * Android 12+ 液态玻璃渲染实现：RenderNode 模糊、着色器通道与降级毛玻璃路径。
+ * 签名含 API>21 类型，只能由 [createGlassRenderer] 在 SDK>=31 分支实例化；
+ * 外层只持 [GlassRenderer] 接口（见 [LiquidGlassLayout]）。
  */
 @SuppressLint("NewApi")
 internal class Api31GlassRenderer(
     private val host: GlassRendererHost
 ) : GlassRenderer {
 
-    // ---- 以下 API>21 的渲染缓存状态原先都在 LiquidGlassLayout 里，现整体迁入 ----
 
     private var shader: RuntimeShader? = null
     private var shaderBroken = false
@@ -162,11 +151,8 @@ internal class Api31GlassRenderer(
     }
 
     /**
-     * 构建（或复用）包裹 `uBackdrop` 着色器的 RenderEffect。
-     *
-     * ⚠️ `createRuntimeShaderEffect` 在创建瞬间**快照** uniform，之后 `setFloatUniform`
-     * 不会回写；因此缓存判据必须包含 tilt/press/touch/adapt 等所有 uniform，删掉会让
-     * 按压动画与陀螺仪视差冻结（见 AGENTS.md 已知陷阱）。
+     * 构建/复用包裹 `uBackdrop` 的 RenderEffect。`createRuntimeShaderEffect` 在创建瞬间快照 uniform，
+     * 缓存判据必须包含 tilt/press/touch/adapt 等全部 uniform，否则按压动画与视差冻结（见 AGENTS.md 已知陷阱）。
      */
     private fun ensureShaderEffect(s: RuntimeShader): RenderEffect {
         val cached = shaderEffect
@@ -227,12 +213,7 @@ internal class Api31GlassRenderer(
         if (!reused) blurNode.setRenderEffect(blurEffect)
     }
 
-    /**
-     * Android 12 及 shader 不可用时的降级路径：RenderNode 模糊 + 自适应半透明 tint。
-     *
-     * 不再退化成纯白块；采样框带 padding，所以模糊边缘也不会露黑边。
-     * 本实现只在 API 31+ 可达，因此这里不再出现 API21 无法解析的 RenderNode 调用。
-     */
+    /** Android 12 及 shader 不可用时的降级路径：RenderNode 模糊 + 自适应半透明 tint；仅 API 31+ 可达。 */
     override fun drawFallback(canvas: Canvas, bmp: Bitmap) {
         val save = canvas.save()
         canvas.clipPath(host.glassClipPath)

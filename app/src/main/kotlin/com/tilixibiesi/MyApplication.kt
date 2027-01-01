@@ -17,18 +17,11 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 
-/**
- * 进程入口。启动顺序在这里就固定下来了，改动前请注意依赖关系：
- *
- * 1. [PrefsManager.init] —— 必须先于一切读写，否则 [com.tilixibiesi.data.SpUtils] 会抛错
- * 2. 老数据迁移（如液态玻璃卡片开关）
- * 3. 可选：按用户设置自动加载一份"默认设置"文件（[SettingsStore.loadFromFile]）
- * 4. [LanguageUtils.refreshLanguageMap] —— 必须在任何界面 inflate 之前，
- *    否则首屏会闪一下中文
- * 5. 注册存储根变更回调（让按绝对路径记的缓存索引在换根后重建）
- * 6. 注册前后台判定回调（驱动播放器的 `appVisible` 与 WebView 垃圾清理）
- *
- * 这里只做"启动编排"，不要往里塞业务逻辑。
+/** 进程入口：只做启动编排，不塞业务逻辑。
+ * 顺序约束：[PrefsManager.init] 必须先于所有 [com.tilixibiesi.data.SpUtils] 读写；
+ * [LanguageUtils.refreshLanguageMap] 必须在任何界面 inflate 前，否则首屏闪中文；
+ * 随后注册存储根变更回调（重建按绝对路径记的缓存索引）与前后台回调
+ * （驱动 [MusicPlayerService.appVisible] 与 [WebViewMetricsCleaner]）。
  */
 class MyApplication : Application() {
 
@@ -44,20 +37,12 @@ class MyApplication : Application() {
         registerStorageRootChangeCallbacks()
         registerActivityLifecycleCallbacks(BackgroundPurgeCallbacks())
 
-        // 游客身份兜底：登录 Cookie 不可用时请求会回退到它。放后台预热，
-        // 这样第一次搜索/播放时它已经就位，不必在请求路径上等一次网络往返。
+        // 后台预热游客 Cookie：登录 Cookie 不可用时请求回退到它，避免首次搜索/播放等待网络往返。
         BiliGuestCookie.prefetch()
     }
 
-    /**
-     * 存储根变了 → 所有"按绝对路径记住文件"的内存索引都必须作废重建。
-     *
-     * 不注册的话，换根后 [CacheManager] 的音频索引仍指向已被删除的旧目录，
-     * 而它的重建判据是"索引 == null"，非空就永远不重建 —— 整个进程生命周期内
-     * 所有本地缓存都查不到，每首歌都改走网络解析。
-     *
-     * 用回调注册而不是让 [StoragePaths] 直接调 [CacheManager]：`StoragePaths` 在
-     * `data` 包，`CacheManager` 在 `util` 包，直接调用会造成 `data` → `util` 的反向依赖。
+    /** 存储根变化时作废并重建按绝对路径记的内存索引（[CacheManager] / [SearchHistoryStore]）；
+     * 以回调代替 [StoragePaths] 直接调用 [CacheManager]，避免 data → util 反向依赖。
      */
     private fun registerStorageRootChangeCallbacks() {
         StoragePaths.addRootChangeListener {

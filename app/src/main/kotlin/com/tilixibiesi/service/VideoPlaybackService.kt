@@ -197,10 +197,10 @@ class VideoPlaybackService : Service() {
         bestEffort {
             val effectiveDuration = durationMs
 
-            // 标题/副标题/时长任一变化才重写 metadata；duration 只有已知(>0)时才写入。
-            // 原先拆成「时长变化」与「标题/副标题变化」两条分支，但两条分支写出的
-            // metadata 完全一致（时长已知时都带 DURATION），合并后快照与
-            // setMetadata 仍同进同出，避免拆分写入漏更新。
+
+
+
+
             if (sessionLastTitle != title || sessionLastSubtitle != subtitle ||
                 sessionLastDuration != effectiveDuration
             ) {
@@ -233,10 +233,8 @@ class VideoPlaybackService : Service() {
     private fun videoPositionMs(): Long = VideoPlaybackController.getPosition().toLong()
 
     /**
-     * 上一次真正写进通知的渲染结果（标题 + 播放态 + 副标题）。
-     *
-     * 与音乐侧的 `NotificationPresenter.Rendered` 同语义：三者整体比较，任一变化
-     * 才重发通知；[buildNotification] 是唯一写入点，[releaseMediaSession] 清空。
+     * 通知渲染快照（标题 + 播放态 + 副标题），与音乐侧 `NotificationPresenter.Rendered` 同语义：
+     * 三者整体比较才重发通知；[buildNotification] 唯一写入，[releaseMediaSession] 清空。
      */
     private data class Rendered(
         val title: String,
@@ -247,15 +245,9 @@ class VideoPlaybackService : Service() {
     private var rendered: Rendered? = null
 
     /**
-     * 按当前状态计算通知外观是否变化；变化时返回本次应展示的副标题，否则返回 null。
-     *
-     * 与音乐侧 `NotificationPresenter.tick` 同一判据：副标题、标题、播放态三者
-     * 任一变化都算变化（早先只比副标题，切歌后副标题恰好相同时通知会停在上一首）。
-     * 快照 `rendered` 的读取与 `Rendered` 的构造都收在本成员方法里，进度 ticker
-     * 只调用本方法，不直接触碰快照字段，避免在匿名 Runnable 里新增 private 访问
+     * 计算通知外观是否变化；变化时返回本次应展示的副标题，否则返回 null。
+     * 判据同 [Rendered]；快照读取与构造收在本方法内，避免匿名 Runnable 新增 private 访问
      * 触发 SyntheticAccessor 告警。
-     *
-     * @return 通知外观变化时返回本次应展示的副标题；无变化返回 null。
      */
     private fun contentTextChanged(
         title: String,
@@ -402,8 +394,8 @@ class VideoPlaybackService : Service() {
                 val dur = VideoPlaybackController.getDuration().toLong()
                 updateSession(currentTitle, currentSubtitle, playing, pos, dur)
                 if (playing) {
-                    // 只在通知外观真变化时重发：副标题与快照一致就跳过本轮。
-                    // 标题/播放态与副标题一并在 contentTextChanged 里参与比较。
+                    // 仅在 [Rendered] 三者任一变化时重发通知；判据见 [contentTextChanged]。
+
                     val nextContent = contentTextChanged(currentTitle, pos, currentSubtitle, playing)
                     if (nextContent != null) {
                         pushNotification(currentTitle, currentSubtitle, playing, nextContent)
@@ -453,12 +445,8 @@ class VideoPlaybackService : Service() {
     }
 
     /**
-     * 组装视频播放通知。
-     *
-     * 通知本体交给 [MediaNotificationBuilder]：按钮顺序（prev → toggle → next）、
-     * requestCode、MediaStyle 紧凑视图与 action 目标服务（[VideoPlaybackService]）
-     * 与音乐通知共用同一套实现。这里只算视频专属的副标题、内容 Intent 与资源，
-     * 并把本次渲染写入 [rendered] 快照。
+     * 组装视频通知：算副标题、写回 [rendered]，并把视频专属 Intent/资源交给
+     * [MediaNotificationBuilder]（与音乐通知共用按钮顺序、requestCode 与 MediaStyle）。
      */
     private fun buildNotification(
         title: String,
@@ -472,7 +460,7 @@ class VideoPlaybackService : Service() {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainPagerActivity.EXTRA_TARGET_PAGE, MainPagerActivity.PAGE_SEARCH)
         }
-        // 副标题只算一次：通知里 setContentText 的值与快照里的值必须一致。
+        // 副标题只算一次，保证通知内容与 [rendered] 快照一致。
         rendered = Rendered(title, playing, content)
         val playPauseIcon = if (playing) R.drawable.ic_media_pause else R.drawable.ic_media_play
         val playPauseLabelRes = if (playing) R.string.btn_pause else R.string.btn_play

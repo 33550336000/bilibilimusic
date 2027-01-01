@@ -12,16 +12,11 @@ import android.app.AlertDialog
 import android.content.Context
 import android.widget.EditText
 
-/**
- * 歌曲重命名流程（确认 → 输入新名 → 校验 → 保存）的共享实现。
+/** 歌曲重命名流程（确认 → 输入新名 → 校验 → 保存）的共享实现，供主「歌曲」页与歌单详情页调用。
+ * 弹窗工厂、提示色/内边距、受限文案与重命名后的刷新动作由参数与回调注入。
  *
- * 主「歌曲」页与歌单详情页原先各有一份同构的 `showRenameDialog` /
- * `showRenameInputDialog`，只有弹窗工厂（主题与标题样式）、提示色/内边距、
- * 受限文案与重命名后的刷新动作不同，这些差异全部通过参数与回调传入。
- *
- * **命名语义（AGENTS.md）**：`bean.musicName` 是磁盘上的原始文件名，
- * 屏蔽词校验、写 `DataFileUtils.saveRenameEntry` 都必须用原始名；
- * 展示给用户的当前名称一律用 `DataFileUtils.getDisplayName(原始名)`。
+ * **命名语义（AGENTS.md）**：`bean.musicName` 是磁盘原始文件名，屏蔽词校验与
+ * [DataFileUtils.saveRenameEntry] 必须用原始名；展示名一律用 [DataFileUtils.getDisplayName]。
  */
 object SongRenameDialogs {
 

@@ -635,17 +635,11 @@ class PlaylistDetailActivity : BaseActivity() {
         // 主界面因此在预热之后就连播放页的预测性返回也正常，而本页只在
         // onCreate 设过一次，于是播放页始终拿不到进度帧。
         setFullScreen()
-        // 只有数据真的变了才重建列表：从"正在播放"页返回时歌单内容通常一成不变，
-        // 而 refreshMusicList 会重建子歌单 adapter 并触发 fitSubPlaylistHeight 的
+        // 数据未变时不重建列表，避免 refreshMusicList 触发逐行测量卡顿。
         // 逐行测量，每次都跑一遍会明显卡顿。
         //
-        // 这里的判定与刷新**共用同一次读盘**：改造前 playlistContentChanged() 读一次
-        // Playlist.txt、确认变化后 refreshMusicList() 再读一次，每次 onResume 至少
-        // 全量解析两遍。现在只读一次，读到的快照直接喂给刷新。
+        // 判定与刷新共用同一次读盘；[PlaylistManager.getPlaylists] 加锁，故读到的是拖拽落盘后的最新内容。
         //
-        // 拖拽落盘还没完成时不能比对：PlaylistManager.getPlaylists 会拿锁排队，
-        // 所以这里读到的**必然**是落盘之后的内容，不会再出现"用旧快照把刚拖好的
-        // 顺序刷回原样"。这正是 getPlaylists 也要加锁的原因。
         val playlists = PlaylistManager.getPlaylists(this)
         if (playlistContentChanged(playlists)) refreshMusicList(playlists)
         playbackBar.refreshState()

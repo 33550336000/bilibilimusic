@@ -15,21 +15,10 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * [DataFileUtils] 的文件读写与重命名语义测试（纯 JVM，真实 `org.json`）。
- *
- * ### 为什么值得测
- * - 磁盘文件名 / JSON 字段名 / 目录名一旦漂移，用户已有数据就读不回来，且这类错误
- *   在真机上表现为"歌单/歌曲列表莫名清空"，没有崩溃可供排查；
- * - 重命名语义是踩过大坑的地方（见 AGENTS.md）：磁盘与统计用**原始名**，展示用
- *   `getDisplayName`。`matchesName` 必须同时接受原始名与展示名；
- * - 本次删掉了一批冗余 `mkdirs()`，这里用全新临时存储根验证各写入口在不预先建目录时
- *   仍能落盘（由 `AtomicFileWriter` 按需建目录），同时确认追加写 `saveDeletedMusicName`
- *   仍保留显式建目录。
- *
- * 测试通过 `StoragePaths.setRoot` 指向临时目录，结束恢复 `MAIN_ROOT` 并删除临时目录。
- * `DataFileUtils.saveDeletedMusicNameSafe` 依赖 Android `Context`/`Handler`/`AlertDialog`，
- * 不在纯 JVM 可测范围内，本类不调用它；`VideoProgressStore` 的公开 API 需要 `Context`，
- * 同样不在这里测。
+ * [DataFileUtils] 持久化契约（纯 JVM）：磁盘与统计用原始名、展示用 `getDisplayName`，
+ * `matchesName` 同时接受二者；JSON 字段名/文件路径固定，写入口在全新临时根下按需建目录
+ * （`AtomicFileWriter` 建目录，`saveDeletedMusicName` 显式建目录）。
+ * `StoragePaths.setRoot` 指向临时目录，结束恢复 MAIN_ROOT；依赖 Android Context 的 API 不在本类测。
  */
 class DataFileUtilsTest {
 
@@ -47,7 +36,7 @@ class DataFileUtilsTest {
         root = Files.createTempDirectory("DataFileUtilsTest-").toFile()
         StoragePaths.setRoot(root.absolutePath)
         DataFileUtils.invalidateBlockedWords()
-        // 重命名表是进程级不可变快照，用当前（空）临时根重新加载一次，避免上一条用例残留。
+        // 重命名表是进程级快照，切换存储根后须重新 initRenameMap。
         DataFileUtils.initRenameMap()
     }
 
@@ -55,7 +44,7 @@ class DataFileUtilsTest {
     fun tearDown() {
         DataFileUtils.invalidateBlockedWords()
         StoragePaths.setRoot(StoragePaths.MAIN_ROOT)
-        // 把进程级重命名快照从临时根恢复回主根状态，避免污染后续用例。
+
         DataFileUtils.initRenameMap()
         root.deleteRecursively()
     }
@@ -84,7 +73,7 @@ class DataFileUtilsTest {
         assertEquals("歌", DataFileUtils.stripAudioExtension("歌.m4a"))
         assertEquals("a.b", DataFileUtils.stripAudioExtension("a.b.mp3"))
         assertEquals("", DataFileUtils.stripAudioExtension(null))
-        // 非音频后缀、没有后缀都原样返回
+
         assertEquals("歌.txt", DataFileUtils.stripAudioExtension("歌.txt"))
         assertEquals("歌", DataFileUtils.stripAudioExtension("歌"))
         assertEquals("", DataFileUtils.stripAudioExtension(""))
@@ -113,9 +102,9 @@ class DataFileUtilsTest {
 
         assertEquals("新名字", DataFileUtils.getDisplayName("原始歌.mp3"))
         assertEquals("新名字", DataFileUtils.getDisplayName("原始歌"))
-        // 同一首歌换成别的音频后缀，按文件名索引也能命中
+
         assertEquals("新名字", DataFileUtils.getDisplayName("原始歌.flac"))
-        // 其它歌不受影响
+
         assertEquals("别的歌", DataFileUtils.getDisplayName("别的歌.mp3"))
     }
 
@@ -139,13 +128,13 @@ class DataFileUtilsTest {
             setOf("原始歌.mp3=新名字", "另一首.flac=另一个名字"),
             readText(changeFile).lines().filter { it.isNotBlank() }.toSet()
         )
-        // 文件不放原名：不产生其它路径
+
         assertFalse(File(root, "change.txt").exists())
     }
 
     @Test
     fun `initRenameMap 从磁盘整表重载并能忽略空行与坏行`() {
-        // 模拟"冷启动"：磁盘上是手工可编辑的 change.txt，包含空行、无等号的行、空键和空值。
+        // 手工可编辑的 change.txt：含空行、无等号行、空键与空值。
         writeRaw(
             changeFile,
             "\n原始歌.mp3=新名字\n\n坏行没有等号\n=只有值\n只有键=\n 带空格.mp3 = 带空格的展示名 \n"
@@ -154,7 +143,7 @@ class DataFileUtilsTest {
 
         assertEquals("新名字", DataFileUtils.getDisplayName("原始歌.mp3"))
         assertEquals("带空格的展示名", DataFileUtils.getDisplayName("带空格.mp3"))
-        // 坏行不生效，对应名字保持原名
+
         assertEquals("坏行没有等号", DataFileUtils.getDisplayName("坏行没有等号"))
     }
 
@@ -165,9 +154,9 @@ class DataFileUtilsTest {
         assertEquals("原始歌", DataFileUtils.getDisplayName("原始歌.mp3"))
         assertTrue(readText(changeFile).lines().filter { it.isNotBlank() }.isEmpty())
 
-        // 再删一次：不存在，返回 false，不抛异常
+
         assertFalse(DataFileUtils.removeRenameEntry("原始歌.mp3"))
-        // 只删指定条目，其它条目保留
+
         DataFileUtils.saveRenameEntry("A.mp3", "甲")
         DataFileUtils.saveRenameEntry("B.mp3", "乙")
         assertTrue(DataFileUtils.removeRenameEntry("A.mp3"))
@@ -193,7 +182,7 @@ class DataFileUtilsTest {
             isDownloaded = true
             isBilibili = false
             duration = 183
-            // 非 B 站条目的 bvid/author/coverUrl 为空串落盘，读回应为 null
+
         }
         val bili = MusicBean("B站歌.m4a", "http://signed-url").apply {
             isBilibili = true
@@ -221,7 +210,7 @@ class DataFileUtilsTest {
 
         val b = loaded[1]
         assertEquals("B站歌.m4a", b.musicName)
-        // 写入侧约定：B 站音频地址带时效签名，不落盘真实地址
+        // B 站音频地址带时效签名，不落盘真实地址。
         assertEquals("", b.musicUrl)
         assertTrue(b.isBilibili)
         assertEquals("BV1xx411c7mD", b.bvid)
@@ -245,7 +234,7 @@ class DataFileUtilsTest {
         val arr = JSONArray(text)
         assertEquals(1, arr.length())
         val obj = arr.getJSONObject(0)
-        // 锁定字段集合：改字段名会让用户已有 music.txt 读不回来
+        // 锁定 music.txt 字段集合，改名会导致旧数据读不回来。
         assertEquals(
             setOf(
                 "musicName", "musicUrl", "localPath", "isDownloaded", "isBilibili",
@@ -253,7 +242,7 @@ class DataFileUtilsTest {
             ),
             musicJsonKeys(obj)
         )
-        // B 站条目的 musicUrl 写空串，不写带签名的死地址
+
         assertEquals("", obj.getString("musicUrl"))
         assertEquals("BV1", obj.getString("bvid"))
     }
@@ -284,8 +273,7 @@ class DataFileUtilsTest {
 
     @Test
     fun `loadMusicList 解析失败时保留已读条目并改名备份为 bad`() {
-        // 第二个元素是数字而不是对象：严格遍历在读到时抛异常，文件整体判坏并留档，
-        // 第一个已解析条目按旧循环语义保留在返回值里。
+        // 解析失败的文件留 .bad 备份，坏元素之前已解析的条目仍返回。
         writeRaw(musicFile, """[{"musicName":"好歌.mp3","musicUrl":""},123]""")
 
         val loaded = DataFileUtils.loadMusicList()
@@ -309,8 +297,7 @@ class DataFileUtilsTest {
 
     @Test
     fun `loadMusicList 对显式 null 的可选字段按缺失处理而非字符串 null`() {
-        // 手工编辑的文件可能写出显式 null；Android org.json 的 optString 会读成字符串 "null"，
-        // 统一归一化为 null，避免出现名为 "null" 的作者/封面。
+        // 显式 null 归一化为 null，避免 Android org.json 读成字符串 "null"。
         writeRaw(
             musicFile,
             """[{"musicName":"歌.mp3","musicUrl":"","bvid":null,"author":null,"localPath":null,"coverUrl":null}]"""
@@ -346,7 +333,7 @@ class DataFileUtilsTest {
 
         DataFileUtils.savePlaylists(listOf(playlist))
 
-        // 删除冗余 mkdirs 后，Appdata 目录应由 AtomicFileWriter 按需创建，文件仍要落到约定路径
+        // Appdata 由 AtomicFileWriter 按需创建，文件落在约定路径。
         assertTrue("歌单应落在 Appdata/Playlist.txt", playlistFile.isFile)
         assertEquals(
             setOf("id", "name", "musicList", "subPlaylists"),
@@ -391,7 +378,7 @@ class DataFileUtilsTest {
         assertFalse(playlistFile.exists())
         assertTrue(File(appdata, "Playlist.txt.bad").isFile)
 
-        // 元素不是对象同样判坏并留档；与旧循环一致，坏元素之前已解析出的歌单仍保留在返回值里
+        // 元素非对象时文件留 .bad，之前已解析的歌单仍返回。
         writeRaw(playlistFile, """[{"id":"1","name":"x","musicList":[]},7]""")
         val partial = DataFileUtils.loadPlaylists()
         assertEquals(1, partial.size)
@@ -404,8 +391,7 @@ class DataFileUtilsTest {
 
     @Test
     fun `saveDeletedMusicName 是追加写且不依赖既有目录`() {
-        // 这是唯一不走 AtomicFileWriter 的写入口，因此必须保留显式 mkdirs；
-        // 全新存储根下 Appdata 不存在时也要能写入。
+        // 唯一不走 AtomicFileWriter 的写入口，须显式 mkdirs。
         assertFalse(appdata.exists())
         DataFileUtils.saveDeletedMusicName("歌A.mp3")
         DataFileUtils.saveDeletedMusicName("歌B.mp3")
@@ -446,7 +432,7 @@ class DataFileUtilsTest {
         DataFileUtils.addBlockedWord(" 词A ")
         DataFileUtils.addBlockedWord("词B")
         assertEquals(setOf("词A", "词B"), DataFileUtils.loadBlockedWords())
-        // loadBlockedWords 返回 HashSet，写盘顺序不保证，按行集合比对
+        // 写盘顺序不保证，按行集合比对。
         assertEquals(
             setOf("词A", "词B"),
             readText(blockedWordsFile).lines().filter { it.isNotEmpty() }.toSet()
@@ -464,7 +450,7 @@ class DataFileUtilsTest {
     fun `invalidateBlockedWords 后重新从文件读取`() {
         DataFileUtils.saveBlockedWords(listOf("旧词"))
         writeRaw(blockedWordsFile, "手改词\n")
-        // 未失效前仍读缓存
+
         assertEquals(setOf("旧词"), DataFileUtils.loadBlockedWords())
         DataFileUtils.invalidateBlockedWords()
         assertEquals(setOf("手改词"), DataFileUtils.loadBlockedWords())
@@ -478,7 +464,7 @@ class DataFileUtilsTest {
         val root2 = Files.createTempDirectory("DataFileUtilsTest-root2-").toFile()
         try {
             StoragePaths.setRoot(root2.absolutePath)
-            // 没人显式 invalidate，缓存记住旧根，自动重读新根（空）
+            // 缓存记住存储根，切根后自动重读。
             assertTrue(DataFileUtils.loadBlockedWords().isEmpty())
             DataFileUtils.saveBlockedWords(listOf("根二"))
             assertEquals(setOf("根二"), DataFileUtils.loadBlockedWords())
@@ -498,7 +484,7 @@ class DataFileUtilsTest {
         assertFalse(DataFileUtils.isBlocked(good, blocked))
         assertFalse(DataFileUtils.isBlocked(good, emptySet()))
         assertEquals(listOf(good), DataFileUtils.filterBlocked(listOf(bad, good), blocked))
-        // 空屏蔽词表时原样返回
+
         assertEquals(listOf(bad, good), DataFileUtils.filterBlocked(listOf(bad, good), emptySet()))
     }
 }

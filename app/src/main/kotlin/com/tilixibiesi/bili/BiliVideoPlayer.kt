@@ -35,20 +35,10 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 /**
  * 全屏 B 站视频播放器：SurfaceTexture 渲染 + 手势控制 + 弹幕 + 字幕 + 记忆播放进度。
- *
- * ## 为什么实现 [VideoPlaybackController.Target]
- * 通知栏、耳机按键、桌面前台服务（[VideoPlaybackService]）都在别的进程上下文里，
- * 拿不到这个对象。它们通过 [VideoPlaybackController] 这个静态中转调用过来，
- * 本类在 [initialize] 时 attach、[close] 时 detach。这也是项目里唯一允许
- * service 层反向调用 ui 层的地方。
- *
- * ## 职责划分
- * - 播放/进度：本类自己持有 [MediaPlayer]
- * - 弹幕：委托给 [BiliDanmakuController]
- * - 进度落盘：委托给 [BiliProgressSaver]（内部走 [VideoProgressStore]）
- * - 歌词：委托给 [BiliLyricHelper] + [BiliLyricStore]
- * - 上下滑动切视频：委托给 [BiliSwitchController]
- * 本类只做编排，不重复实现这些子模块的逻辑。
+ * 实现 [VideoPlaybackController.Target] 供通知栏、耳机按键、[VideoPlaybackService] 反向调用
+ * （[initialize] attach、[close] detach；这是 service 层唯一允许反向调用 ui 层的位置）。
+ * 本类只做编排：播放/进度持有 [MediaPlayer]，弹幕交 [BiliDanmakuController]、
+ * 进度落盘交 [BiliProgressSaver]、歌词交 [BiliLyricHelper]、上下切视频交 [BiliSwitchController]。
  */
 class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackController.Target {
 
@@ -146,7 +136,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     private var seekCompleted = true
     private val longPressRunnable = Runnable {
         if (runCatching { mediaPlayer?.isPlaying }.getOrDefault(false) != true) return@Runnable
-        // Context.VIBRATOR_SERVICE 在 API 31 起废弃，改用 VibratorManager
         val vibrator = if (Build.VERSION.SDK_INT >= 31) {
             (activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
                 ?.defaultVibrator
@@ -155,7 +144,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
             activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
         if (vibrator != null) {
-            // VibrationEffect 是 API 26+；更早的系统走旧的 vibrate(long) 重载
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
@@ -351,8 +339,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         currentVideoTitle = ""
         currentVideoAuthor = ""
         currentBvid = null
-        // close() 也会从 onDestroy 走一遍。对已经销毁的 Activity 设置方向虽然不会崩，
-        // 但属于无意义的状态写入，直接用 runCatching 兜住。
         runCatching { activity.requestedOrientation = SpUtils.getScreenOrientation(activity) }
             .onFailure { AppLog.d(TAG, "恢复屏幕方向失败: ${it.message}") }
         synchronized(BiliVideoPlayer::class.java) {
@@ -368,37 +354,14 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     }
 
     /**
-     * 全屏播放器的手势总入口。返回 true 表示事件已被本控件消费。
-     *
-     * 只有全屏层可见时才接管手势，落在控件（进度条、按钮）上的事件直接放行。
-     * 本方法只做两件前置判断，然后把四种 action 分派给 [handleGestureDown] /
-     * [handleGestureMove] / [handleGestureCancel] / [handleGestureUp]。
-     *
-     * ## 手势状态机
-     * 一次完整的触摸会经历 `DOWN →（MOVE*）→ UP | CANCEL`，状态由几个字段共同描述：
-     *
-     * - [gestureActive]：本次触摸序列是否仍被本控件接管。置 false 后后续 MOVE/UP 直接吞掉。
-     * - [longPressTriggered]：长按（倍速）是否已触发。触发后模式被**锁定**，
-     *   不再切换到横滑/竖滑，直到 UP/CANCEL 复位 playbackSpeed。
-     * - [seekGestureMode]：`NONE` 尚未判定方向 → `SEEK`（横滑）/ `VERTICAL`（竖滑）。
-     *   方向在第一次 MOVE 超过 [GESTURE_SLOP_PX] 且主轴达到次轴的 1.2 倍时才确定，
-     *   一旦确定就不再改变，避免斜着划时来回抖。
-     * - [lastSeekTarget]：横滑 seek 的预览位置，用 `Int.MIN_VALUE` 表示「本次还没开始 seek」，
-     *   首次出现有效值时才记录锚点 [seekAnchorX] / [seekAnchorPos] 并接管进度条。
-     *
-     * 各模式的行为：
-     *
-     * | 模式 | 触发方式 | 行为 |
-     * |------|----------|------|
-     * | [GESTURE_NONE] | 刚按下 | 位移超过 [GESTURE_SLOP_PX] 后按主方向判定 |
-     * | [GESTURE_SEEK] | 横向滑动 | 以按下点为锚点按屏幕宽度比例换算目标进度，抬起才真正 seek |
-     * | [GESTURE_VERTICAL] | 纵向滑动 | 交给 [switcher] 上下切换上一个/下一个视频 |
-     * | 长按 | 按住 [LONG_PRESS_DELAY_MS] 且正在播放 | 倍速播放，松手恢复 1.0x |
-     * | 单击/双击 | 位移 < 10px | [doubleTapInterval] 内点两次算双击（暂停/播放），否则算单击（切换控制栏） |
-     *
-     * ## 优先级
-     * 长按 > 竖滑（[switcher]）> 横滑 seek > 单击/双击。
-     * 手指落在顶部阈值区（状态栏下方 100dp 内）时不启动长按。
+     * 全屏播放器手势总入口，返回 true 表示消费事件；仅全屏层可见且不在控件上时接管。
+     * 状态机：[gestureActive] 表示本次触摸被接管，[longPressTriggered] 锁定倍速模式，
+     * [seekGestureMode] 在首次 MOVE 超过 [GESTURE_SLOP_PX] 且主轴达次轴 1.2 倍时锁定为
+     * `SEEK`（横滑预览、抬起才 seek）或 `VERTICAL`（[switcher] 上下切视频），不可再切换；
+     * [lastSeekTarget] 为 `Int.MIN_VALUE` 表示尚未开始 seek，首次有效值记录锚点 [seekAnchorX]/[seekAnchorPos]。
+     * 优先级：长按（[LONG_PRESS_DELAY_MS]，倍速、松手恢复 1.0x）> 竖滑 > 横滑 seek > 单击/双击
+     * （位移 < 10px，[doubleTapInterval] 内两次为双击暂停/播放，否则单击切控制栏）。
+     * 落点在状态栏下方 100dp 内时不启动长按，避免与下拉通知栏冲突。
      *
      * @return 本控件是否消费了这次事件。
      */
@@ -415,7 +378,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         return true
     }
 
-    /** 触摸开始：清空上一次遗留的手势状态，并按落点决定是否排入长按。 */
     private fun handleGestureDown(ev: MotionEvent) {
         val topThreshold = getStatusBarHeight() + dpToPx(100)
         touchDownRawY = ev.rawY
@@ -428,13 +390,11 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         gestureActive = true
         switcher.reset()
         handler.removeCallbacks(hideControlsAfterSeekRunnable)
-        // 顶部阈值区内不触发长按，避免和下拉通知栏/状态栏手势冲突。
         if (touchDownRawY >= topThreshold && mediaPlayer?.isPlaying == true) {
             handler.postDelayed(longPressRunnable, LONG_PRESS_DELAY_MS)
         }
     }
 
-    /** 移动：先消长按，再判定方向，最后按已锁定的模式分派。 */
     private fun handleGestureMove(ev: MotionEvent): Boolean {
         if (!gestureActive) return true
         val dx = ev.x - touchStartX
@@ -461,10 +421,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         return true
     }
 
-    /**
-     * 横滑 seek 的实时预览。首次调用时记录锚点（起点位置与起始播放进度），
-     * 之后的位移都相对锚点换算，避免累加误差。
-     */
+    /** 横滑 seek 实时预览：首次记录锚点，后续位移相对锚点换算以避免累加误差。 */
     private fun updateSeekByGesture(currentX: Float) {
         val duration = mediaPlayer?.duration ?: 0
         if (duration <= 0) return
@@ -496,7 +453,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         return true
     }
 
-    /** 抬起：按优先级依次处理 竖滑 > 长按 > 横滑 seek > 单击/双击。 */
+    /** 抬起：按竖滑 > 长按 > 横滑 seek > 单击/双击的优先级分派。 */
     private fun handleGestureUp(ev: MotionEvent): Boolean {
         handler.removeCallbacks(longPressRunnable)
         if (!gestureActive) return true
@@ -566,7 +523,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         }
     }
 
-    /** 只复位 seek 相关的三个字段，不动 [gestureActive]。 */
+    /** 只复位 seek 相关三个字段，不动 [gestureActive]。 */
     private fun resetSeekGesture() {
         lastSeekTarget = Int.MIN_VALUE
         seekGestureMode = GESTURE_NONE
@@ -801,7 +758,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         val mp = mediaPlayer
         if (mp != null) {
             val wasPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
-            // playbackParams / PlaybackParams 是 API 23+；更早的系统没有倍速能力，直接跳过
             if (Build.VERSION.SDK_INT >= 23) {
                 runCatching { mp.playbackParams = PlaybackParams().setSpeed(speed) }
                     .onFailure { AppLog.d(TAG, "设置播放速度 ${speed}x 失败: ${it.message}") }
@@ -828,9 +784,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                     return
                 }
                 if (mp.isPlaying && !isUserSeeking && seekCompleted && !isSeekingByGesture) {
-                    // duration 在播放器切到 error/released 时会抛 IllegalStateException，
-                    // 而这个 Runnable 每 500ms 跑一次，一旦抛出就再也不会重新排期，
-                    // 进度条会从此卡死。这里整段兜住，失败按"本轮跳过"处理。
+                    // duration/currentPosition 在播放器 error/released 时会抛 IllegalStateException；
+                    // 本 Runnable 每 500ms 重排一次，必须整段兜住以免进度条停摆。
                     bestEffort {
                         val position = mp.currentPosition
                         val duration = mp.duration
@@ -919,10 +874,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
 
     /**
      * 取单文件 mp4 直链（`fnval=1` ⇒ `durl` 分支）。
-     *
-     * 之前这里是全项目唯一一处没有 `finally { disconnect() }` 的 `openConnection`，
-     * 视频反复重试/切集时会持续泄漏连接，最终表现为 `Too many open files`。
-     * 现在统一走 [BiliJsonApi]（底层 [com.tilixibiesi.network.HttpUtils]），连接回收与 412 记账都由它负责。
+     * 统一走 [BiliJsonApi]（底层 [com.tilixibiesi.network.HttpUtils]），连接回收与 412 记账由其负责。
      */
     private fun fetchPlayInfo(bvid: String, cookie: String): PlayInfo? {
         val detail = BiliSearchHelper.getVideoDetail(bvid, cookie) ?: return null
@@ -1101,7 +1053,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 tvTitle.text = video.title
                 layoutFullscreen.visibility = View.VISIBLE
                 callback?.setSystemUIForFullscreen()
-                // View.setForeground 是 API 23+；低版本本来也没有前景层
                 if (Build.VERSION.SDK_INT >= 23) {
                     activity.window.decorView.foreground = null
                 }
@@ -1123,15 +1074,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     }
 
     /**
-     * 状态栏高度，用于顶部手势阈值区判定。
-     *
-     * 分三段取：
-     * - API 30+：`WindowInsets.Type.statusBars()`
-     * - API 23-29：`rootWindowInsets.systemWindowInsetTop`
-     * - API 21-22：还没有 `rootWindowInsets`，退回系统资源 `status_bar_height`
-     *
-     * 低版本的 `getIdentifier` 是内部资源读取，lint 的 `InternalInsetResource` /
-     * `DiscouragedApi` 会提示，这里明确豁免（仅作为最后兜底，30+ 不会走这条路径）。
+     * 状态栏高度，用于顶部手势阈值区判定。按 API 30+ / 23-29 / 21-22 分段获取，
+     * 最后一段用系统资源 id 作为兜底，故豁免 lint 的 `InternalInsetResource` / `DiscouragedApi`。
      */
     @SuppressLint("InternalInsetResource", "DiscouragedApi")
     private fun getStatusBarHeight(): Int {

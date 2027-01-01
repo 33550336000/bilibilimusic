@@ -164,9 +164,7 @@ class BiliSwitchController(
         commitDirection = 0
         offsetY = 0f
         cancelAnims()
-        // 必须把位移复位：退出全屏（close）走的是这里，如果这里只管预览层，
-        // 上滑切歌到一半退出全屏后，TextureView 会停留在半屏偏移的位置，
-        // 下次打开视频画面就错位了。旧实现在 close() 里手工复位过这三处。
+        // 退出全屏（close）也走这里，须一并复位视频/弹幕/预览层的位移，避免下次进全屏画面错位。
         videoView().translationY = 0f
         danmakuView()?.translationY = 0f
         previewLayout?.translationY = 0f

@@ -5,17 +5,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- TV 可能只有以太网没有 Wi-Fi：WifiLock 属于可选加速。
-         LeanbackUsesWifi 豁免记在 app/lint-baseline.xml 中，不在此处改权限语义。 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    
-    <!-- 默认存储根在外部存储 /sdcard/.Path/system/axeron/long/Android：API 21-28 用读写权限，
-         API 30+ 用「所有文件访问」引导；存储根切到应用私有目录 /data/data/com.tilixibiesi 后不再需要。 -->
+
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -25,8 +21,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- TV 兼容：不要求触摸屏，以免 Google Play 把应用从电视设备过滤掉；
-         leanback 声明为非必需，手机端照常安装。 -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
 

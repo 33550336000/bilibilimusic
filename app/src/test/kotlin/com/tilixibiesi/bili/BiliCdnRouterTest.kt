@@ -6,19 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [BiliCdnRouter] 的分类与候选构建测试。
- *
- * ### 为什么这个类最值得先测
- * 它是"B 站回退机制"里唯一一处**纯逻辑、零依赖**的决策点，也是历史上最容易写错的一处：
- * 早先的实现把所有地址都当成"可换 host 的供体"，结果把 PCDN 地址换成 UPOS 镜像——
- * 实测必然 403。那个 bug 不会有任何编译期或运行期报错，只会表现为"某些歌要等很久"，
- * 极难从现象反推。固定成用例后，这类回归会在提交时就被拦下。
- *
- * 用例里的 node 类型都取自真机 `playurl` 响应，不是编造的。
+ * [BiliCdnRouter] 的分类与候选构建：PCDN 地址不可换 host，只能走官方代理；
+ * 候选首位保持接口原序以保证首次起播无额外延迟，代理变体排在最后。
  */
 class BiliCdnRouterTest {
 
-    // 真机响应里实际出现过的地址，签名参数已截断（分类只看 host/port/path）。
+    // 签名参数已截断；分类只看 host/port/path。
     private val uposUrl =
         "https://upos-sz-estgoss.bilivideo.com/upgcxcode/53/84/27215528453/27215528453-1-30280.m4s?e=x&upsig=y"
     private val cnSelfUrl =
@@ -39,7 +32,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `cn 开头自建节点归为 CN_SELF`() {
-        // 这类地址在真机上出现频率最高（10 次采样里 9 次首条是它）。
+
         assertEquals(BiliCdnRouter.Kind.CN_SELF, BiliCdnRouter.classify(cnSelfUrl))
     }
 
@@ -50,14 +43,13 @@ class BiliCdnRouterTest {
 
     @Test
     fun `mountaintoys 归为 PCDN`() {
-        // 2025 年后 szbdyd 的改名牌，社区资料里明确列出的 P2P 域名族。
+
         assertEquals(BiliCdnRouter.Kind.PCDN, BiliCdnRouter.classify(mountainToysUrl))
     }
 
     @Test
     fun `非标准端口一律归为 PCDN`() {
-        // 家用宽带节点不可能占用 443，所以 :8082 这类端口本身就是铁证。
-        // 这条不依赖域名规则，是最后一道兜底。
+        // 非标准端口是 PCDN 的兜底判据，不依赖域名规则。
         val unknownHostWithPort =
             "https://some-random-host.example.com:8082/v1/resource/upgcxcode/a.m4s?e=x"
         assertEquals(BiliCdnRouter.Kind.PCDN, BiliCdnRouter.classify(unknownHostWithPort))
@@ -73,8 +65,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `v1-resource 路径归为 PCDN`() {
-        // 这类地址的签名不完整（uparams 声明了 trid 但 query 里没有），
-        // 所以即使 host 看起来正常也必须按 PCDN 处理。
+        // 签名不完整（缺 trid），即使 host 正常也按 PCDN 分类。
         val plainHost =
             "https://upos-sz-mirrorcos.bilivideo.com/v1/resource/upgcxcode/a.m4s?e=x"
         assertEquals(BiliCdnRouter.Kind.PCDN, BiliCdnRouter.classify(plainHost))
@@ -87,7 +78,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `非法地址不抛异常`() {
-        // classify 会在候选构建里对每条地址调用；抛异常会让整次起播失败。
+        // 候选构建会对每条地址调用 classify，禁止抛异常。
         assertEquals(BiliCdnRouter.Kind.OTHER, BiliCdnRouter.classify(""))
         assertEquals(BiliCdnRouter.Kind.OTHER, BiliCdnRouter.classify("not a url"))
     }
@@ -96,14 +87,14 @@ class BiliCdnRouterTest {
 
     @Test
     fun `首次起播用的仍是接口给的第一条`() {
-        // 这是"正常歌曲零额外延迟"的全部依据：候选列表首位必须与接口原序一致。
+        // 候选首位必须与接口原序一致。
         val candidates = BiliCdnRouter.buildCandidates(listOf(uposUrl, cnSelfUrl))
         assertEquals(uposUrl, candidates.first())
     }
 
     @Test
     fun `PCDN 地址绝不生成镜像变体`() {
-        // 历史 bug 的回归防线：PCDN 换 host 必然 403，生成出来的变体只是白撞一次。
+        // PCDN 换 host 会 403，不得生成镜像变体。
         val candidates = BiliCdnRouter.buildCandidates(listOf(mcdnUrl))
         val mirrored = candidates.filter {
             !BiliCdnRouter.isProxyUrl(it) &&
@@ -118,18 +109,18 @@ class BiliCdnRouterTest {
 
     @Test
     fun `PCDN 地址会生成官方代理变体`() {
-        // 代理是 PCDN 唯一的救法（实测换 host 403、走代理 206）。
+        // 官方代理是 PCDN 唯一可用的回退路径。
         val candidates = BiliCdnRouter.buildCandidates(listOf(mcdnUrl))
         val proxy = candidates.filter { BiliCdnRouter.isProxyUrl(it) }
         assertEquals(1, proxy.size)
-        // 原地址必须整条编码进 ?url=，否则签名参数会和代理自己的 query 混在一起。
+        // 原地址整条编码进 ?url=，避免签名参数与代理 query 混淆。
         assertTrue(proxy.first().contains("?url="))
         assertTrue(proxy.first().contains("mcdn.bilivideo.cn"))
     }
 
     @Test
     fun `代理变体排在最后`() {
-        // 多一跳（实测 TTFB 1.23s vs 直连 0.39s），只在别的路都不行时才该轮到它。
+        // 代理多一跳，排在候选末尾。
         val candidates = BiliCdnRouter.buildCandidates(listOf(cnSelfUrl, mcdnUrl))
         assertTrue(
             "代理必须是最后一条",
@@ -141,7 +132,7 @@ class BiliCdnRouterTest {
     fun `UPOS 供体会被扩展成多个国内镜像`() {
         val candidates = BiliCdnRouter.buildCandidates(listOf(uposUrl))
         assertTrue("应扩展出镜像", candidates.size > 1)
-        // 扩展项必须换成镜像池里的 host，且保留原 path。
+        // 扩展项换镜像池 host，保留原 path。
         val mirrored = candidates.drop(1)
         assertTrue(mirrored.isNotEmpty())
         assertTrue(mirrored.all { it.contains("/upgcxcode/53/84/27215528453/") })
@@ -149,7 +140,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `镜像池不含海外节点`() {
-        // 国内实测 mirroraliov 403、mirrorcosov 1.38s：加进来只会浪费重试配额。
+        // 镜像池只含国内节点。
         val candidates = BiliCdnRouter.buildCandidates(listOf(uposUrl))
         val overseas = candidates.filter { it.contains("ov.bilivideo.com") }
         assertTrue("不应生成海外镜像: $overseas", overseas.isEmpty())
@@ -159,8 +150,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `同一 host 加 path 只保留一条`() {
-        // 实测接口给的 9 条里有 2 条完全重复（签名不同但指向同一文件），
-        // 重试它们必然得到同样结果。
+        // 同 host+path 视为同一文件，去重。
         val dupSameFile = uposUrl.replace("e=x&upsig=y", "e=x&upsig=OTHER")
         val candidates = BiliCdnRouter.buildCandidates(listOf(uposUrl, dupSameFile))
         val sameHostPath = candidates.filter { it.startsWith("https://upos-sz-estgoss.bilivideo.com/") }
@@ -169,8 +159,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `不同音质的同 host 地址都要保留`() {
-        // -30216 / -30280 是不同文件，不能因为 host 相同就折叠掉——
-        // 它们代表不同的备选音质，折叠会直接丢掉降级播放的机会。
+        // 不同音质（-30216 / -30280）即使 host 相同也要保留。
         val q64 = uposUrl.replace("-30280.m4s", "-30216.m4s")
         val candidates = BiliCdnRouter.buildCandidates(listOf(uposUrl, q64))
         assertTrue(candidates.any { it.contains("-30216.m4s") })
@@ -179,8 +168,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `代理地址之间不会被错误折叠`() {
-        // 代理地址的 host+path 恒为同一串，区分度全在 ?url= 参数上。
-        // 若按 host+path 去重，多个代理变体会塌缩成一条。
+        // 代理地址的区分度在 ?url= 参数上，不可按 host+path 去重。
         val otherPcdn =
             "https://xy1x189x130x132xy.mcdn.bilivideo.cn:8082/v1/resource/upgcxcode/b.m4s?e=x"
         val candidates = BiliCdnRouter.buildCandidates(listOf(mcdnUrl, otherPcdn))
@@ -197,8 +185,7 @@ class BiliCdnRouterTest {
 
     @Test
     fun `全是非法地址时不抛异常且不产生候选`() {
-        // 空串会在去重阶段被丢掉；无法解析的地址原样保留（本优化的约定是
-        // "绝不删掉接口给的东西"，判断能不能播交给播放器）。
+        // 空串被丢弃；无法解析的地址原样保留，可否播放交给播放器。
         val candidates = BiliCdnRouter.buildCandidates(listOf("not a url", ""))
         assertEquals(listOf("not a url"), candidates)
     }

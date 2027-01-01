@@ -10,31 +10,16 @@ import java.net.URLEncoder
 
 /**
  * B 站 Web 接口的读取封装：搜索、视频详情、播放地址。
- *
- * 接口本身是公开的 `api.bilibili.com`，但有两道坎：
- * 1. **风控**：必须带 Referer/UA，高频请求会返回 412。所有请求发出前先过
- *    [BiliRateLimit.guard]，被限流就立刻放弃（不再打请求）；失败按真实状态码
- *    或业务 code 记账。
- * 2. **地址形态不统一**：`pic`/`durl`/`baseUrl` 里可能是 `//` 开头的协议相对地址、
- *    可能是 `http://`、可能带 `@480w.webp` 缩放后缀，统一走 [BiliUrls] 规整。
- *
- * 所有方法都是同步阻塞的，必须在后台线程调用。
- * 未登录也能搜到视频，但拿不到高清晰度播放地址（只能拿到 360P）。
- *
- * ## 解析策略
- * 一律用 `opt*` 取值：服务端会把某些分支里的字段整个省掉（`data` 缺失、`result`
- * 为 null、`owner` 为 null），用 `get*` 会让"服务端少给一个字段"变成"整页搜索失败"。
- * 只有真正必需的字段（`bvid`、`cid`）做判空后 `continue`/返回 null。
- *
- * ## 风控记账归属
- * 每个调用点的 guard / noteBusinessCode / markOk / noteHttpRateLimit 都显式写在
- * [BiliJsonApi.Policies] 中；本对象只负责把 [BiliJsonApi.Outcome] 映射回原来的返回值。
+ * 所有方法同步阻塞，必须在后台线程调用；请求统一走 [BiliJsonApi]（限流闸门与风控记账见 [BiliJsonApi.Policies]），
+ * 本对象只把 [BiliJsonApi.Outcome] 映射回返回值。
+ * 地址形态不统一（`//`、http、`@480w.webp` 等），统一由 [BiliUrls] 规整。
+ * 一律用 `opt*` 取值容忍服务端省略字段，仅 `bvid`/`cid` 为必需；未登录可搜索，但播放地址仅 360P。
  */
 object BiliSearchHelper {
     private const val TAG = "BiliSearchHelper"
     private const val CID_CACHE_CAPACITY = 512
 
-    /** cid 一经确定就不会变，但收藏多了会无限增长，所以给了容量上限。 */
+    /** cid 一经确定就不会变，用有界 LruCache 控制内存增长。 */
     private val cidCache = object : LruCache<String, Long>(CID_CACHE_CAPACITY) {}
 
     data class VideoDetail(
@@ -66,7 +51,6 @@ object BiliSearchHelper {
     )
 
     private fun cleanHtml(text: String): String =
-        // 两参 fromHtml + FROM_HTML_MODE_LEGACY 是 API 24+；更早的系统用单参重载。
         if (Build.VERSION.SDK_INT >= 24) {
             Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
         } else {
@@ -112,8 +96,7 @@ object BiliSearchHelper {
     ): List<String> {
         val cid = resolveCid(bvid, cookie) ?: return emptyList()
         val headers = BiliRequestHeaders.cookieOnly(cookie)
-        // 历史上这两段 playurl 的异常全部落入通用 catch、**不记风控账**；
-        // 按"保留现状"原则，AUDIO_URLS_* 策略的 noteHttpRateLimit 保持 false。
+        // AUDIO_URLS_* 策略不记风控账，仅记日志，见 [BiliJsonApi.Policies]
         val dashOutcome = BiliJsonApi.request(
             policy = BiliJsonApi.Policies.AUDIO_URLS_DASH,
             url = "https://api.bilibili.com/x/player/playurl" +
@@ -157,7 +140,6 @@ object BiliSearchHelper {
                 emptyList()
             }
             is BiliJsonApi.Outcome.RateLimited -> {
-                // 历史上这里落入通用 catch（RateLimitedException 的 message）：只记日志、不记风控账
                 AppLog.d(TAG, "解析 dash 播放地址失败: B 站风控中，本次请求已跳过")
                 emptyList()
             }
@@ -166,9 +148,8 @@ object BiliSearchHelper {
                 emptyList()
             }
         }
-        // 按后端类型分派：原始地址（去重、*ov 降级）→ UPOS 国内镜像 → PCDN 官方代理。
-        // 首次起播仍用列表第一条（顺序不变），扩展项只服务失败后的重试。
-        // 见 BiliCdnRouter 的类型判据与"可失败"约束。
+        // 按后端类型分派：原始地址（去重、*ov 降级）→ UPOS 国内镜像 → PCDN 官方代理；
+        // 首条用于起播，顺序不得改变，扩展项只用于失败重试。见 [BiliCdnRouter]。
         if (dashUrls.isNotEmpty()) return BiliCdnRouter.buildCandidates(dashUrls)
 
         val durlOutcome = BiliJsonApi.request(
@@ -192,7 +173,6 @@ object BiliSearchHelper {
                 emptyList()
             }
             is BiliJsonApi.Outcome.RateLimited -> {
-                // 同上：历史实现只经通用 catch 记日志、不记风控账
                 AppLog.d(TAG, "解析 durl 播放地址失败: B 站风控中，本次请求已跳过")
                 emptyList()
             }
@@ -205,12 +185,6 @@ object BiliSearchHelper {
 
     private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
-    /**
-     * 仅记 HTTP 失败日志；风控记账已由 [BiliJsonApi] 按调用点策略完成。
-     *
-     * 调用点的 `wasCookieSent` 见 [BiliJsonApi.Policies]（搜索/详情/播放地址传
-     * [com.tilixibiesi.data.BiliCookieStore.isLoginIdentity] 的结果，`resolveCid` 同样显式传入）。
-     */
     private fun logHttpFailure(name: String, e: BiliJsonApi.Outcome.HttpError) {
         if (e.isRateLimited) {
             AppLog.d(TAG, "$name 被风控（HTTP ${e.statusCode}）")
@@ -234,7 +208,6 @@ object BiliSearchHelper {
             headers = headers,
             cookie = cookie,
             parse = { obj ->
-                // data / result 缺失是正常分支（例如被降级过滤），不是异常
                 val data = obj.optJSONObject("data")
                     ?: return@request SearchResult(emptyList(), false, 0)
                 val numPages = data.optInt("numPages", 0)
@@ -292,7 +265,6 @@ object BiliSearchHelper {
             headers = BiliRequestHeaders.cookieOnly(cookie),
             cookie = cookie,
             parse = { obj ->
-                // 缺 data 时返回 null，而不是抛异常让整条详情消失
                 val data = obj.optJSONObject("data") ?: return@request null
                 val cid = data.optLong("cid", 0L)
                 if (cid <= 0L) return@request null
@@ -317,7 +289,6 @@ object BiliSearchHelper {
                 null
             }
             is BiliJsonApi.Outcome.RateLimited -> {
-                // 历史实现：guard 的 RateLimitedException 落入通用 catch，只记日志
                 AppLog.d(TAG, "解析视频详情失败: B 站风控中，本次请求已跳过")
                 null
             }
@@ -390,7 +361,6 @@ object BiliSearchHelper {
                 null
             }
             is BiliJsonApi.Outcome.RateLimited -> {
-                // 历史实现：guard 的 RateLimitedException 落入通用 catch，只记日志
                 AppLog.d(TAG, "解析播放地址失败: B 站风控中，本次请求已跳过")
                 null
             }

@@ -9,16 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [BiliJsonApi] 请求骨架、风控策略表、请求头与 Cookie codec 的纯 JVM 测试。
- *
- * ### 为什么值得测
- * 风控记账是"一处分流失效就会整条链路失灵"的横切逻辑：412 漏记会让全局闸门失效、
- * `wasCookieSent` 传错会把游客请求误判成登录请求、`markOk` 漏调会让退避档位永远
- * 降不下来。这些差异在重构前分散在各调用点，且互相不一致；本测试把「每个调用点
- * 显式声明的策略」逐项钉死，任何"顺手统一"都会在 CI 立刻失败。
- *
- * 测试不发网络、不依赖 Android 运行时：请求路径通过 [BiliJsonApi.Runtime] 的假实现驱动，
- * 记账参数直接断言；HTTP 异常用真实的 [HttpUtils] 异常类构造。
+ * [BiliJsonApi] 的请求骨架与风控策略表：412/风控页记账、`wasCookieSent` 身份判定、
+ * `markOk` 退避恢复按调用点策略分流，策略表与调用点必须一致。
+ * 纯 JVM 测试，通过 [BiliJsonApi.Runtime] 假实现驱动，不发网络。
  */
 class BiliJsonApiTest {
 
@@ -170,7 +163,7 @@ class BiliJsonApiTest {
 
     @Test
     fun `NAV 业务码非 0 仍 parse 并返回原始 code`() {
-        // BiliAuthApi.nav 需把 -101 等错误码连同 data 一起交给 MePage 展示。
+        // BiliAuthApi.nav 需把 -101 等错误码连同 data 交给 MePage。
         val rec = Recorder()
         rec.body = """{"code":-101,"data":{"uname":"","face":"","mid":0}}"""
         val outcome = exec(BiliJsonApi.Policies.NAV, rec) { obj ->
@@ -188,13 +181,13 @@ class BiliJsonApiTest {
         val nav = Recorder().apply { body = """{"data":{}}""" }
         val navOutcome = exec(BiliJsonApi.Policies.NAV, nav)
         assertTrue(navOutcome is BiliJsonApi.Outcome.Ok)
-        // NAV 缺 code 时按历史缺省 -1 记账（noteBusinessCode(-1) 对 BiliRateLimit 无副作用）
+        // NAV 缺 code 按缺省 -1 记账，对 BiliRateLimit 无副作用。
         assertEquals(listOf(-1), nav.businessNotes)
 
         val detail = Recorder().apply { body = """{"data":{}}""" }
         val detailOutcome = exec(BiliJsonApi.Policies.VIDEO_DETAIL, detail)
         assertTrue(detailOutcome is BiliJsonApi.Outcome.BusinessError)
-        // defaultCode = -1 且没开 noteBusinessCode：非 0 直接失败、不记账
+        // defaultCode=-1 且未开业务码记账：非 0 直接失败。
         assertEquals(-1, (detailOutcome as BiliJsonApi.Outcome.BusinessError).code)
         assertTrue(detail.businessNotes.isEmpty())
     }
@@ -237,7 +230,7 @@ class BiliJsonApiTest {
 
     @Test
     fun `HTTP 412 搜索按 cookie 身份显式传 wasCookieSent`() {
-        // 登录 Cookie → true
+
         val login = Recorder().apply { requestError = HttpUtils.HttpStatusException(412, "") }
         exec(
             BiliJsonApi.Policies.SEARCH_VIDEOS,
@@ -246,7 +239,7 @@ class BiliJsonApiTest {
         )
         assertEquals(listOf<Boolean?>(true), login.httpNotes)
 
-        // 游客 Cookie 非空但不是登录身份 → false（关键：不能拿 isNotEmpty 当判据）
+        // 游客 Cookie 非空但非登录身份 → false。
         val guest = Recorder().apply { requestError = HttpUtils.HttpStatusException(412, "") }
         exec(
             BiliJsonApi.Policies.SEARCH_VIDEOS,
@@ -255,7 +248,7 @@ class BiliJsonApiTest {
         )
         assertEquals(listOf<Boolean?>(false), guest.httpNotes)
 
-        // 空 Cookie → false
+
         val anon = Recorder().apply { requestError = HttpUtils.HttpStatusException(412, "") }
         exec(BiliJsonApi.Policies.SEARCH_VIDEOS, anon, cookie = "")
         assertEquals(listOf<Boolean?>(false), anon.httpNotes)
@@ -336,7 +329,7 @@ class BiliJsonApiTest {
         )
         assertEquals(mapOf("Cookie" to "SESSDATA=abc"), rec.lastHeaders)
 
-        // 不带 Cookie 时就是空头；Referer/UA 由 HttpUtils 默认头补上，调用点不重复写
+        // Referer/UA 由 HttpUtils 默认头补上，调用点不重复写。
         val rec2 = Recorder().apply { body = """{"code":0,"data":"a"}""" }
         BiliJsonApi.request(
             policy = BiliJsonApi.Policies.SEARCH_VIDEOS,
@@ -400,11 +393,11 @@ class BiliJsonApiTest {
         )
     }
 
-    // ---- 策略表：逐调用点钉死，防止"顺手统一" ----
+    // ---- 策略表：与调用点风控契约一致 ----
 
     @Test
     fun `策略表 guard 与记账开关符合各调用点现状`() {
-        // 全部调用点都 guard
+
         val all = listOf(
             BiliJsonApi.Policies.NAV,
             BiliJsonApi.Policies.RESOLVE_CID,
@@ -421,12 +414,12 @@ class BiliJsonApiTest {
         )
         assertTrue(all.all { it.guard })
 
-        // 对业务码记账的只有三处：NAV（-101/-412 等）、搜索、音乐区
+        // 业务码记账仅 NAV、搜索、音乐区。
         assertEquals(3, all.count { it.noteBusinessCode })
         assertTrue(BiliJsonApi.Policies.NAV.noteBusinessCode)
         assertTrue(BiliJsonApi.Policies.SEARCH_VIDEOS.noteBusinessCode)
         assertTrue(BiliJsonApi.Policies.MUSIC_ZONE.noteBusinessCode)
-        // 只有搜索与音乐区成功 markOk
+
         assertEquals(2, all.count { it.markOk })
         assertTrue(BiliJsonApi.Policies.SEARCH_VIDEOS.markOk)
         assertTrue(BiliJsonApi.Policies.MUSIC_ZONE.markOk)
@@ -436,11 +429,11 @@ class BiliJsonApiTest {
 
     @Test
     fun `策略表 noteHttpRateLimit 与 wasCookieSent 对照`() {
-        // 不开 HTTP 记账的：两段 playurl（历史落入通用 catch）
+        // 两段 playurl 不开 HTTP 风控记账。
         assertFalse(BiliJsonApi.Policies.AUDIO_URLS_DASH.noteHttpRateLimit)
         assertFalse(BiliJsonApi.Policies.AUDIO_URLS_DURL.noteHttpRateLimit)
 
-        // 其余都开
+
         assertTrue(BiliJsonApi.Policies.NAV.noteHttpRateLimit)
         assertTrue(BiliJsonApi.Policies.RESOLVE_CID.noteHttpRateLimit)
         assertTrue(BiliJsonApi.Policies.SEARCH_VIDEOS.noteHttpRateLimit)
@@ -452,7 +445,7 @@ class BiliJsonApiTest {
         assertTrue(BiliJsonApi.Policies.MUSIC_ZONE.noteHttpRateLimit)
         assertTrue(BiliJsonApi.Policies.VIDEO_PLAY_INFO.noteHttpRateLimit)
 
-        // wasCookieSent 语义
+
         assertEquals(BiliJsonApi.CookieSent.ALWAYS_LOGIN, BiliJsonApi.Policies.NAV.wasCookieSent)
         assertEquals(
             BiliJsonApi.CookieSent.FROM_REQUEST_COOKIE,
@@ -484,7 +477,7 @@ class BiliJsonApiTest {
             BiliJsonApi.Policies.SUBTITLE_TRACKS.wasCookieSent
         )
 
-        // 策略断言：resolveCid 不开业务码记账、也不 markOk
+
         assertFalse(BiliJsonApi.Policies.RESOLVE_CID.noteBusinessCode)
         assertFalse(BiliJsonApi.Policies.RESOLVE_CID.markOk)
     }
@@ -530,13 +523,13 @@ class BiliJsonApiTest {
             "SESSDATA=abc%2C123; bili_jct=jct; DedeUserID=42; DedeUserID__ckMd5=md5; sid=s1",
             BiliCookieCodec.loginCookie(raw)
         )
-        // 可选字段缺失保留空占位（与旧实现 buildString 逐字一致）
+        // 可选字段缺失保留空占位。
         val minimal = "bili_jct=jct; SESSDATA=abc"
         assertEquals(
             "SESSDATA=abc; bili_jct=jct; DedeUserID=; DedeUserID__ckMd5=; sid=",
             BiliCookieCodec.loginCookie(minimal)
         )
-        // 关键字段缺失视为无效
+
         assertNull(BiliCookieCodec.loginCookie("SESSDATA=abc; DedeUserID=42"))
         assertNull(BiliCookieCodec.loginCookie("bili_jct=jct; DedeUserID=42"))
         assertNull(BiliCookieCodec.loginCookie(""))

@@ -31,11 +31,9 @@ import android.widget.ImageView
 import android.widget.TextView
 
 
-/**
- * 主页面 4「我的」：B 站账号（扫码登录 / 头像 / 昵称）、播放足迹、缓存管理等入口。
- *
- * 登录态用 Cookie 存在 `Appdata/cookie/bilibili.txt`（见 [BiliCookieStore]），
- * 本页只负责展示与触发登录流程，实际网络交互在 [BiliLoginHelper]。
+/** 主页面 4「我的」：B 站账号（扫码登录/头像/昵称）、播放足迹、缓存管理等入口。
+ * 登录态 Cookie 存于 `Appdata/cookie/bilibili.txt`（见 [com.tilixibiesi.data.BiliCookieStore]），
+ * 本页只负责展示与触发登录，网络交互在 [BiliLoginHelper]。
  */
 class MePage(base: Context) : BasePage(base) {
     private companion object {
@@ -103,8 +101,7 @@ class MePage(base: Context) : BasePage(base) {
         tvSyncStatus = findViewById(R.id.tv_me_sync_status)
         tvStatusDetail = findViewById(R.id.tv_me_status_detail)
         ivAvatar = findViewById(R.id.iv_me_avatar)
-        // API31 才支持 XML 里的 android:clipToOutline，这里用 API21 可用的 View 方法
-        // 保留头像按 bg_me_avatar 圆形轮廓裁剪的效果。
+        // API21 不支持 android:clipToOutline，用 View 方法保留头像圆形轮廓裁剪（bg_me_avatar）。
         ivAvatar?.clipToOutline = true
         btnLogin = findViewById(R.id.btn_me_login)
         btnLogout = findViewById(R.id.btn_me_logout)
@@ -148,17 +145,12 @@ class MePage(base: Context) : BasePage(base) {
     override fun onPageShow() {
         refreshAccount(force = false)
         updateMainSourceLabel()
-        // 设置页可能刚改过「液态玻璃卡片」开关，回到本页要按新配置重新应用。
         applyCardGlass()
-        // 从设置页返回时 onResume 还会调 refreshAccount；这里不重复通知，
-        // renderLoggedIn/renderLoggedOut 内部已经通知过。
     }
 
     override fun onResume() {
         refreshAccount(force = false)
-        // 从「安装未知应用」设置页返回时没有 result 回调（那是 Settings 的入口），
-        // 只能在 resumed 时重新判定权限。加 installPromptShown 守卫：用户若在设置页
-        // 拒绝授权，这里每次 resume 都会再弹一次同一个对话框，变成甩不掉的弹窗。
+        // 从安装权限设置页返回无 result 回调，需在 onResume 重判权限；installPromptShown 防拒绝后反复弹窗。
         if (pendingApk != null && !installPromptShown) {
             post { if (pageView != null) continueInstall() }
         } else if (pendingApk == null) {
@@ -480,21 +472,9 @@ class MePage(base: Context) : BasePage(base) {
         )
     }
 
-    // ------------------------------------------------------------------
-    // 检查更新
-    // ------------------------------------------------------------------
 
-    /**
-     * 点击「检查更新」：弹出选项弹窗（不是确认弹窗）。
-     *
-     * 三项各自负责一件事，每项右侧直接显示其**当前状态**，
-     * 不必点进去才知道是开还是关：
-     * 1. 立即检查更新
-     * 2. 接受预发布版更新（显示 已启用 / 未启用）
-     * 3. 自动检查更新（显示 已启用 / 未启用）
-     *
-     * 第 2、3 项点开后再问一次"是否启用/关闭"，确认后回到本弹窗并刷新状态，
-     * 方便连续调整两项。
+    /** 「检查更新」选项弹窗：立即检查、接受预发布版、自动检查；后两项在行尾显示当前状态，
+     * 二次确认后回到本弹窗刷新状态。
      */
     private fun onCheckUpdateClicked() {
         if (updateBusy) {
@@ -504,10 +484,7 @@ class MePage(base: Context) : BasePage(base) {
         showUpdateOptionsDialog()
     }
 
-    /**
-     * 展示选项弹窗。可重复调用——二次确认里改完状态后会再弹一次，
-     * 让用户看到更新后的「已启用 / 未启用」。
-     */
+    /** 展示更新选项弹窗；二次确认改完状态后会再调一次以刷新「已启用 / 未启用」。 */
     private fun showUpdateOptionsDialog() {
         if (pageView == null) return
         val fontColor = FontUtils.color(this)
@@ -571,7 +548,7 @@ class MePage(base: Context) : BasePage(base) {
                                             else R.string.toast_check_update_disabled
                                         )
                                     )
-                                    // 刚打开开关就立刻查一次，否则用户要等到下次"满 3 小时"才可能看到效果
+                                    // 刚打开自动检查开关时立刻查一次，不等下一个检查周期。
                                     if (target) autoCheckUpdateIfDue(force = true)
                                 }
                             }
@@ -583,13 +560,8 @@ class MePage(base: Context) : BasePage(base) {
         dialogRef = dialog
     }
 
-    /**
-     * 二次确认：询问是否启用/关闭某项。
-     *
-     * 确认后重新弹一次选项弹窗（见 [showUpdateOptionsDialog]），
-     * 这样用户能立刻看到状态文字变成「已启用 / 未启用」，也方便接着调另一项。
-     *
-     * @param enabled 当前状态；决定文案是"是否关闭"还是"是否启用"
+    /** 二次确认启用/关闭某项；确认或取消都回到 [showUpdateOptionsDialog] 刷新状态。
+     * @param enabled 当前状态，决定提示文案是「关闭」还是「启用」
      */
     private fun confirmToggle(
         titleRes: Int,
@@ -608,19 +580,13 @@ class MePage(base: Context) : BasePage(base) {
                     showUpdateOptionsDialog()
                 }
                 .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel)) { _, _ ->
-                    // 取消也回到选项弹窗，别让用户从头再点一次
                     showUpdateOptionsDialog()
                 }
         )
     }
 
-    /**
-     * 启动时按 3 小时间隔检查更新。
-     *
+    /** 按 3 小时间隔自动检查更新；时间戳在发请求前记账，避免网络失败导致每次进页面重复请求被限流。
      * @param force 忽略时间间隔（刚打开开关时用）
-     *
-     * 记账时间点在**发起请求之前**：否则网络失败时时间戳不前进，
-     * 每次进页面都会重新打 GitHub API，反而更容易被限流。
      */
     private fun autoCheckUpdateIfDue(force: Boolean = false) {
         if (!SpUtils.isAutoCheckUpdateEnabled(this)) return
@@ -634,17 +600,13 @@ class MePage(base: Context) : BasePage(base) {
         checkUpdate(showNoUpdateToast = false)
     }
 
-    /**
-     * 查询并提示更新。
-     *
-     * @param showNoUpdateToast 手动检查时给"已是最新"的正反馈；自动检查时静默，
-     *   否则每次启动都可能弹一条没有信息量的 toast。
+    /** 查询并提示更新。
+     * @param showNoUpdateToast 手动检查时提示「已是最新」；自动检查静默。
      */
     private fun checkUpdate(showNoUpdateToast: Boolean) {
         if (updateBusy) return
         updateBusy = true
         val current = UpdateChecker.currentVersionName(this)
-        // 用户显式开启「接受预发布版更新」后，app_Pre-release-* 才会参与比对
         val includePreRelease = SpUtils.isAcceptPreReleaseUpdate(this)
 
         AppExecutors.io.execute {
@@ -698,7 +660,7 @@ class MePage(base: Context) : BasePage(base) {
         )
     }
 
-    /** 下载（从链接池测速选出最快的一条）→ 有安装权限就装，没有就引导授权，回来再装。 */
+    /** 下载（[UpdateChecker.download] 测速选最快链接）→ 有安装权限就装，否则引导授权后由 [onResume] 续装。 */
     private fun downloadAndInstall(update: UpdateChecker.Update) {
         if (updateBusy) return
         updateBusy = true
@@ -742,7 +704,7 @@ class MePage(base: Context) : BasePage(base) {
                 updateBusy = false
                 result.onSuccess { apk ->
                     pendingApk = apk
-                    // 新下载的包要重新走一次授权引导（上一轮用户点过取消不影响这一轮）
+                    // 新下载的包要重新走一次授权引导（上一轮用户取消不影响本轮）。
                     installPromptShown = false
                     continueInstall()
                 }.onFailure { e ->
@@ -756,11 +718,7 @@ class MePage(base: Context) : BasePage(base) {
         }
     }
 
-    /**
-     * 有安装权限就直接拉起安装器；没有就弹窗引导去设置。
-     *
-     * 从设置页返回本页时 [onResume] 会再次调用它，所以用户授权完不必再点一次。
-     */
+    /** 有安装权限则拉起安装器；否则弹窗引导去设置，授权返回后由 [onResume] 再次调用。 */
     private fun continueInstall() {
         val apk = pendingApk ?: return
         if (ApkInstaller.canInstall(this)) {
@@ -784,7 +742,6 @@ class MePage(base: Context) : BasePage(base) {
                     ApkInstaller.openInstallSettings(this)
                 }
                 .setNegativeButton(LanguageUtils.getString(this, R.string.btn_cancel)) { _, _ ->
-                    // 用户明确拒绝：记下来，别在每次 resume 时重弹同一个对话框
                     installPromptShown = true
                 }
         )

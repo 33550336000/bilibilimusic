@@ -9,29 +9,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * B 站音乐区（首页「B 站音乐」数据源）。
- *
- * ## 为什么要"关键词 × 排序"组合翻页
- * B 站搜索接口单个关键词最多只给很少的页，翻到底就没内容了。为了让列表能无限
- * 往下滚，这里把 [KEYWORDS]（8 个）和 [ORDER_BY]（6 种排序）两两组合成
- * [COMBO_COUNT] = 48 个"虚拟频道"，每个频道只取前 [PAGES_PER_COMBO] = 8 页，
- * 于是总共 [MAX_PAGES] = 384 页。翻页编号到虚拟频道编号的换算是：
- *
- * ```
- * comboIndex  = (pageIndex - 1) / PAGES_PER_COMBO
- * pageInCombo = (pageIndex - 1) % PAGES_PER_COMBO + 1
- * kwIndex     = comboIndex % KEYWORDS.size
- * orderIndex  = comboIndex / KEYWORDS.size
- * ```
- *
- * 全部频道翻完后 [nextRefreshStart] 会绕回第 1 页重新拉一遍，靠缓存 TTL
- * （[CACHE_TTL_MS]，24 小时）过滤掉重复内容。
- *
- * ## 缓存
- * 缓存文件是 `Appdata/bilibili/music_zone.json`，格式为
- * `{"nextPage": N, "items": [...]}`。老版本直接存了一个裸 JSONArray，
- * 没有 nextPage 字段——[loadCacheState] 两种格式都认，`nextPage` 按
- * `items.length / PAGE_SIZE + 1` 反推。
+ * B 站音乐区（首页「B 站音乐」数据源），走 [BiliJsonApi.Policies.MUSIC_ZONE]。
+ * 用 [KEYWORDS] × [ORDER_BY] 组合成 [COMBO_COUNT] 个虚拟频道、每频道取 [PAGES_PER_COMBO] 页，
+ * 共 [MAX_PAGES] 页；页码换算见 [BiliMusicZone.fetchPage]，[nextRefreshStart] 负责翻完后绕回。
+ * 缓存位于 `Appdata/bilibili/music_zone.json`，格式 `{"nextPage": N, "items": [...]}`；
+ * [readCacheDocument] 同时兼容裸 JSONArray 格式，[CACHE_TTL_MS] 决定缓存新鲜度。
  */
 object BiliMusicZone {
 
@@ -73,10 +55,7 @@ object BiliMusicZone {
 
     fun loadCachedNextPage(): Int = loadCacheState().second
 
-    /**
-     * 读取缓存，返回 (歌曲列表, 下一页页码)。
-     * 文件不存在或解析失败时返回 (空列表, 1)，调用方据此决定是否重新拉取。
-     */
+    /** 读取缓存返回 (歌曲列表, 下一页页码)；不存在或解析失败返回 (空列表, 1)。 */
     private fun loadCacheState(): Pair<List<MusicBean>, Int> {
         val file = cacheFile()
         if (!file.exists()) return emptyList<MusicBean>() to 1
@@ -89,12 +68,6 @@ object BiliMusicZone {
         }
     }
 
-    /**
-     * 兼容两种历史缓存格式，统一取出 items 数组与下一页页码。
-     *
-     * - 新格式：`{"nextPage": 12, "items": [...]}`，直接读字段
-     * - 老格式：裸数组 `[...]`，没有页码字段，按已缓存条数除以每页大小反推
-     */
     private fun readCacheDocument(text: String): Pair<JSONArray, Int> {
         if (!text.startsWith("{")) {
             val legacy = JSONArray(text)
@@ -162,7 +135,6 @@ object BiliMusicZone {
                 emptyList()
             }
             is BiliJsonApi.Outcome.RateLimited -> {
-                // 限流窗口内直接放弃本页，不再打请求；调用方按空页处理并停止翻页
                 emptyList()
             }
             is BiliJsonApi.Outcome.Failed -> {

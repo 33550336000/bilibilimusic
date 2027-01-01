@@ -15,17 +15,9 @@ import android.os.Handler
 /**
  * 起播链路：本地/缓存/网络三级寻址 + 失败重试 + 熔断。
  *
- * ### 为什么这段必须单独拿出来
- * 这是全项目最绕的一段逻辑，重构前散在 `playResolved` / `playResolvedUrl` /
- * `resolveAndPlay` / `resolveBackupUrls` / `onError` / `giveUpOnCurrentBili` 六处，
- * 共同维护同一个 `errorCount`，而其中三条路径都会把它清零——这正是"单曲无限重试"
- * 这个 bug 反复复发的根本原因：**没有任何一个地方能一眼看到全部清零点**。
- *
- * 现在所有失败路径都收敛到 [onFailure] 一个方法，清零点只有两处且都在
- * [PlaybackSession] 里（`onTrackPrepared` / `resetForNextTrack`），可以被静态审查。
- *
- * ### 线程约定
- * 全部在主线程调用。异步解析由 [BiliUrlResolver.resolve] 负责代际校验。
+ * 全部在主线程调用；异步解析由 [BiliUrlResolver.resolve] 做代际校验。
+ * 所有失败路径统一收敛到 [onFailure]，清零点只有 [PlaybackSession.onTrackPrepared]
+ * 与 [PlaybackSession.resetForNextTrack]（终止性契约见 [onFailure]）。
  */
 class PlaybackResolver(
     private val context: Context,
@@ -37,45 +29,32 @@ class PlaybackResolver(
 ) {
 
     /**
-     * 与宿主的交界。
-     *
-     * 解析器只负责"算出该播哪条地址、失败后该怎么办"，真正操作播放器与队列的
-     * 动作交回宿主——因为它需要 `MediaPlayerHolder` 和 `PlayQueue`，而那两个
-     * 同样依赖服务生命周期，硬塞进来会变成互相引用。
+     * 与宿主的交界：本类只负责寻址与失败推进，操作播放器与队列的动作交回宿主。
+     * [isAlive] 与 [isCallbackValid] 是异步回调的两道独立闸，见 [isCallbackValid]。
      */
     interface Source {
-        /** 用这条地址起播。返回 false 表示准备阶段就失败了（已内部处理）。 */
+        /** 用这条地址起播；false 表示准备阶段失败且已内部处理。 */
         fun prepare(path: String, headers: Map<String, String>): Boolean
 
-        /** 记录一次"放弃了这一首"。换下一首由宿主内部完成。 */
+        /** 记录放弃本首；换下一首由宿主完成。 */
         fun giveUp(bvid: String?)
 
-        /** 当前是否还有用户发起的播放意图；没有就不该自动挑歌。 */
+        /** 当前是否还有用户发起的播放意图；没有就不自动挑歌。 */
         fun userWantsPlayback(): Boolean
 
         /**
-         * 宿主是否仍然存活（服务未销毁）。
+         * 宿主是否仍存活（服务未销毁）。
          *
-         * ### 为什么除了代际号还要这一道
-         * 代际号只能识别"解析途中换了一首歌"，识别不了"服务已经销毁"。而
-         * `stopPlay() → stopSelf() → onDestroy` 这条路径上**没有任何代码递增代际号**，
-         * 于是 onDestroy 之后迟到的解析结果会顺利通过 `isCurrent` 校验，一路走到
-         * `MediaPlayerHolder.prepare()` 并重建播放器——用户已经停掉的歌重新响起来，
-         * 且此时通知栏、媒体会话、UI 全部已释放，**没有任何入口能停下来**。
-         *
-         * 所以所有异步回调落地时都必须**同时**校验这条。它与
-         * `MediaPlayerHolder.destroyed` 是两道独立的闸：这里拦住绝大多数路径，
-         * 万一以后新增了绕过 resolver 的异步起播，holder 那一道仍然兜得住。
+         * 代际号只识别"解析途中换歌"，识别不了 `stopPlay() → stopSelf() → onDestroy`
+         * 这条不递增代际号的路径；迟到的回调会借 [PlaybackSession.isCurrent] 通过并重建播放器。
+         * 因此所有异步回调落地时必须同时校验本方法，与 `MediaPlayerHolder.destroyed` 构成两道独立闸。
          */
         fun isAlive(): Boolean
     }
 
     /**
-     * 异步回调落地前的统一门。
-     *
-     * 必须**同时**满足两个条件才允许继续：代际号仍然是当前代，**且**宿主还活着。
-     * 集中成一个方法而不是每处手写两行判断，是为了让"新增异步回调忘了校验"这件事
-     * 在评审时一眼能看出来——本类的所有 `mainHandler.post` 里出现的都是它。
+     * 异步回调落地前的统一门：宿主存活 **且** 代际号仍是当前代。
+     * 本类所有 `mainHandler.post` 回调都必须走这里，不得手写单项校验。
      */
     private fun isCallbackValid(gen: Int): Boolean = source.isAlive() && session.isCurrent(gen)
 
@@ -111,10 +90,8 @@ class PlaybackResolver(
         }
 
     /**
-     * 解析出一首曲目可用的播放地址并起播。
-     *
-     * 三级优先：本地下载 → 缓存 → 网络地址（B 站需异步换签名地址）。
-     * 缓存探测是纯内存查表（[CacheManager.findAudioFile] 走索引），不需要异步化。
+     * 三级优先寻址：本地下载 → [CacheManager.findAudioFile] 索引查缓存 → 网络地址。
+     * B 站地址需异步解析签名；缓存探测是纯内存查表，不异步化。
      */
     fun resolveAndPlay(bean: MusicBean, gen: Int, autoCache: Boolean) {
         val localPath = bean.localPath
@@ -137,10 +114,10 @@ class PlaybackResolver(
             session.currentBean = bean
             urls.bind(biliKey)
 
-            // B 站音频地址带签名与时效，落盘后很快就会失效。歌单详情页的条目是从
-            // Playlist.txt 读出来的，里面的 musicUrl 往往是几天前存的；直接拿它播会
-            // 先失败一次，再靠 onError 重试才拿到新地址——这段时间进度条只能停在 0 秒。
-            // 所以这里只信任"本次进程里解析过"的地址。
+            // 只信任本次进程解析过的地址；落盘的 musicUrl 带签名与时效，过期会先失败一次。
+
+
+
             val probe = bean.musicUrl.takeIf {
                 it.isNotEmpty() && urls.containsUrl(biliKey, it)
             }
@@ -174,16 +151,8 @@ class PlaybackResolver(
     }
 
     /**
-     * 首次解析：拿到地址就起播，解析为空就记一次失败。
-     *
-     * ### 这里刻意**不**等探针（关键设计）
-     * 起播仍然直接使用 `list.first()`，和没有探针时完全一样——用户在这一刻就开始等出声，
-     * 不会因为探针多付任何延迟。
-     *
-     * 探针在**起播之后**并行跑（[probeInBackground]），结果只用于"失败后重试时优先试
-     * 已验证可用的地址"。所以：
-     * - 正常歌曲：探针结果根本用不上，行为与改动前字节级一致；
-     * - 问题歌曲：第一条撞失败时，重试取到的是探针确认过能用的，不再一条条撞。
+     * 首次解析：拿到地址立即起播，不等探针，避免增加出声延迟；
+     * 探针在起播后并行运行（[probeInBackground]），结果只用于失败重试时优先选已验证地址。
      */
     private fun resolveBiliAndPlay(bean: MusicBean, bvid: String, gen: Int) {
         val preferred = audioQuality().id
@@ -203,25 +172,23 @@ class PlaybackResolver(
     }
 
     /**
-     * 后台并行探针：确认真实可用的地址，交给 [BiliUrlResolver.prioritizeVerified] 提前。
-     *
-     * 只在 io 线程跑、只有网络 IO，不碰任何会话状态；落地前用代际号 + 存活校验，
-     * 与其它异步回调遵守同一套约定。
+     * 后台探针：验证可用地址并交给 [BiliUrlResolver.prioritizeVerified] 在游标之后提前。
+     * 只在 io 执行、不碰会话状态；落地前经 [isCallbackValid] 校验。
      */
     private fun probeInBackground(bvid: String, list: List<String>, gen: Int) {
         if (list.size <= 1) return
-        // **必须另起一个线程**，不能交给 [AppExecutors.io]：
-        // probeAvailable 内部会向同一个共享池再提交探针任务并阻塞等待它们。
-        // 一旦父任务与子任务都被共享池的兜底单线程池接管（池饱和时的降级路径），
-        // 父任务就会等一批永远排不到的自己提交的任务，直到总时限才解开——
-        // 白白占住线程还拖慢其它任务。探针本身有总时限、线程是一次性的，独立线程最干净。
+        // 必须独立起线程，不能进 [AppExecutors.io]：probeAvailable 会向同一池提交任务并阻塞等待，
+        // 池饱和降级为单线程时会自死锁直到总时限。
+
+
+
         val worker = Thread {
             val available = runCatching { BiliAudioProbe.probeAvailable(list) }.getOrDefault(emptyList())
             if (available.isEmpty()) return@Thread
             mainHandler.post {
                 if (!isCallbackValid(gen)) return@post
-                // 游标语义不变：只在"还没试过的部分"里把已验证的提前，
-                // 见该方法关于"为什么必须保留游标"的注释。
+                // 只在未试过的部分里提前已验证地址，保留游标语义（见 [BiliUrlResolver.prioritizeVerified]）。
+
                 urls.prioritizeVerified(bvid, available)
             }
         }
@@ -230,7 +197,7 @@ class PlaybackResolver(
         worker.start()
     }
 
-    /** 已经在播的情况下补充备选地址（不改变首播地址）。 */
+    /** 已在播时补充备选地址，不改变首播地址。 */
     fun resolveBackup(bean: MusicBean, bvid: String) {
         val gen = session.generation
         AppExecutors.io.execute {
@@ -243,7 +210,7 @@ class PlaybackResolver(
         }
     }
 
-    /** 后台补缓存：按当前音质重取一次地址再交给缓存管理器。 */
+    /** 后台补缓存：按当前音质重取地址后交给缓存管理器。 */
     fun autoCache(bean: MusicBean, playingPath: String, gen: Int) {
         val bvid = bean.biliKey
         if (!bean.isBilibili || bvid == null) {
@@ -270,16 +237,16 @@ class PlaybackResolver(
     fun reloadWithNewQuality(bean: MusicBean, resumePosition: Int, wasPlaying: Boolean) {
         val bvid = bean.biliKey ?: return
         val quality = audioQuality()
-        // 代际号在发起时同步取，不能等磁盘任务回来再取：否则清理期间用户切了歌，
-        // 这里会把"上一首"的代际当成当前代。
+        // 代际号必须在发起时同步取，避免磁盘清理期间用户切歌后取到上一首的代际。
+
         val gen = session.generation
-        // 清缓存是磁盘活（读 quality_index.json + delete + 重写索引），而本方法是
-        // "切音质"这一下在主线程被调用的。清理结果只用来决定要不要重新解析地址，
-        // 不要求强一致，所以整体异步；回调在主线程，后续动作沿用原来的顺序。
+        /** 清缓存是磁盘活，整体异步；回调回主线程，清理结果只决定是否重新解析地址。 */
+
+
         cacheManager.removeOutdatedBiliCache(bean, quality.id) { needReResolve ->
             if (!needReResolve) return@removeOutdatedBiliCache
             if (!isCallbackValid(gen)) return@removeOutdatedBiliCache
-            // 只在真正需要重解析时才清本地路径：否则保留缓存的 localPath 直接返回。
+            // 只在确实需要重解析时清 localPath，否则保留缓存路径直接返回。
             bean.localPath = null
             AppExecutors.io.execute {
                 val list = audioUrls(bean, quality.id)
@@ -322,15 +289,10 @@ class PlaybackResolver(
     /**
      * 失败后的统一推进：备选地址 → 重解析 → 放弃本首 → 熔断停播。
      *
-     * **所有失败路径都必须走这里**。重构前 `onError` 与 `prepare` 的 catch 各有一份
-     * 重试逻辑，各自清零计数，于是"单曲无限重试"永远修不干净。
-     *
-     * 终止性由三个出口保证：
-     * 1. [BILI_FAIL_LIMIT]：同一 bvid 重解析到上限就放弃。这条能成立的前提是
-     *    失败后重解析**不清零** [BiliUrlResolver.failCount]，因此这里必须用
-     *    [BiliUrlResolver.applyResolvedAfterFailure] 而不是 `applyResolved`；
-     *    用后者会让门槛永远达不到，单首曲目可以无限重试并持续打 B 站接口。
-     * 2. [LOCAL_RETRY_LIMIT]：非 B 站源重试到上限就放弃；
+     * **所有失败路径都必须走这里**。终止性由三个出口保证：
+     * 1. [BILI_FAIL_LIMIT]：重解析失败不清零 [BiliUrlResolver.failCount]，
+     *    因此这里必须用 [BiliUrlResolver.applyResolvedAfterFailure] 而非 `applyResolved`；
+     * 2. [LOCAL_RETRY_LIMIT]：非 B 站源重试上限；
      * 3. [Source.giveUp] 内部的连续失败计数与"全部已试"判定，最终 `stopPlay()`。
      */
     fun onFailure(reason: String) {
@@ -341,7 +303,7 @@ class PlaybackResolver(
         val bvid = urls.currentBvid
         val bean = session.currentBean
 
-        // 1) 同一 bvid 还有备选地址
+
         if (bvid != null && bean != null) {
             urls.advanceRetry(bvid)
             val nextUrl = urls.nextUrl(bvid)
@@ -352,7 +314,7 @@ class PlaybackResolver(
                 return
             }
 
-            // 2) 备选耗尽，还没到本首的熔断阈值：重解析一次
+
             if (!urls.noteFailure(BILI_FAIL_LIMIT)) {
                 AppLog.d(TAG, "备选耗尽，重新解析($reason)")
                 val preferred = audioQuality().id
@@ -363,10 +325,10 @@ class PlaybackResolver(
                     onResult = { list ->
                         val fresh = list.first()
                         bean.musicUrl = fresh
-                        // 必须用 applyResolvedAfterFailure：这条路是"失败后重解析"，
-                        // 用 applyResolved 会把刚累加的 failCount 清零、把重试下标归零，
-                        // 于是 noteFailure 的门槛永远达不到 —— 单首无限重试，
-                        // 每轮还打一次 B 站接口。见该方法的 KDoc。
+                        // 失败后重解析必须用 applyResolvedAfterFailure，保住 failCount 以守住 [BILI_FAIL_LIMIT]。
+
+
+
                         urls.applyResolvedAfterFailure(bvid, list, preferred)
                         if (!source.prepare(fresh, headers(fresh))) onFailure("重解析地址失败")
                     },
@@ -378,7 +340,7 @@ class PlaybackResolver(
             return
         }
 
-        // 3) 非 B 站源：同一首最多重试 LOCAL_RETRY_LIMIT 次
+
         if (session.errorCount < LOCAL_RETRY_LIMIT && bean != null) {
             session.noteError()
             AppLog.d(TAG, "重试当前曲目($reason) 第 ${session.errorCount} 次")
@@ -389,15 +351,13 @@ class PlaybackResolver(
     }
 
     /**
-     * 重试同一首曲目。
-     *
-     * **不经过 `resetForNextTrack`**：那条路径会清 `errorCount`，清了就等于把
-     * 无限重试装回去。这里只递增代际号并重新寻址。
+     * 重试同一首曲目：递增代际号并重新寻址，不走 `resetForNextTrack`，
+     * 避免清掉 `errorCount` 导致无限重试；状态落成由 [PlaybackSession.resetForNewTrack] 负责。
      */
     private fun retry(bean: MusicBean) {
         val gen = session.nextGeneration()
-        // 重试同一首也走 resetForNewTrack：状态落成 PLAYING（isPlaying=true / isPaused=false /
-        // isUserPaused=false）。对外静态状态已是派生 getter，不再需要宿主同步。
+
+
         session.resetForNewTrack(bean, bean.musicName)
         resolveAndPlay(bean, gen, autoCache = false)
     }

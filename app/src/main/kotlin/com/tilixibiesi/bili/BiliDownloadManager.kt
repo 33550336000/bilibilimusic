@@ -38,13 +38,10 @@ object BiliDownloadManager {
     private const val TAG = "BiliDownloadManager"
     private val handler = Handler(Looper.getMainLooper())
 
-    /**
-     * 连点下载按钮会同时起多路下载，每路各弹一个不可取消的对话框。
-     * 串行化到 1 路，既降低被风控的概率，也让进度与 toast 不会互相打架。
-     */
+    /** 串行化下载：避免连点产生多路不可取消对话框、进度/toast 互相打架，并降低风控概率。 */
     private val downloadPermits = java.util.concurrent.Semaphore(1)
 
-    /** 超过这个年龄的临时文件视为上次异常退出的残留，启动新一轮下载时清掉。 */
+    /** 超过这个年龄的 `.tmp_` 临时文件视为异常退出残留，新一轮下载开始时清掉。 */
     private const val STALE_TMP_MS = 24 * 60 * 60 * 1000L
 
     private fun cleanupStaleTempFiles(dir: File) {
@@ -58,9 +55,8 @@ object BiliDownloadManager {
     }
 
     /**
-     * 目标文件名去重：同名文件已存在时追加 ` (2)`、` (3)`…
-     *
-     * 旧实现直接 `renameTo(target)`，同一标题下载两次会**静默覆盖**前一份。
+     * 目标文件名去重：同名文件已存在时追加 ` (2)`、` (3)`…，防止覆盖已有文件。
+     * 混流失败兜底视频也经本方法处理。
      */
     private fun uniqueTarget(dir: File, safeName: String): File {
         val base = safeName.substringBeforeLast('.', safeName)
@@ -168,7 +164,6 @@ object BiliDownloadManager {
                         success = true
                         message = LanguageUtils.getString(context, R.string.download_complete_name, target.name)
                     } else {
-                        // 混流失败时保留视频流，但用去重后的名字，避免覆盖已有文件
                         val fallback = uniqueTarget(dir, target.name)
                         vTemp.renameTo(fallback)
                         success = false
@@ -203,7 +198,6 @@ object BiliDownloadManager {
                     Toast.makeText(context, LanguageUtils.getString(context, R.string.download_failed_msg, e.message), Toast.LENGTH_SHORT).show()
                 }
             } finally {
-                // 无论成功、失败还是异常，都不留临时文件
                 bestEffort { vTemp?.delete() }
                 bestEffort { aTemp?.delete() }
                 downloadPermits.release()
@@ -241,9 +235,8 @@ object BiliDownloadManager {
                 val safeName = sanitize(title) + "_" + desc + ".mp3"
                 val target = uniqueTarget(dir, safeName)
 
-                // 音频也必须先写临时文件再改名：直接写最终名时，进程被杀会留下
-                // "文件名合法、内容是截断的" mp3，而 CacheManager 只看扩展名，
-                // 会把它当成已缓存完成，于是这首歌永远坏且不会重下。
+                // 必须先写临时文件再改名：直接写最终名时进程被杀会留下截断的 mp3，
+                // 而 CacheManager 只看扩展名，会当成已缓存完成而永不重下。
                 tmp = File(dir, ".tmp_audio_" + System.currentTimeMillis())
                 val ok = downloadFileWithProgress(context, audioUrl, tmp, progressBar, 0, 100, notifyId, notifyTitle, notifyName)
                 if (!ok) {
@@ -285,7 +278,6 @@ object BiliDownloadManager {
         }
     }
 
-    /** 目标文件为空是最难排查的失败，单独留一条日志。 */
     private fun telemetryEmptyFile(context: Context) {
         AppLog.d(TAG, "下载结果为空文件，已丢弃")
         handler.post {
@@ -388,8 +380,8 @@ object BiliDownloadManager {
                     }
                 }
             }
-            // 连接被中途掐断时 read 会返回 -1，旧的实现会把这当成成功，
-            // 产出"文件名合法但内容截断"的文件，之后被 CacheManager 当成已缓存。
+            // read 返回 -1 不等于完整：长度不符即视为下载失败并删除临时文件，
+            // 避免产出被 CacheManager 误判为已缓存的截断文件。
             if (total > 0 && dest.length() != total) {
                 AppLog.d(TAG, "下载长度不符: 期望 $total 实际 ${dest.length()}")
                 dest.delete()
@@ -448,8 +440,7 @@ object BiliDownloadManager {
 
             val buffer = ByteArray(256 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
-            // 没有任何样本被写入时，混流产物是 0 字节的"合法 mp4"，
-            // 旧实现照样返回 true 并删掉两个源文件，等于把用户的东西弄丢了。
+            // 没有任何样本写入时返回 false，避免产出 0 字节 mp4 并删掉源文件。
             var writtenSamples = 0
 
             fun readVideoSample(): Boolean {

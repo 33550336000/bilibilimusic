@@ -6,53 +6,32 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 全部应用设置项的**单一描述表**。
- *
- * 同一项设置过去要在三处各写一遍：`SpUtils` 的读写方法、`SettingsStore` 的导入导出映射、
- * `DebugBridge` 的 `pref` 命令映射与校验。三处各漏一行就会出现"设置能改但不导出"或
- * "导出能读但 debug 改不了"的静默不一致。这里把 key、类型、默认值、导出 key、debug key
- * 与校验规则集中到一张表，`SpUtils` / `SettingsStore` / `DebugBridge` 只做薄适配。
- *
- * 约定：
- * - [Entry.key] 是 **AppConfig.json 的存储 key**，历史遗留，不可改；
- * - [Entry.exportKey] 是 `Settings.json` 的导出 key，部分项与存储 key 不同（如
- *   `bottom_nav_enabled` ↔ `bottom_nav`），同样不可改；
- * - [Entry.debug] 的 key 是 `DebugBridge` `pref` 命令使用的名字，多数与导出 key 一致，
- *   但 `danmaku_enabled` 使用存储 key 而不是导出 key `danmaku`（历史行为，必须保留）；
- * - `language` 由 [LanguageUtils] 存在 `AppLanguage.json`，不在这张存储表里，
- *   只在导出/导入时单独处理（见 [LANGUAGE_EXPORT_KEY]）。
- *
- * 本文件刻意不引用 `android.content.Context` / `android.os.Build`：平台相关默认值
- * 用 [defaultValueFor] 这种把 `sdkInt` 作为参数的纯函数表达，方便纯 JVM 单测。
+ * 全部应用设置项的单一描述表：[SpUtils]、`SettingsStore`、`DebugBridge` 只做薄适配。
+ * [Entry.key]（`AppConfig.json`）、[Entry.exportKey]（`Settings.json`）与 [DebugSpec.key] 均为既有契约，不可改；
+ * `danmaku_enabled` 在 debug 桥用存储 key 而非导出 key `danmaku`。
+ * `language` 由 [LanguageUtils] 存在 `AppLanguage.json`，仅在导出/导入时单独处理（[LANGUAGE_EXPORT_KEY]）。
+ * 不引用 Android 类，平台相关默认值通过 [defaultValueFor] 以 `sdkInt` 入参表达，便于纯 JVM 单测。
  */
 object SettingsSchema {
 
-    /** 存储值类型；同时也是导出 JSON 的编码依据。 */
+    /** 存储值类型，同时决定导出 JSON 的编码方式。 */
     enum class ValueType { BOOL, INT, LONG, FLOAT, STRING, STRING_SET }
 
     /** `DebugBridge` `pref set` 的校验方式。 */
     enum class DebugKind {
         /** 布尔：1/true/on/yes 与 0/false/off/no。 */
         BOOL,
-        /** 整数，且必须在 [DebugSpec.range] 内。 */
+        /** 整数，范围见 [DebugSpec.range]。 */
         INT_RANGE,
-        /** 整数，且必须在 [DebugSpec.allowed] 内。 */
+        /** 整数，取值见 [DebugSpec.allowed]。 */
         INT_ALLOWED,
-        /** 必须能被 `android.graphics.Color.parseColor` 解析。 */
+        /** 可由 `android.graphics.Color.parseColor` 解析的颜色串。 */
         COLOR,
-        /** 空串允许；非空时必须可解析为颜色（`dialog_font_color`）。 */
+        /** 空串允许，非空时须为可解析颜色（`dialog_font_color`）。 */
         OPTIONAL_COLOR
     }
 
-    /**
-     * debug 桥里一项设置的 key 与校验规则。
-     *
-     * [range] 只在 [DebugKind.INT_RANGE] 时有意义，[allowed] 只在 [DebugKind.INT_ALLOWED]
-     * 时有意义（目前仅 `bili_audio_quality` 使用，报错文案沿用旧实现）。
-     * [allowedErrorPrefix] 非空时，不在 [allowed] 内的整数报错为
-     * `"<prefix><parsed>"`（旧实现 `bili_audio_quality` 的 "unknown bili audio quality: $id"）。
-     * 非整数项用不到 [range] 时保持默认空区间 `0..-1`。
-     */
+    /** debug 桥里一项设置的 key 与校验规则；[range] 对应 [DebugKind.INT_RANGE]，[allowed] 对应 [DebugKind.INT_ALLOWED]。 */
     data class DebugSpec(
         val key: String,
         val kind: DebugKind,
@@ -61,15 +40,7 @@ object SettingsSchema {
         val allowedErrorPrefix: String? = null
     )
 
-    /**
-     * 一项设置。
-     *
-     * @property key 存储 key（AppConfig.json 里的键名，不可改）
-     * @property type 存储类型
-     * @property defaultValue 普通默认值；平台相关的两项（液态玻璃开关/卡片）见 [defaultValueFor]
-     * @property exportKey 导出 JSON 的 key；null 表示不参与导出
-     * @property debug debug 桥里的 key 与校验规则；null 表示 debug 桥不暴露
-     */
+    /** 一项设置：[key] 为 AppConfig.json 存储键，[exportKey] 为导出键（null 不导出），[debug] 为 debug 桥映射（null 不暴露）。 */
     data class Entry(
         val key: String,
         val type: ValueType,
@@ -78,10 +49,9 @@ object SettingsSchema {
         val debug: DebugSpec? = null
     )
 
-    /** `state` 命令 `prefs` 段的一个字段：输出名 + 取值的表项。 */
+    /** `state` 命令 `prefs` 段的一个字段：输出名 + 表项。 */
     data class StatePref(val jsonKey: String, val entry: Entry)
 
-    // ---- 默认值 / 范围常量（对外常量仍由 SpUtils 暴露，这里是单一真值源） ----
     const val DEFAULT_FONT_COLOR = "#1A1B21"
     const val DEFAULT_DIALOG_BG_COLOR = "#FFFFFF"
     const val DEFAULT_DIALOG_FONT_COLOR = ""
@@ -104,22 +74,19 @@ object SettingsSchema {
     const val APP_ORIENTATION_FOLLOW_SYSTEM = 0
     const val APP_ORIENTATION_LANDSCAPE = 1
     const val APP_ORIENTATION_PORTRAIT = 2
-    const val DEFAULT_PLAY_MODE = 1 // SpUtils.PlayMode.SINGLE_LOOP.ordinal
+    const val DEFAULT_PLAY_MODE = 1
     const val PLAY_MODE_MIN = 0
     const val PLAY_MODE_MAX = 2
     const val DEFAULT_SEARCH_BUTTON_POSITION = -1f
     const val DEFAULT_BILI_AUDIO_QUALITY = 0
 
-    /** 液态玻璃的默认开启门槛：Android 12（API 31）起才有可用的 RenderEffect 能力。 */
+    /** 液态玻璃默认开启门槛：API 31 起具备可用的 RenderEffect 能力。 */
     const val LIQUID_GLASS_MIN_SDK = 31
 
-    /**
-     * `bili_audio_quality` 的合法 id：0（未设置/跟随默认）或
-     * [com.tilixibiesi.bili.BiliAudioQuality] 中的档位。
-     */
+    /** `bili_audio_quality` 合法 id：0（跟随默认）或 [com.tilixibiesi.bili.BiliAudioQuality] 的档位。 */
     val BILI_AUDIO_QUALITY_IDS: Set<Int> = BiliAudioQuality.entries.map { it.id }.toSet()
 
-    // ---- 存储 key 常量（历史遗留，不可改） ----
+    /** 存储 key 常量（既有契约，不可改）。 */
     const val KEY_CURRENT_MUSIC_NAME = "current_music_name"
     const val KEY_IS_PLAYING = "is_playing"
     const val KEY_PLAY_MODE = "play_mode"
@@ -159,7 +126,6 @@ object SettingsSchema {
     /** 导出/导入里 `language` 的字段名；实际存储由 [LanguageUtils] 负责。 */
     const val LANGUAGE_EXPORT_KEY = "language"
 
-    // ---- 表项 ----
 
     val CURRENT_MUSIC_NAME = Entry(
         key = KEY_CURRENT_MUSIC_NAME,
@@ -298,7 +264,7 @@ object SettingsSchema {
         )
     )
 
-    /** 旧版 Cookie 存储位；只由 SpUtils 的 legacy 兼容方法读写，不导出、不走 debug 桥。 */
+    /** 遗留 Cookie 存储位；仅由 SpUtils legacy 兼容方法读写，不导出、不走 debug 桥。 */
     val BILI_COOKIE = Entry(
         key = KEY_BILI_COOKIE,
         type = ValueType.STRING,
@@ -321,12 +287,7 @@ object SettingsSchema {
         debug = DebugSpec(key = "bottom_nav", kind = DebugKind.BOOL)
     )
 
-    /**
-     * 未存储时默认按平台决定（API 31+ 开启），见 [defaultValueFor]。
-     *
-     * [Entry.defaultValue] 里的 false 只是"已存储但值类型意外损坏"时的回退，与旧实现
-     * `getBoolean(key, false)` 的 fallback 一致。
-     */
+    /** 未存储时按 [defaultValueFor] 依平台决定（API 31+ 开启）；[Entry.defaultValue] 仅作已损坏值的回退。 */
     val LIQUID_GLASS_ENABLED = Entry(
         key = KEY_LIQUID_GLASS_ENABLED,
         type = ValueType.BOOL,
@@ -335,9 +296,7 @@ object SettingsSchema {
         debug = DebugSpec(key = "liquid_glass", kind = DebugKind.BOOL)
     )
 
-    /**
-     * 未存储时回落到 [LIQUID_GLASS_ENABLED] 的当前值，见 [defaultValueFor]。
-     */
+    /** 未存储时回落到 [LIQUID_GLASS_ENABLED] 的当前值，见 [defaultValueFor]。 */
     val LIQUID_GLASS_CARDS_ENABLED = Entry(
         key = KEY_LIQUID_GLASS_CARDS_ENABLED,
         type = ValueType.BOOL,
@@ -409,7 +368,7 @@ object SettingsSchema {
         type = ValueType.BOOL,
         defaultValue = true,
         exportKey = "danmaku",
-        // 注意 debug 桥用的是存储 key（历史行为），不是导出 key "danmaku"
+        /** debug 桥用存储 key `danmaku_enabled`，不是导出 key `danmaku`（见文件头约定）。 */
         debug = DebugSpec(key = "danmaku_enabled", kind = DebugKind.BOOL)
     )
 
@@ -439,7 +398,7 @@ object SettingsSchema {
         key = KEY_APP_ORIENTATION,
         type = ValueType.INT,
         defaultValue = APP_ORIENTATION_FOLLOW_SYSTEM,
-        // 注意：app_orientation 不参与导出/导入，只在 debug 桥暴露
+        /** 不参与导出/导入，仅在 debug 桥暴露。 */
         debug = DebugSpec(
             key = "app_orientation",
             kind = DebugKind.INT_RANGE,
@@ -454,13 +413,7 @@ object SettingsSchema {
         exportKey = "collapsed_sections"
     )
 
-    /**
-     * 全部存储项，共 35 项。
-     *
-     * 导出项（填了 `exportKey` 的）在上述列表中的先后顺序即旧 `SettingsStore.saveToFile`
-     * 的字段顺序（`language` 在 [saveToFile][SettingsStore.saveToFile] 里紧跟
-     * `show_today_duration` 单独写入），这样导出 JSON 的字段顺序与旧实现保持一致。
-     */
+    /** 全部 35 项存储项；导出项（填了 [Entry.exportKey]）的先后顺序即 `Settings.json` 的字段顺序。 */
     val entries: List<Entry> = listOf(
         CURRENT_MUSIC_NAME,
         IS_PLAYING,
@@ -501,7 +454,7 @@ object SettingsSchema {
 
     private val byKey: Map<String, Entry> = entries.associateBy { it.key }
 
-    /** 参与 `Settings.json` 导出的 29 项（`language` 不在其中，见 [LANGUAGE_EXPORT_KEY]）。 */
+    /** 参与 `Settings.json` 导出的 29 项（`language` 见 [LANGUAGE_EXPORT_KEY]）。 */
     val exportEntries: List<Entry> = entries.filter { it.exportKey != null }
 
     /** `DebugBridge` `pref` 命令可读写的 25 项。 */
@@ -510,11 +463,7 @@ object SettingsSchema {
     private val byDebugKey: Map<String, Entry> =
         debugEntries.associateBy { requireNotNull(it.debug).key }
 
-    /**
-     * `state` 命令 `prefs` 段的 18 个字段，顺序与旧 `buildState` 一致。
-     *
-     * 注意 `search_button_x/y` 的输出名与存储 key `search_btn_x/y` 不同。
-     */
+    /** `state` 命令 `prefs` 段的 18 个字段；注意 `search_button_x/y` 的输出名与存储键 `search_btn_x/y` 不同。 */
     val statePrefs: List<StatePref> = listOf(
         StatePref("font_size", FONT_SIZE),
         StatePref("font_color", FONT_COLOR),
@@ -541,19 +490,16 @@ object SettingsSchema {
 
     fun entryOrNull(key: String): Entry? = byKey[key]
 
-    /** 按 debug 桥的 key 查表项；未知 key 返回 null（旧 `readPref` 返回 null 触发 unknown pref）。 */
+    /** 按 debug 桥 key 查表项；未知 key 返回 null。 */
     fun debugEntry(debugKey: String): Entry? = byDebugKey[debugKey]
 
-    /** 液态玻璃开关的平台默认值：API 31+ 默认开启。 */
+    /** 液态玻璃开关的平台默认值：API 31+ 开启。 */
     fun liquidGlassDefault(sdkInt: Int): Boolean = sdkInt >= LIQUID_GLASS_MIN_SDK
 
     /**
-     * 计算未存储时的有效默认值（纯函数，便于 JVM 单测）。
-     *
-     * - `liquid_glass_enabled`：按 [sdkInt] 决定（[liquidGlassDefault]）；
-     * - `liquid_glass_cards_enabled`：回落到 [liquidGlassEnabled] 的结果（调用方传入
-     *   `getLiquidGlassEnabled(context)`；只有读卡片开关且未存储时才会求值）；
-     * - 其余项：直接返回 [Entry.defaultValue]。
+     * 计算未存储时的有效默认值（纯函数，便于 JVM 单测）：
+     * `liquid_glass_enabled` 按 [sdkInt]（[liquidGlassDefault]），`liquid_glass_cards_enabled`
+     * 回落到 [liquidGlassEnabled] 的当前值，其余返回 [Entry.defaultValue]。
      */
     fun defaultValueFor(
         entry: Entry,
@@ -565,13 +511,7 @@ object SettingsSchema {
         else -> entry.defaultValue
     }
 
-    /**
-     * 把一项设置的值编码成可直接 `JSONObject.put` 的导出值。
-     *
-     * - `FLOAT` 编码为 `Double`（旧实现 `search_btn_x/y` 用 `toDouble()` 写入）；
-     * - `STRING_SET` 编码为 `JSONArray`（旧实现 `putStringSet` 逐个 `put`，空串不特殊处理）；
-     * - 其余类型原样写入。
-     */
+    /** 导出值编码：`FLOAT` 转 `Double`，`STRING_SET` 转 `JSONArray`，其余原样（null 转 `JSONObject.NULL`）。 */
     fun encodeExportValue(entry: Entry, value: Any?): Any? = when (entry.type) {
         ValueType.BOOL, ValueType.INT, ValueType.LONG, ValueType.STRING -> value ?: JSONObject.NULL
         ValueType.FLOAT -> (value as? Number)?.toDouble() ?: JSONObject.NULL
@@ -581,13 +521,8 @@ object SettingsSchema {
     }
 
     /**
-     * 从导出 JSON 读回一项设置的值。
-     *
-     * 对应旧 `applyJson` 的行为：
-     * - `STRING_SET` 解析失败（字段不是数组等）返回 null，调用方应跳过该项；
-     * - 其它类型字段类型不符时抛异常，由 `applyJson` 的 try/catch 整体返回 false；
-     * - `FLOAT` 用 `getDouble(...).toFloat()` 读回（与 `search_btn_x/y` 一致）；
-     * - `STRING_SET` 逐项 `optString` 且跳过空串。
+     * 从导出 JSON 读回一项设置：类型不符抛异常由调用方处理；`STRING_SET` 解析失败返回 null，
+     * `FLOAT` 以 `getDouble().toFloat()` 读回，[decodeStringSet] 逐项 `optString` 且跳过空串。
      */
     fun decodeExportValue(entry: Entry, json: JSONObject): Any? {
         val key = entry.exportKey ?: error("setting not exported: ${entry.key}")
@@ -601,7 +536,7 @@ object SettingsSchema {
         }
     }
 
-    /** 旧 `SettingsStore.getStringSet` 的解析逻辑：非数组/坏数据返回 null，空串跳过。 */
+    /** `STRING_SET` 的导出解析：非数组/坏数据返回 null，跳过空串。 */
     private fun decodeStringSet(json: JSONObject, key: String): Set<String>? = runCatching {
         val arr = json.getJSONArray(key)
         buildSet {
@@ -612,12 +547,7 @@ object SettingsSchema {
         }
     }.getOrNull()
 
-    /**
-     * `state` 命令 `prefs` 字段的输出编码：
-     * - `STRING_SET`（`collapsed_sections`）输出 `JSONArray`；
-     * - 可空字符串（`current_music_name`）为 null 时输出 `JSONObject.NULL`；
-     * - 其它保持原类型（`search_button_x/y` 为 `Float`，[JSONObject] 可直接接受）。
-     */
+    /** `state` 命令 `prefs` 的输出编码：`STRING_SET` 输出 `JSONArray`，null 输出 `JSONObject.NULL`。 */
     fun encodeStateValue(entry: Entry, value: Any?): Any? = when (entry.type) {
         ValueType.STRING_SET -> JSONArray().apply {
             (value as? Iterable<*>)?.forEach { put(it?.toString() ?: "") }

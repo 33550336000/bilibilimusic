@@ -12,14 +12,9 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * [JsonExt] 的读取工具测试。
- *
- * ### 为什么值得测
- * 数据文件是用户可见、可手改的 txt/json，解析侧必须对"缺字段、显式 null、空串、
- * 非对象元素"有确定行为；而测试用的 JSON-java 与设备上的 Android `org.json` 在这些
- * 边界上**行为并不一致**（`optString(key, "")` 对显式 `null` 一个返回默认值、一个
- * 返回字符串 `"null"`）。[JsonExt] 显式判断 `JSONObject.NULL`，把两边的口径统一，
- * 这里把这些口径钉死，防止以后换实现时悄悄漂移。
+ * [JsonExt] 的读取口径：显式 `JSONObject.NULL` 与缺失统一按缺失处理，
+ * 屏蔽 JSON-java 与 Android `org.json` 的 `optString` 差异；
+ * `objects()` 跳过非对象，`requireObjects()` 惰性抛异常供调用方留 .bad 备份。
  */
 class JsonExtTest {
 
@@ -29,7 +24,7 @@ class JsonExtTest {
             block()
             fail(message)
         } catch (_: JSONException) {
-            // 预期异常
+
         }
     }
 
@@ -42,8 +37,7 @@ class JsonExtTest {
 
     @Test
     fun `str 把 JSON null 当缺失处理`() {
-        // 关键口径：设备上的 Android org.json 会把显式 null 读成字符串 "null"，
-        // 测试用的 JSON-java 返回默认值。统一按缺失处理，不把 "null" 当歌名。
+        // 显式 null 按缺失处理，避免 Android org.json 读成字符串 "null"。
         val built = JSONObject().put("n", JSONObject.NULL)
         assertEquals("", built.str("n"))
         assertEquals("", JSONObject("""{"n":null}""").str("n"))
@@ -64,7 +58,7 @@ class JsonExtTest {
         assertNull(obj.strOrNull("n"))
         assertNull(obj.strOrNull("empty"))
         assertEquals("abc", obj.strOrNull("value"))
-        // 只判空串、不 trim：纯空格不是空串，与旧实现 optString(...).ifEmpty { null } 一致
+        // 只判空串、不 trim：纯空格保留。
         assertEquals(" ", obj.strOrNull("blank"))
     }
 
@@ -130,8 +124,7 @@ class JsonExtTest {
 
     @Test
     fun `requireObjects 遇到非对象元素抛 JSONException`() {
-        // 与直接 getJSONObject(i) 的严格语义一致：坏文件要能被调用方识别并留 .bad 备份，
-        // 因此这里不能像 objects() 那样静默跳过。
+        // 抛异常供调用方识别坏文件并留 .bad 备份，不静默跳过。
         expectJsonException("非对象元素应当抛 JSONException") {
             JSONArray("""[{"k":"one"},2]""").requireObjects().toList()
         }
@@ -142,8 +135,7 @@ class JsonExtTest {
 
     @Test
     fun `requireObjects 是惰性的且坏元素之前已产出的条目可见`() {
-        // 这是为了与旧的 `for (i in 0 until length) { getJSONObject(i) }` 循环保持同样增量行为：
-        // loadMusicList 会保留坏元素之前已解析成功的条目，再留档并返回。
+        // 惰性产出：坏元素之前已解析的条目由 loadMusicList 保留。
         val iterator = JSONArray("""[{"k":"one"},123]""").requireObjects().iterator()
         assertTrue(iterator.hasNext())
         assertEquals("one", iterator.next().str("k"))
@@ -154,7 +146,7 @@ class JsonExtTest {
 
     @Test
     fun `str 与 optString 对缺失键结果一致`() {
-        // 非 null、非空字段的常规值，新旧读法必须完全一致。
+
         val obj = JSONObject("""{"s":"abc","n":7}""")
         assertEquals(obj.optString("missing", ""), obj.str("missing"))
         assertEquals(obj.optString("s", ""), obj.str("s"))
