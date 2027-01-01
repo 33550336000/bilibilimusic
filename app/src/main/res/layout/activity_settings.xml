@@ -127,6 +127,103 @@
         </com.tilixibiesi.ui.widget.LiquidGlassLayout>
 
         <com.tilixibiesi.ui.widget.LiquidGlassLayout
+            android:id="@+id/title_section_ui_nav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/card_background_semi"
+            android:elevation="4dp"
+            android:padding="16dp"
+            android:layout_marginBottom="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/section_ui_nav"
+                    android:textColor="#99002BFF"
+                    android:textSize="16sp"/>
+
+                <Button
+                    android:id="@+id/btn_collapse_ui_nav"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_collapse"
+                    android:textSize="12sp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:background="@drawable/button_background"
+                    android:textColor="#000000"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"/>
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_bottom_nav"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_bottom_nav_off"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
+                android:id="@+id/btn_liquid_glass"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_liquid_glass_off"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
+                android:id="@+id/btn_liquid_glass_cards"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_liquid_glass_cards_off"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
+                android:id="@+id/btn_main_add_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_main_add_button_off"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
+                android:id="@+id/btn_main_delete_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_main_delete_button_off"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+            <Button
+                android:id="@+id/btn_app_orientation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_app_orientation"
+                android:background="@drawable/button_background"
+                android:textColor="#000000"
+                android:padding="12dp"
+                android:layout_marginBottom="12dp" />
+        </com.tilixibiesi.ui.widget.LiquidGlassLayout>
+
+        <com.tilixibiesi.ui.widget.LiquidGlassLayout
             android:id="@+id/title_section_other"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -223,103 +320,6 @@
                 android:layout_height="wrap_content"
                 android:text="@string/btn_restore_default"
                 android:background="@drawable/button_background_restore"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-        </com.tilixibiesi.ui.widget.LiquidGlassLayout>
-
-        <com.tilixibiesi.ui.widget.LiquidGlassLayout
-            android:id="@+id/title_section_ui_nav"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/card_background_semi"
-            android:elevation="4dp"
-            android:padding="16dp"
-            android:layout_marginBottom="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginBottom="12dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/section_ui_nav"
-                    android:textColor="#99002BFF"
-                    android:textSize="16sp"/>
-
-                <Button
-                    android:id="@+id/btn_collapse_ui_nav"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/btn_collapse"
-                    android:textSize="12sp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:background="@drawable/button_background"
-                    android:textColor="#000000"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"/>
-            </LinearLayout>
-
-            <Button
-                android:id="@+id/btn_bottom_nav"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_bottom_nav_off"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
-                android:id="@+id/btn_liquid_glass"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_liquid_glass_off"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
-                android:id="@+id/btn_liquid_glass_cards"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_liquid_glass_cards_off"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
-                android:id="@+id/btn_main_add_button"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_main_add_button_off"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
-                android:id="@+id/btn_main_delete_button"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_main_delete_button_off"
-                android:background="@drawable/button_background"
-                android:textColor="#000000"
-                android:padding="12dp"
-                android:layout_marginBottom="12dp" />
-            <Button
-                android:id="@+id/btn_app_orientation"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/btn_app_orientation"
-                android:background="@drawable/button_background"
                 android:textColor="#000000"
                 android:padding="12dp"
                 android:layout_marginBottom="12dp" />
