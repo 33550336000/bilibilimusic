@@ -62,6 +62,12 @@ android {
         // 打开默认关闭的检查项。之前这些规则一条都没跑过，开启了才发现真实告警量。
         checkAllWarnings = true
 
+        // 关闭 SyntheticAccessor：Kotlin 的 lambda / 内部类访问 private 方法必然产生
+        // access$ 合成桥接，release 已开启 R8（完整模式）会内联并消除这些桥接，
+        // 且本应用非库、方法数远未接近 64K，留着只会让 baseline 虚胖（75 条噪声）。
+        // AndroidX 自身也基于同样理由禁用了这条规则。
+        disable.add("SyntheticAccessor")
+
         // 门禁语义：
         // - abortOnError 只对 **Error** 级别生效，而本项目绝大多数问题是 Warning，
         //   仅靠它无法拦住新增警告（曾用探针实测：新增 SetTextI18n 后 CI 仍通过）。
