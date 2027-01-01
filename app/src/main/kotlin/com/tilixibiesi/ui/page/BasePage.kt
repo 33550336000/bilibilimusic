@@ -143,6 +143,11 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
     open fun onNewIntent(intent: Intent) {}
     open fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = false
 
+    /** TV 模式页面显示时的初始焦点控件。用于固定页面进入焦点，避免依赖视图树顺序；
+     * 返回 null 时由 [TvCompat] 按交互控件顺序兜底。
+     */
+    open fun initialFocusView(): View? = null
+
     internal fun performCreate(host: PageHost, savedInstanceState: Bundle?): View {
         this.host = host
         onCreate(savedInstanceState)

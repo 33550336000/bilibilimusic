@@ -265,6 +265,8 @@ class MoreSettingsPage(base: Context) : SettingsPage(base, R.layout.activity_mor
         reapplyCollapsedSections()
     }
 
+    override fun initialFocusView(): View? = findViewById<View>(R.id.et_font_color)
+
     /** 刷新本页控件后将字号滑块位置钳到 [SettingsSchema.FONT_SIZE_MIN]..[SettingsSchema.FONT_SIZE_MAX]；
      * 已保存的输入框字号本身不变，仅对齐滑块显示位置（API21 无 android:min）。
      */

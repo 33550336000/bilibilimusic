@@ -44,6 +44,7 @@ object DialogHelper {
                 window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 show()
                 DialogDragHelper.attach(this)
+                TvCompat.excludeSelectableTextFocus(window?.decorView)
             }
         }
     }
@@ -83,6 +84,7 @@ object DialogHelper {
         }
 
         dialog.show()
+        TvCompat.excludeSelectableTextFocus(dialog.window?.decorView)
 
         applyAdaptiveWidth(dialog, activity, 0.85f)
 

@@ -148,6 +148,8 @@ class MePage(base: Context) : BasePage(base) {
         applyCardGlass()
     }
 
+    override fun initialFocusView(): View? = findViewById<View>(R.id.btn_me_settings)
+
     override fun onResume() {
         refreshAccount(force = false)
         // 从安装权限设置页返回无 result 回调，需在 onResume 重判权限；installPromptShown 防拒绝后反复弹窗。

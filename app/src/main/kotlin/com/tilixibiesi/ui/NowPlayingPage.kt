@@ -20,6 +20,7 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.ViewUtils
 
 import android.animation.Animator
@@ -224,6 +225,7 @@ class NowPlayingPage(
         setupClickListeners()
         setupSeekBars()
         applyScaleFeedback()
+        TvCompat.excludeSelectableTextFocus(root)
 
         root.visibility = View.GONE
         root.translationY = 1f

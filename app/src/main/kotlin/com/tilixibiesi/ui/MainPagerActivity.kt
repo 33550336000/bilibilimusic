@@ -149,7 +149,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
                     val page = pages[position]
                     return page.performCreate(this@MainPagerActivity, null).also { view ->
                         if (playerBarInset > 0) applyPlayerBarInsetTo(view)
-                        if (position == currentPosition) notifyPageShown(position)
+                        if (position == currentPosition) {
+                            notifyPageShown(position)
+                            requestNavFocus(position)
+                        }
                     }
                 }
             }
@@ -393,11 +396,16 @@ class MainPagerActivity : BaseActivity(), PageHost {
                     .map { nav.getChildAt(it) }
                     .firstOrNull { (it.tag as? Int) == activePage }
                 if (target != null) target.requestFocus()
-                else TvCompat.focusFirstControl(pages.getOrNull(page)?.pageView, currentFocus)
+                else focusPageInitial(page, currentFocus)
             }
         } else {
-            TvCompat.focusFirstControl(pages.getOrNull(page)?.pageView, currentFocus)
+            focusPageInitial(page, currentFocus)
         }
+    }
+
+    private fun focusPageInitial(page: Int, fallback: View?) {
+        val pageInstance = pages.getOrNull(page) ?: return
+        TvCompat.focusInitial(pageInstance.pageView, pageInstance.initialFocusView(), fallback)
     }
 
     private fun dpToPx(dp: Int): Int =
@@ -731,9 +739,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (!handled && TvCompat.isTv(this) && currentFocus != null &&
             (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
         ) {
-            val pageRoot = pages.getOrNull(currentPosition)?.pageView
+            val pageInstance = pages.getOrNull(currentPosition)
+            val pageRoot = pageInstance?.pageView
             if (pageRoot != null && !TvCompat.isAncestorOf(pageRoot, currentFocus)) {
-                TvCompat.focusFirstControl(pageRoot)
+                TvCompat.focusInitial(pageRoot, pageInstance.initialFocusView())
             }
         }
         return handled

@@ -165,6 +165,9 @@ class SongsPage(base: Context) : BasePage(base) {
         LiquidGlassLayout.notifyContentChanged()
     }
 
+    override fun initialFocusView(): View? =
+        if (musicList.isNotEmpty()) lvMusic else btnSearchFloat
+
     override fun onResume() {
         stopBiliBackgroundPlayback()
         applyTitleStyle()

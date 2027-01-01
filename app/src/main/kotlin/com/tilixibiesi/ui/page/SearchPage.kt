@@ -179,6 +179,8 @@ class SearchPage(base: Context) : BasePage(base) {
         LiquidGlassLayout.notifyContentChanged()
     }
 
+    override fun initialFocusView(): View? = etSearch
+
     override fun onPageHide() {
         dismissSearchHistory()
         if (::biliVideoAdapter.isInitialized) biliVideoAdapter.releaseCovers()

@@ -18,6 +18,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ListView
@@ -70,6 +71,9 @@ class PlaylistPage(base: Context) : BasePage(base) {
         loadPlaylists()
         adapter.notifyDataSetChanged()
     }
+
+    override fun initialFocusView(): View? =
+        if (playlistList.isNotEmpty()) lvPlaylists else btnAddPlaylist
 
     private fun showMaterialDialog(builder: AlertDialog.Builder): AlertDialog =
         DialogHelper.createStyledDialog(this, builder)

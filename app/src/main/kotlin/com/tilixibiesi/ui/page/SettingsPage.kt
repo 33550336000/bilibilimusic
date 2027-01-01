@@ -161,6 +161,8 @@ open class SettingsPage(
         )
     }
 
+    override fun initialFocusView(): View? = findViewById<View>(R.id.btn_bili_audio_quality)
+
     /** 折叠/展开卡片或切换字体颜色后，玻璃后面的内容变了，通知所有玻璃重采。 */
     internal fun onGlassContentChanged() {
         LiquidGlassLayout.notifyContentChanged()

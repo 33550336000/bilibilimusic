@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.TextView
 
 /**
  * Android TV / 遥控器判定的焦点辅助，集中 TV 判定与焦点样式，供各页面统一调用。
@@ -77,11 +78,18 @@ object TvCompat {
         return false
     }
 
-    /** TV 页面焦点准备：关闭 ScrollView 等容器的焦点，给原生可点击/可聚焦控件加焦点描边。 */
+    /** TV 页面焦点准备：关闭容器与可选中文本的焦点，给原生可点击/可聚焦控件加焦点描边。 */
     fun preparePageFocus(root: View?) {
         if (root == null || !isTv(root.context)) return
+        excludeSelectableTextFocusRecursive(root)
         disableContainerFocus(root)
         highlightFocusables(root)
+    }
+
+    /** 仅把可选中 TextView 移出 TV 焦点树；手机仍保留长按复制/选择能力。 */
+    fun excludeSelectableTextFocus(root: View?) {
+        if (root == null || !isTv(root.context)) return
+        excludeSelectableTextFocusRecursive(root)
     }
 
     private fun disableContainerFocus(view: View) {
@@ -92,6 +100,19 @@ object TvCompat {
         if (view !is ViewGroup) return
         for (i in 0 until view.childCount) {
             disableContainerFocus(view.getChildAt(i))
+        }
+    }
+
+    private fun excludeSelectableTextFocusRecursive(view: View) {
+        // textIsSelectable 会让 TextView 自带 focusable/clickable；TV 上它不该进入焦点树，
+        // 否则会按布局顺序抢在按钮前面，D-pad 也无法用光标选择文本。
+        if (view is TextView && view.isTextSelectable) {
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
+        }
+        if (view !is ViewGroup) return
+        for (i in 0 until view.childCount) {
+            excludeSelectableTextFocusRecursive(view.getChildAt(i))
         }
     }
 
@@ -106,17 +127,31 @@ object TvCompat {
         }
     }
 
-    /** 在页面视图树里找首个可操作控件并 `post` 请求焦点：EditText > Button > 其它可聚焦控件，跳过纯容器与 GONE。 */
-    fun focusFirstControl(root: View?, fallback: View? = null): Boolean {
+    /**
+     * TV 模式下 `post` 请求页面初始焦点：优先使用页面显式指定的 [preferred]，
+     * 其次按视图树查找首个可操作控件，最后退回 [fallback]。
+     */
+    fun focusInitial(root: View?, preferred: View? = null, fallback: View? = null): Boolean {
         if (root == null || !isTv(root.context)) return false
-        var requested = false
         root.post {
             if (!root.isAttachedToWindow || root.visibility != View.VISIBLE) return@post
             if (root.findFocus()?.isFocusable == true) return@post
-            val target = findFirstControl(root) ?: fallback
-            if (target != null && target.isFocusable && target.visibility == View.VISIBLE) {
-                target.requestFocus()
-            }
+            val target = listOfNotNull(
+                preferred?.takeIf { isAncestorOf(root, it) && canTakeFocus(it) },
+                findFirstControl(root),
+                fallback?.takeIf(::canTakeFocus)
+            ).firstOrNull()
+            target?.requestFocus()
+        }
+        return true
+    }
+
+    private fun canTakeFocus(view: View): Boolean {
+        if (!view.isFocusable) return false
+        var current: View? = view
+        while (current != null) {
+            if (current.visibility != View.VISIBLE) return false
+            current = current.parent as? View
         }
         return true
     }
@@ -124,6 +159,7 @@ object TvCompat {
     private fun findFirstControl(root: View): View? {
         if (root.visibility != View.VISIBLE) return null
         if (root is EditText && root.isFocusable) return root
+        if (root is TextView && root.isTextSelectable) return null
         if (root is ScrollView || root is android.widget.HorizontalScrollView) {
             for (i in 0 until root.childCount) {
                 findFirstControl(root.getChildAt(i))?.let { return it }
