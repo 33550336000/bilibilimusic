@@ -2,36 +2,25 @@
 <issues format="6" by="lint 9.5.3" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.3)" variant="all" version="9.5.3">
 
     <issue
-        id="LeanbackUsesWifi"
-        message="Requiring Wifi permissions limits app availability on TVs that support only Ethernet"
-        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.ACCESS_WIFI_STATE&quot; />"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="6"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="LeanbackUsesWifi"
-        message="Requiring Wifi permissions limits app availability on TVs that support only Ethernet"
-        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.CHANGE_WIFI_STATE&quot; />"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="8"
-            column="5"/>
-    </issue>
-
-    <issue
         id="Registered"
         message="The `&lt;activity> com.tilixibiesi.ui.BaseActivity` is not registered in the manifest"
         errorLine1="open class BaseActivity : Activity() {"
         errorLine2="           ~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/BaseActivity.kt"
-            line="34"
+            line="24"
             column="12"/>
+    </issue>
+
+    <issue
+        id="LeanbackUsesWifi"
+        message="Requiring Wifi permissions limits app availability on TVs that support only Ethernet"
+        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.ACCESS_WIFI_STATE&quot; />"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="6"
+            column="5"/>
     </issue>
 
     <issue
@@ -41,7 +30,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoGridAdapter.kt"
-            line="231"
+            line="240"
             column="13"/>
     </issue>
 
@@ -52,7 +41,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="248"
+            line="250"
             column="25"/>
     </issue>
 
@@ -63,7 +52,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="248"
+            line="250"
             column="25"/>
     </issue>
 
@@ -74,7 +63,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="249"
+            line="251"
             column="25"/>
     </issue>
 
@@ -85,7 +74,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="249"
+            line="251"
             column="25"/>
     </issue>
 
@@ -96,7 +85,7 @@
         errorLine2="                                               ~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="262"
+            line="264"
             column="48"/>
     </issue>
 
@@ -107,7 +96,7 @@
         errorLine2="                    ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="263"
+            line="265"
             column="21"/>
     </issue>
 
@@ -118,7 +107,7 @@
         errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="287"
+            line="289"
             column="32"/>
     </issue>
 
@@ -129,7 +118,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="291"
+            line="293"
             column="13"/>
     </issue>
 
@@ -140,7 +129,7 @@
         errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="836"
+            line="837"
             column="25"/>
     </issue>
 
@@ -151,7 +140,7 @@
         errorLine2="                            ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="840"
+            line="841"
             column="29"/>
     </issue>
 
@@ -162,17 +151,6 @@
         errorLine2="                            ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="840"
-            column="29"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
-        errorLine1="                            formatTime(duration)"
-        errorLine2="                            ~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
             line="841"
             column="29"/>
     </issue>
@@ -184,7 +162,18 @@
         errorLine2="                            ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
-            line="841"
+            line="842"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `formatTime` of class `BiliVideoPlayer` requires synthetic accessor"
+        errorLine1="                            formatTime(duration)"
+        errorLine2="                            ~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/bili/BiliVideoPlayer.kt"
+            line="842"
             column="29"/>
     </issue>
 
@@ -195,7 +184,7 @@
         errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
-            line="267"
+            line="333"
             column="24"/>
     </issue>
 
@@ -206,7 +195,7 @@
         errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
-            line="431"
+            line="499"
             column="28"/>
     </issue>
 
@@ -217,7 +206,7 @@
         errorLine2="                                    ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
-            line="436"
+            line="504"
             column="37"/>
     </issue>
 
@@ -228,7 +217,7 @@
         errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
-            line="444"
+            line="512"
             column="23"/>
     </issue>
 
@@ -239,7 +228,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/CacheManager.kt"
-            line="458"
+            line="526"
             column="17"/>
     </issue>
 
@@ -272,7 +261,7 @@
         errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/DialogHelper.kt"
-            line="84"
+            line="86"
             column="29"/>
     </issue>
 
@@ -283,7 +272,7 @@
         errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/DialogHelper.kt"
-            line="84"
+            line="86"
             column="29"/>
     </issue>
 
@@ -294,7 +283,7 @@
         errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
-            line="117"
+            line="165"
             column="49"/>
     </issue>
 
@@ -305,7 +294,7 @@
         errorLine2="                                                         ~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
-            line="118"
+            line="166"
             column="58"/>
     </issue>
 
@@ -316,7 +305,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/MainPagerActivity.kt"
-            line="421"
+            line="725"
             column="21"/>
     </issue>
 
@@ -327,19 +316,8 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
-            line="1395"
+            line="1392"
             column="13"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `syncStatics` of class `MusicPlayerService` requires synthetic accessor"
-        errorLine1="        override fun onTrackRestarting() = syncStatics()"
-        errorLine2="                                           ~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
-            line="1400"
-            column="44"/>
     </issue>
 
     <issue
@@ -349,7 +327,7 @@
         errorLine2="                                                       ~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/MusicPlayerService.kt"
-            line="1411"
+            line="1406"
             column="56"/>
     </issue>
 
@@ -360,7 +338,7 @@
         errorLine2="                                           ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/NowPlayingPage.kt"
-            line="387"
+            line="415"
             column="44"/>
     </issue>
 
@@ -371,7 +349,7 @@
         errorLine2="                                           ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/NowPlayingPage.kt"
-            line="387"
+            line="415"
             column="44"/>
     </issue>
 
@@ -382,7 +360,7 @@
         errorLine2="                ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/util/PlayTimer.kt"
-            line="51"
+            line="58"
             column="17"/>
     </issue>
 
@@ -393,7 +371,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
-            line="148"
+            line="176"
             column="13"/>
     </issue>
 
@@ -404,7 +382,7 @@
         errorLine2="                ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
-            line="228"
+            line="261"
             column="17"/>
     </issue>
 
@@ -415,7 +393,7 @@
         errorLine2="                ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/widget/PlaybackBar.kt"
-            line="232"
+            line="265"
             column="17"/>
     </issue>
 
@@ -437,7 +415,7 @@
         errorLine2="                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="71"
+            line="70"
             column="57"/>
     </issue>
 
@@ -448,7 +426,7 @@
         errorLine2="                         ~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="74"
+            line="73"
             column="26"/>
     </issue>
 
@@ -459,19 +437,8 @@
         errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="74"
+            line="73"
             column="53"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showLongPressActionDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="                    showLongPressActionDialog(musicBean)"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="145"
-            column="21"/>
     </issue>
 
     <issue
@@ -481,30 +448,19 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="154"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `confirmRemoveFromPlaylist` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="                confirmRemoveFromPlaylist(musicBean)"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="185"
+            line="151"
             column="17"/>
     </issue>
 
     <issue
         id="SyntheticAccessor"
         message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
-        errorLine1="            val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId) ?: return@execute"
-        errorLine2="                                 ~~~~~~~~~~~~~~~~">
+        errorLine1="                val targetPlaylist = findPlaylistById(allPlaylists, currentPlaylistId)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="322"
-            column="34"/>
+            line="320"
+            column="38"/>
     </issue>
 
     <issue
@@ -514,7 +470,7 @@
         errorLine2="                                                ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="367"
+            line="366"
             column="49"/>
     </issue>
 
@@ -532,100 +488,34 @@
     <issue
         id="SyntheticAccessor"
         message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="449"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
+        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
+            line="483"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="SyntheticAccessor"
+        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
         errorLine1="        val current = playlistId?.let { findPlaylistById(snapshot, it) } ?: return false"
         errorLine2="                                        ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="586"
+            line="670"
             column="41"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="742"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="760"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
-        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
-        errorLine2="                                     ~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="767"
-            column="38"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `refreshSubPlaylists` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="                        refreshSubPlaylists()"
-        errorLine2="                        ~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="772"
-            column="25"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showMaterialDialog` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="            this@PlaylistDetailActivity.showMaterialDialog("
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="787"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `findPlaylistById` of class `Companion` requires synthetic accessor"
-        errorLine1="                        val parent = findPlaylistById(allPlaylists, parentId)"
-        errorLine2="                                     ~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="800"
-            column="38"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `refreshSubPlaylists` of class `PlaylistDetailActivity` requires synthetic accessor"
-        errorLine1="                        refreshSubPlaylists()"
-        errorLine2="                        ~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/PlaylistDetailActivity.kt"
-            line="805"
-            column="25"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showPlaylistOptionsDialog` of class `PlaylistPage` requires synthetic accessor"
-        errorLine1="                showPlaylistOptionsDialog(pl)"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/page/PlaylistPage.kt"
-            line="266"
-            column="17"/>
     </issue>
 
     <issue
@@ -635,7 +525,7 @@
         errorLine2="                    ~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/playback/ProgressTicker.kt"
-            line="98"
+            line="92"
             column="21"/>
     </issue>
 
@@ -668,7 +558,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="349"
+            line="371"
             column="17"/>
     </issue>
 
@@ -679,7 +569,7 @@
         errorLine2="                                       ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="351"
+            line="373"
             column="40"/>
     </issue>
 
@@ -690,7 +580,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="466"
+            line="484"
             column="21"/>
     </issue>
 
@@ -701,7 +591,7 @@
         errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="474"
+            line="492"
             column="50"/>
     </issue>
 
@@ -712,7 +602,7 @@
         errorLine2="                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="475"
+            line="493"
             column="48"/>
     </issue>
 
@@ -723,7 +613,7 @@
         errorLine2="                    ~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SearchPage.kt"
-            line="557"
+            line="567"
             column="21"/>
     </issue>
 
@@ -756,19 +646,8 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="345"
+            line="360"
             column="21"/>
-    </issue>
-
-    <issue
-        id="SyntheticAccessor"
-        message="Access to `private` method `showDeleteSongDialog` of class `SongsPage` requires synthetic accessor"
-        errorLine1="                showDeleteSongDialog(musicBean)"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="361"
-            column="17"/>
     </issue>
 
     <issue
@@ -778,7 +657,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="428"
+            line="439"
             column="21"/>
     </issue>
 
@@ -789,7 +668,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="429"
+            line="440"
             column="21"/>
     </issue>
 
@@ -800,7 +679,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="434"
+            line="445"
             column="21"/>
     </issue>
 
@@ -811,7 +690,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="443"
+            line="454"
             column="21"/>
     </issue>
 
@@ -822,7 +701,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/ui/page/SongsPage.kt"
-            line="1142"
+            line="1127"
             column="17"/>
     </issue>
 
@@ -833,7 +712,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="130"
+            line="125"
             column="25"/>
     </issue>
 
@@ -844,7 +723,7 @@
         errorLine2="                    ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="134"
+            line="129"
             column="21"/>
     </issue>
 
@@ -855,7 +734,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="135"
+            line="130"
             column="21"/>
     </issue>
 
@@ -866,7 +745,7 @@
         errorLine2="                    ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="140"
+            line="135"
             column="21"/>
     </issue>
 
@@ -877,7 +756,7 @@
         errorLine2="                        ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="145"
+            line="140"
             column="25"/>
     </issue>
 
@@ -888,7 +767,7 @@
         errorLine2="                    ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="149"
+            line="144"
             column="21"/>
     </issue>
 
@@ -899,7 +778,7 @@
         errorLine2="                    ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="161"
+            line="156"
             column="21"/>
     </issue>
 
@@ -910,7 +789,7 @@
         errorLine2="                    ~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="378"
+            line="396"
             column="21"/>
     </issue>
 
@@ -921,40 +800,40 @@
         errorLine2="                          ~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="383"
+            line="401"
             column="27"/>
     </issue>
 
     <issue
         id="SyntheticAccessor"
         message="Access to `private` method `updateSession` of class `VideoPlaybackService` requires synthetic accessor"
-        errorLine1="                    updateSession(currentTitle, currentSubtitle, playing, pos, dur)"
-        errorLine2="                    ~~~~~~~~~~~~~">
+        errorLine1="                updateSession(currentTitle, currentSubtitle, playing, pos, dur)"
+        errorLine2="                ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="386"
-            column="21"/>
+            line="403"
+            column="17"/>
     </issue>
 
     <issue
         id="SyntheticAccessor"
         message="Access to `private` method `contentTextChanged` of class `VideoPlaybackService` requires synthetic accessor"
-        errorLine1="                    if (contentTextChanged(pos, currentSubtitle, playing)) {"
-        errorLine2="                        ~~~~~~~~~~~~~~~~~~">
+        errorLine1="                    val nextContent = contentTextChanged(currentTitle, pos, currentSubtitle, playing)"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="389"
-            column="25"/>
+            line="407"
+            column="39"/>
     </issue>
 
     <issue
         id="SyntheticAccessor"
         message="Access to `private` method `pushNotification` of class `VideoPlaybackService` requires synthetic accessor"
-        errorLine1="                        pushNotification(currentTitle, currentSubtitle, playing)"
+        errorLine1="                        pushNotification(currentTitle, currentSubtitle, playing, nextContent)"
         errorLine2="                        ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="390"
+            line="409"
             column="25"/>
     </issue>
 
@@ -965,7 +844,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/com/tilixibiesi/service/VideoPlaybackService.kt"
-            line="395"
+            line="414"
             column="21"/>
     </issue>
 
@@ -983,7 +862,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/activity_me.xml"
-            line="101"
+            line="99"
             column="14"/>
     </issue>
 
@@ -994,7 +873,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/activity_me.xml"
-            line="109"
+            line="107"
             column="14"/>
     </issue>
 
@@ -1005,7 +884,7 @@
         errorLine2="                 ~~~~~~~~">
         <location
             file="src/main/res/layout/activity_search.xml"
-            line="175"
+            line="170"
             column="18"/>
     </issue>
 
@@ -1016,7 +895,7 @@
         errorLine2="                 ~~~~~~~~">
         <location
             file="src/main/res/layout/activity_search.xml"
-            line="184"
+            line="179"
             column="18"/>
     </issue>
 
@@ -1027,7 +906,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/activity_search.xml"
-            line="221"
+            line="216"
             column="14"/>
     </issue>
 
@@ -1049,7 +928,7 @@
         errorLine2="         ~~~~~~~~">
         <location
             file="src/main/res/layout/item_bili_video.xml"
-            line="37"
+            line="39"
             column="10"/>
     </issue>
 
@@ -1060,7 +939,7 @@
         errorLine2="         ~~~~~~~~">
         <location
             file="src/main/res/layout/item_bili_video.xml"
-            line="53"
+            line="57"
             column="10"/>
     </issue>
 
@@ -1071,7 +950,7 @@
         errorLine2="         ~~~~~~~~">
         <location
             file="src/main/res/layout/item_music.xml"
-            line="32"
+            line="31"
             column="10"/>
     </issue>
 
@@ -1104,7 +983,7 @@
         errorLine2="         ~~~~~~~~">
         <location
             file="src/main/res/layout/layout_floating_player.xml"
-            line="34"
+            line="38"
             column="10"/>
     </issue>
 
@@ -1115,7 +994,7 @@
         errorLine2="                 ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="67"
+            line="68"
             column="18"/>
     </issue>
 
@@ -1126,7 +1005,7 @@
         errorLine2="                     ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="85"
+            line="86"
             column="22"/>
     </issue>
 
@@ -1137,7 +1016,7 @@
         errorLine2="                 ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="107"
+            line="108"
             column="18"/>
     </issue>
 
@@ -1148,7 +1027,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="251"
+            line="254"
             column="14"/>
     </issue>
 
@@ -1159,7 +1038,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="262"
+            line="265"
             column="14"/>
     </issue>
 
@@ -1170,7 +1049,7 @@
         errorLine2="             ~~~~~~~~">
         <location
             file="src/main/res/layout/page_now_playing.xml"
-            line="273"
+            line="276"
             column="14"/>
     </issue>
 
