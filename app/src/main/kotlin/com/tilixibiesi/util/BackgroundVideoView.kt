@@ -212,8 +212,7 @@ class BackgroundVideoView(context: Context) : FrameLayout(context) {
             mainHandler.post {
                 if (released) return@post
                 fallbackView.invalidate()
-                // 一次抓帧对应一次玻璃重采通知，不再有第二重节流。
-                LiquidGlassLayout.notifyVideoFrameChanged()
+                LiquidGlassLayout.notifyContentChanged()
             }
         }
     }

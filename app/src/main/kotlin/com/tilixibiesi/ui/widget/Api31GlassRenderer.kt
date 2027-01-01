@@ -16,9 +16,6 @@ import android.os.Build
 
 private const val TAG = "LiquidGlassLayout"
 
-/** 传给着色器的 uAdapt 量化步长：抑制微小亮度抖动导致的 RenderEffect 频繁重建。 */
-private const val ADAPT_SHADER_QUANTUM = 0.04f
-
 /**
  * 与原 LiquidGlassLayout companion 的 `shaderSupported` 等价：整个进程只探测一次
  * `GLASS_AGSL` 能否创建 RuntimeShader；API 31/32 直接短路为 false。
@@ -78,9 +75,6 @@ internal class Api31GlassRenderer(
     private var blurNodeW = -1
     private var blurNodeH = -1
 
-    /** 最近一次写进 uAdapt 的量化值；参与 ensureShaderEffect 的缓存判据。 */
-    private var shaderAdapt = Float.NaN
-
     private val blurNode = RenderNode("liquidGlassBlur")
     private val shaderNode = RenderNode("liquidGlassShader")
     private val blurRect = RectF()
@@ -108,7 +102,6 @@ internal class Api31GlassRenderer(
         }
         blurNodeGeneration = -1
         shaderNodeGeneration = -1
-        shaderAdapt = Float.NaN
         shaderNodeW = -1
         shaderNodeH = -1
         shaderNodeBw = -1
@@ -129,11 +122,7 @@ internal class Api31GlassRenderer(
         s.setFloatUniform("uBevel", host.glassBevelPx)
         s.setFloatUniform("uTilt", host.glassTiltX, host.glassTiltY)
         s.setFloatUniform("uPress", host.glassPress)
-        // 量化 uAdapt：背景明暗小幅抖动不重建 RenderEffect，避免玻璃观感闪烁。
-        val adaptQuantized =
-            (host.glassAdaptLuma / ADAPT_SHADER_QUANTUM).toInt() * ADAPT_SHADER_QUANTUM
-        s.setFloatUniform("uAdapt", adaptQuantized)
-        shaderAdapt = adaptQuantized
+        s.setFloatUniform("uAdapt", host.glassAdaptLuma)
         s.setFloatUniform("uTouch", host.glassTouchX, host.glassTouchY)
         s.setFloatUniform("uTouchAmt", host.glassTouchAmt)
 
@@ -190,7 +179,7 @@ internal class Api31GlassRenderer(
             effectTiltX == host.glassTiltX &&
             effectTiltY == host.glassTiltY &&
             effectPress == host.glassPress &&
-            effectAdapt == shaderAdapt &&
+            effectAdapt == host.glassAdaptLuma &&
             effectTouchX == host.glassTouchX &&
             effectTouchY == host.glassTouchY &&
             effectTouchAmt == host.glassTouchAmt
@@ -207,7 +196,7 @@ internal class Api31GlassRenderer(
         effectTiltX = host.glassTiltX
         effectTiltY = host.glassTiltY
         effectPress = host.glassPress
-        effectAdapt = shaderAdapt
+        effectAdapt = host.glassAdaptLuma
         effectTouchX = host.glassTouchX
         effectTouchY = host.glassTouchY
         effectTouchAmt = host.glassTouchAmt

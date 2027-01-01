@@ -122,7 +122,7 @@ object BackgroundHelper {
         if (finalBgPath.isEmpty() || !File(finalBgPath).exists() || !isVideoFile(finalBgPath)) {
             removeExisting(rootView, existing)
             if (applyStillBackground(context, rootView, finalBgPath, alphaPercent)) {
-                LiquidGlassLayout.notifyBackgroundChanged()
+                LiquidGlassLayout.notifyContentChanged()
             }
             return
         }
@@ -131,7 +131,7 @@ object BackgroundHelper {
         if (host == null) {
             removeExisting(rootView, existing)
             rootView.background = ColorDrawable(0xFF0B0D12.toInt())
-            LiquidGlassLayout.notifyBackgroundChanged()
+            LiquidGlassLayout.notifyContentChanged()
             return
         }
 
@@ -140,7 +140,7 @@ object BackgroundHelper {
         if (existing != null && existing.sourcePath == finalBgPath) {
             if (existing.alpha != alphaPercent / 100f) {
                 existing.alpha = alphaPercent / 100f
-                LiquidGlassLayout.notifyBackgroundChanged()
+                LiquidGlassLayout.notifyContentChanged()
             }
             return
         }
@@ -157,7 +157,7 @@ object BackgroundHelper {
             isActive = activeRoots[rootView] == true
         }
         host.addView(videoView, 0)
-        LiquidGlassLayout.notifyBackgroundChanged()
+        LiquidGlassLayout.notifyContentChanged()
     }
 
     /**

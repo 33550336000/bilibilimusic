@@ -137,12 +137,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         private const val ADAPT_LOWPASS = 0.35f
         private const val DARK_LUMA_THRESHOLD = 0.48f
 
-        /** 亮度迟滞带：跨过 0.48±0.06 才翻转明暗，避免滑动时文字/图标颜色反复跳变。 */
-        private const val DARK_LUMA_HYSTERESIS = 0.06f
-
-        /** 滚动活跃窗口：滚动停止后仍逐帧重采一小段时间，覆盖 fling 末帧与惯性尾迹。 */
-        private const val SCROLL_ACTIVE_WINDOW_MS = 120L
-
         private var captureDepth = 0
         // 实例方法（dispatchDraw / 采样）会读写；保持 internal 避免新增 SyntheticAccessor。
         internal var captureOwner: LiquidGlassLayout? = null
@@ -152,69 +146,21 @@ class LiquidGlassLayout @JvmOverloads constructor(
         @Volatile
         internal var contentVersion = 0
 
-        /** 背景（图片 / 视频）变化版本号，参与 [backdropSignature] 以驱动重采。 */
-        @Volatile
-        internal var backgroundVersion = 0
-
-        /**
-         * 视频帧序号（[BackgroundVideoView.captureFrame] 抓到新帧时递增）。
-         * 视频帧不改布局、滚动或 [backgroundVersion]，必须靠这个版本号让
-         * [backdropSignature] 与 preDrawWatcher 感知到新帧。
-         */
-        @Volatile
-        internal var videoFrameVersion = 0
-
         internal val liveInstances = Collections.newSetFromMap(
             WeakHashMap<LiquidGlassLayout, Boolean>()
         )
 
         private val mainHandler = Handler(Looper.getMainLooper())
-
-        /**
-         * 离散通知（内容 / 背景变化）：清掉可见玻璃的采样缓存并请求重画。
-         *
-         * 这是 27221b2 的基线语义：离散事件本身就应该刷新玻璃，哪怕滚动/布局签名
-         * 没变（例如封面异步加载完、按钮状态变化、换图/改透明度）。只失效可见实例，
-         * 避免 HorizontalPager 非当前页、滚出视口或后台 Activity 的卡片做无效软件
-         * 重绘。写回 preDraw 签名避免同一版本被 watcher 再失效一次。
-         * companion 内 Runnable 调用，保持 internal 避免 SyntheticAccessor。
-         */
-        internal fun invalidateLiveInstances() {
-            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+        internal var pendingNotify = false
+        private val notifyRunnable = Runnable {
+            val snapshot = synchronized(liveInstances) {
+                pendingNotify = false
+                liveInstances.toList()
+            }
             for (glass in snapshot) {
-                if (!glass.isActivelyVisible()) continue
-                val src = glass.backdropSource
                 glass.invalidateBackdrop()
                 glass.invalidate()
-                if (src != null) glass.syncPreDrawSignature(src)
             }
-        }
-
-        /**
-         * 视频帧通知：只请求重画，不清缓存，由 [LiquidGlassLayout.preDrawWatcher]
-         * 比对含 [videoFrameVersion] 的签名统一驱动重采。
-         *
-         * 视频帧本身已由 [BackgroundVideoView.captureFrame] 的单一时钟节流，
-         * 这里不再重复清缓存，否则同一帧会被通知与 watcher 各失效一次，重采翻倍。
-         */
-        internal fun wakeLiveInstances() {
-            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
-            for (glass in snapshot) {
-                if (!glass.isActivelyVisible()) continue
-                glass.invalidate()
-            }
-        }
-
-        private var pendingNotify = false
-        private val notifyRunnable = Runnable {
-            pendingNotify = false
-            invalidateLiveInstances()
-        }
-
-        private var pendingBackgroundNotify = false
-        private val backgroundNotifyRunnable = Runnable {
-            pendingBackgroundNotify = false
-            invalidateLiveInstances()
         }
 
         internal val blurSupported: Boolean
@@ -247,42 +193,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
                 }
             }
             if (shouldPost) mainHandler.post(notifyRunnable)
-        }
-
-        /**
-         * 背景本身（图片 / 视频）发生变化时通知所有玻璃重采。
-         *
-         * 背景画在 `View.background` 上（或由视频帧承载），既不改变布局与滚动位置，
-         * 也不改变 [contentVersion]，所以必须递增 [backgroundVersion] 让
-         * [backdropSignature] 变化，preDrawWatcher 与 refreshBackdropIfNeeded 才会
-         * 强制重新 `src.draw()`。与 [notifyContentChanged] 分开排队，避免离散
-         * 内容事件被合并丢掉。
-         */
-        fun notifyBackgroundChanged() {
-            backgroundVersion++
-            val shouldPost = synchronized(liveInstances) {
-                if (pendingBackgroundNotify) false else {
-                    pendingBackgroundNotify = true
-                    true
-                }
-            }
-            if (shouldPost) mainHandler.post(backgroundNotifyRunnable)
-        }
-
-        /**
-         * 视频帧驱动的玻璃重采通知。
-         *
-         * 节奏由 [com.tilixibiesi.util.BackgroundVideoView.captureFrame] 的单一
-         * `SystemClock.uptimeMillis` 时钟控制，这里**不再做第二重节流**：原先抓帧
-         * （`System.currentTimeMillis`）与通知各按自己的上次时间节流，中间还隔了
-         * 一次主线程 post，导致相位漂移周期性地把某次玻璃更新整个丢掉，视频在动
-         * 而玻璃隔帧跳变。
-         *
-         * 离散事件（封面、列表、设置变更）仍走 [notifyContentChanged] 立即重采。
-         */
-        fun notifyVideoFrameChanged() {
-            videoFrameVersion++
-            wakeLiveInstances()
         }
     }
 
@@ -484,9 +394,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
     private var lastNotifiedLuma = -1f
     private var lastNotifiedDark: Boolean? = null
 
-    /** 最近一次视图树滚动事件时间；活跃窗口内按显示帧率逐帧重采，不依赖签名命中。 */
-    private var lastScrollEventMs = 0L
-
     private val rotationMatrix = FloatArray(9)
     private val orientationValues = FloatArray(3)
     private var touchAmt = 0f
@@ -496,11 +403,7 @@ class LiquidGlassLayout @JvmOverloads constructor(
     val backdropLuma: Float get() = adaptLuma
 
     val isBackdropDark: Boolean
-        get() = adaptLuma < if (lastNotifiedDark == true) {
-            DARK_LUMA_THRESHOLD + DARK_LUMA_HYSTERESIS
-        } else {
-            DARK_LUMA_THRESHOLD - DARK_LUMA_HYSTERESIS
-        }
+        get() = adaptLuma < DARK_LUMA_THRESHOLD
 
     /** 是否已经真正采到过一帧背景亮度；未采样前调用方应按暗背景兜底。 */
     val hasSampledBackdrop: Boolean get() = adaptInitialized
@@ -565,37 +468,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
     fun refreshBackdrop() {
         invalidateBackdrop()
         invalidate()
-    }
-
-    /**
-     * 当前实例是否真的显示在屏幕上，供「内容变化通知」与「preDraw 预检」判断
-     * 这次失效 / 重采有没有意义。
-     *
-     * 需同时满足：玻璃已启用且已挂载、自身与祖先可见、所在窗口在前台，并且在
-     * 父链裁剪后仍与屏幕有交集。`windowVisibility` 用来排除后台 Activity 里
-     * 仍挂在窗口树上的实例；`getGlobalVisibleRect` 会沿父链考虑父容器裁剪，
-     * 用来排除 HorizontalPager 的非当前页、滚出 ScrollView 视口的卡片
-     * （只要还有一部分可见就返回 true，不要求完整在视口内）。
-     *
-     * 只在主线程调用（通知、preDraw、绘制都在主线程），不额外加锁。
-     */
-    internal fun isActivelyVisible(): Boolean {
-        if (!glassEnabled || !isAttachedToWindow) return false
-        if (!isShown) return false
-        if (windowVisibility != View.VISIBLE) return false
-        return getGlobalVisibleRect(visibleRect)
-    }
-
-    /**
-     * 离散通知已经清掉采样缓存后，把 preDraw 签名同步成当前值。
-     *
-     * 仅用于避免同一版本被「通知」与「preDrawWatcher」两条链路各失效一次；
-     * 调用前 [invalidateBackdrop] 已把 lastSignature 清成哨兵，onDraw 仍会重采。
-     * 若通知之后又发生滚动/布局变化，`backdropSignature` 会再次不同，watcher 仍能检测到。
-     * 必须在 [invalidateBackdrop] 之后调用（后者会把签名清成哨兵值）。
-     */
-    internal fun syncPreDrawSignature(src: View) {
-        lastPreDrawSignature = backdropSignature(src)
     }
 
     /** 重新按当前亮度映射子 View 的文字/图标颜色。 */
@@ -667,78 +539,41 @@ class LiquidGlassLayout @JvmOverloads constructor(
     }
 
     /**
-     * 绘制前比对采样签名，变化就强制重采；滚动活跃期按显示帧率逐帧兜底。
+     * 绘制前比对采样签名，变化就强制重采。
      *
-     * 所有背景（图片 / 视频）都走同一判据 [backdropSignature]，视频帧由
-     * [videoFrameVersion] 参与签名。静态滚动由 [scrollSignatureTree] 覆盖内层
-     * 列表/ScrollView 的滚动量，但启发式签名在复杂视图树上仍可能漏检；一旦
-     * [scrollChangedWatcher] 收到视图树滚动事件，就在 [SCROLL_ACTIVE_WINDOW_MS]
-     * 窗口内无条件清缓存并逐帧重采（按显示刷新率，不引入固定 fps 节流），
-     * 避免玻璃停一帧再突然补上。窗口过后恢复签名驱动，静止时不产生常驻重采。
+     * 设置页/我的页卡片把 overlaySource 设为页面 ScrollView：滚动只改 ScrollView
+     * 的 scrollY，不会让作为采样源的 backgroundLayer 重画，单靠 onDraw 的
+     * refreshBackdropIfNeeded 可能拿不到重画机会，玻璃定格在首帧。
      *
-     * 注意**只能有一个 watcher 读写 lastPreDrawSignature**：离散通知
-     * （[invalidateLiveInstances]）直接清缓存并同步该签名，避免同版本被
-     * 通知与 watcher 各失效一次。
+     * 注意**只能有一个 watcher**：两个 watcher 都读写 lastPreDrawSignature 时，
+     * 先执行的那个会把它更新掉，后执行的永远看不到变化。
      */
     private val preDrawWatcher = android.view.ViewTreeObserver.OnPreDrawListener {
         val src = backdropSource
-        if (src != null && isActivelyVisible()) {
-            val scrolling = SystemClock.uptimeMillis() - lastScrollEventMs < SCROLL_ACTIVE_WINDOW_MS
-            if (scrolling) {
-                // 滚动活跃窗口：不靠启发式签名命中，直接按当帧位置逐帧清缓存重采。
+        if (src != null && glassEnabled && isAttachedToWindow) {
+            val sig = backdropSignature(src)
+            if (sig != lastPreDrawSignature) {
+                lastPreDrawSignature = sig
+                // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
+                // 仍会拿旧 lastSignature 比对而复用旧纹理。
                 invalidateBackdrop()
-                lastPreDrawSignature = Int.MIN_VALUE
                 invalidate()
-            } else {
-                val sig = backdropSignature(src)
-                if (sig != lastPreDrawSignature) {
-                    // 必须清 lastSignature：只 invalidate 不够，refreshBackdropIfNeeded
-                    // 仍会拿旧 lastSignature 比对而复用旧纹理。
-                    // invalidateBackdrop 会把 lastPreDrawSignature 也清成哨兵值，所以要在
-                    // 它之后再写回当前签名，否则下一帧 preDraw 会反复误判为「又变了」。
-                    invalidateBackdrop()
-                    lastPreDrawSignature = sig
-                    invalidate()
-                }
             }
-        } else {
-            // 不可见时不计算签名（省掉递归遍历），并把签名清成哨兵值：卡片切回当前页
-            // 或滚回视口后，watcher 一定能检测到差异并立即重采，不会把离屏期间累积的
-            // 旧视频帧显示出来。
-            lastPreDrawSignature = Int.MIN_VALUE
         }
         true
-    }
-
-    /**
-     * 视图树内任一 View 滚动时的主动重画请求，并开启逐帧重采窗口。
-     *
-     * Android 会在 View.scrollTo / scrollBy 后派发 OnScrollChangedListener，
-     * 即使采样源自身没重画、preDrawWatcher 的签名没变化，也能让玻璃获得重采机会。
-     * 本回调只标记滚动活跃并 invalidate，清缓存与重采判据仍统一交给
-     * [preDrawWatcher]，避免两条链路对同一帧各失效一次。
-     */
-    private val scrollChangedWatcher = android.view.ViewTreeObserver.OnScrollChangedListener {
-        if (isActivelyVisible()) {
-            lastScrollEventMs = SystemClock.uptimeMillis()
-            invalidate()
-        }
     }
 
     private fun attachWatcher() {
         val observer = backdropSource?.viewTreeObserver ?: return
         if (!observer.isAlive) return
         observer.removeOnPreDrawListener(preDrawWatcher)
-        observer.removeOnScrollChangedListener(scrollChangedWatcher)
         observer.addOnPreDrawListener(preDrawWatcher)
-        observer.addOnScrollChangedListener(scrollChangedWatcher)
     }
 
     private fun detachWatcher() {
         val observer = backdropSource?.viewTreeObserver ?: return
         if (!observer.isAlive) return
         observer.removeOnPreDrawListener(preDrawWatcher)
-        observer.removeOnScrollChangedListener(scrollChangedWatcher)
     }
 
     /** 绘制阶段的精确签名：源/overlay 子树滚动与布局摘要 + 版本号。 */
@@ -746,8 +581,6 @@ class LiquidGlassLayout @JvmOverloads constructor(
         getLocationInWindow(selfLoc)
         var h = scrollSignatureTree(src, 96) * 31 + selfLoc[0] * 31 + selfLoc[1]
         h = h * 31 + contentVersion
-        h = h * 31 + backgroundVersion
-        h = h * 31 + videoFrameVersion
         h = h * 31 + (padPx.toInt())
         val overlay = overlaySource
         if (overlay != null && overlay !== src) {
@@ -1024,10 +857,8 @@ class LiquidGlassLayout @JvmOverloads constructor(
         } else {
             adaptLuma += (measured - adaptLuma) * ADAPT_LOWPASS
         }
-        // 迟滞判断：只有真正跨过明暗带才更新 isBackdropDark 与内容色，避免滑动时反复翻色。
         val dark = isBackdropDark
-        val flipped = lastNotifiedDark != null && dark != lastNotifiedDark
-        if (flipped || abs(adaptLuma - lastNotifiedLuma) >= 0.12f) {
+        if (abs(adaptLuma - lastNotifiedLuma) >= 0.04f || lastNotifiedDark != dark) {
             lastNotifiedLuma = adaptLuma
             lastNotifiedDark = dark
             post { refreshContentTint() }
