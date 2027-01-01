@@ -230,3 +230,22 @@ internal object BiliJsonApi {
         }
     }
 }
+
+/**
+ * 将 [BiliJsonApi.Outcome] 映射为调用点返回值：仅 [BiliJsonApi.Outcome.Ok] 交给 [onOk]，
+ * 其余失败分支默认返回 [fallback]；调用点只覆盖需要日志或定制返回值的分支。
+ */
+internal fun <T> BiliJsonApi.Outcome.fold(
+    fallback: T,
+    onOk: (BiliJsonApi.Outcome.Ok) -> T = { it.valueAs<T>() },
+    onHttpError: (BiliJsonApi.Outcome.HttpError) -> T = { fallback },
+    onBusinessError: (BiliJsonApi.Outcome.BusinessError) -> T = { fallback },
+    onRateLimited: () -> T = { fallback },
+    onFailed: (BiliJsonApi.Outcome.Failed) -> T = { fallback }
+): T = when (this) {
+    is BiliJsonApi.Outcome.Ok -> onOk(this)
+    is BiliJsonApi.Outcome.BusinessError -> onBusinessError(this)
+    is BiliJsonApi.Outcome.HttpError -> onHttpError(this)
+    is BiliJsonApi.Outcome.RateLimited -> onRateLimited()
+    is BiliJsonApi.Outcome.Failed -> onFailed(this)
+}

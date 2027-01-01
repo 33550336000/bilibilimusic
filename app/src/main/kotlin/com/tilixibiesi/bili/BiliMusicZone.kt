@@ -127,24 +127,20 @@ object BiliMusicZone {
             cookie = cookie,
             parse = { obj -> parseResults(obj.optJSONObject("data")?.optJSONArray("result")) }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<List<MusicBean>>()
-            is BiliJsonApi.Outcome.BusinessError -> emptyList()
-            is BiliJsonApi.Outcome.HttpError -> {
-                AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${outcome.statusCode}")
+        return outcome.fold<List<MusicBean>>(
+            fallback = emptyList(),
+            onHttpError = {
+                AppLog.d(TAG, "搜索「$keyword/$order」第 $pageInCombo 页 HTTP ${it.statusCode}")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
-                emptyList()
-            }
-            is BiliJsonApi.Outcome.Failed -> {
+            },
+            onFailed = {
                 AppLog.d(
                     TAG,
-                    "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${outcome.cause?.message}"
+                    "搜索「$keyword/$order」第 $pageInCombo 页请求失败: ${it.cause?.message}"
                 )
                 emptyList()
             }
-        }
+        )
     }
 
     private fun parseResults(result: JSONArray?): List<MusicBean> {

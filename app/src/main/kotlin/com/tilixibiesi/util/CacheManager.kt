@@ -304,17 +304,15 @@ class CacheManager {
             if (conn.responseCode != 200) return false
 
             val totalLength = conn.contentLength.toLong()
-            var downloaded = 0L
             var lastPercent = 0
             var lastEmitAt = 0L
             conn.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var len: Int
-                    while (input.read(buffer).also { len = it } != -1) {
-                        output.write(buffer, 0, len)
-                        downloaded += len
-                        val progress = DownloadProgress.percent(downloaded, totalLength, lastPercent)
+                DownloadIo.copyToFile(
+                    input = input,
+                    target = tempFile,
+                    expectedBytes = totalLength,
+                    onProgress = { downloaded, total ->
+                        val progress = DownloadProgress.percent(downloaded, total, lastPercent)
                         val now = System.currentTimeMillis()
                         if (DownloadProgress.shouldEmit(progress, lastPercent, now, lastEmitAt)) {
                             lastPercent = progress
@@ -328,7 +326,7 @@ class CacheManager {
                             )
                         }
                     }
-                }
+                )
             }
             true
         } catch (e: Exception) {

@@ -61,22 +61,24 @@ object BiliAuthApi {
                 )
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<NavResult>()
-            is BiliJsonApi.Outcome.RateLimited -> NavResult(CODE_RATE_LIMITED, null, null, 0L)
-            is BiliJsonApi.Outcome.HttpError ->
-                if (outcome.isRateLimited) {
+        return outcome.fold<NavResult>(
+            fallback = NavResult(CODE_NETWORK_ERROR, null, null, 0L),
+            onOk = { it.valueAs<NavResult>() },
+            onRateLimited = { NavResult(CODE_RATE_LIMITED, null, null, 0L) },
+            onHttpError = {
+                if (it.isRateLimited) {
                     NavResult(CODE_RATE_LIMITED, null, null, 0L)
                 } else {
-                    AppLog.d(TAG, "查询账号态失败: HTTP ${outcome.statusCode}")
+                    AppLog.d(TAG, "查询账号态失败: HTTP ${it.statusCode}")
                     NavResult(CODE_NETWORK_ERROR, null, null, 0L)
                 }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "查询账号态失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "查询账号态失败: ${it.cause?.message}")
                 NavResult(CODE_NETWORK_ERROR, null, null, 0L)
-            }
-            is BiliJsonApi.Outcome.BusinessError -> NavResult(CODE_NETWORK_ERROR, null, null, 0L)
-        }
+            },
+            onBusinessError = { NavResult(CODE_NETWORK_ERROR, null, null, 0L) }
+        )
     }
 
     /** 只要返回码。登录流程用它判断"能否结束登录"。 */

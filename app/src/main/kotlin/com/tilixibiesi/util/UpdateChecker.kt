@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -293,20 +292,22 @@ object UpdateChecker {
             if (code !in 200..299) throw HttpUtils.HttpStatusException(code, "")
 
             val total = conn.contentLength.toLong()
-            var downloaded = 0L
             conn.inputStream.use { input ->
-                FileOutputStream(tmp).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var len: Int
-                    while (input.read(buffer).also { len = it } != -1) {
-                        output.write(buffer, 0, len)
-                        downloaded += len
+                DownloadIo.copyToFile(
+                    input = input,
+                    target = tmp,
+                    expectedBytes = total,
+                    onProgress = { downloaded, expected ->
                         if (onProgress != null) {
-                            val pct = if (total > 0) (downloaded * 100L / total).toInt().coerceIn(0, 100) else -1
+                            val pct = if (expected > 0) {
+                                (downloaded * 100L / expected).toInt().coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
                             onProgress(pct)
                         }
                     }
-                }
+                )
             }
             if (!tmp.renameTo(target)) {
                 tmp.delete()

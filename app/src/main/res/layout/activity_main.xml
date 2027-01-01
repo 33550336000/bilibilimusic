@@ -85,7 +85,7 @@
 
     </LinearLayout>
 
-    <com.tilixibiesi.ui.AccessibleTextView
+    <TextView
         android:id="@+id/btn_search_float"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

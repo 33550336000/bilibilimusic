@@ -16,7 +16,6 @@ import com.tilixibiesi.data.StoragePaths
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.service.MusicPlayerService
-import com.tilixibiesi.ui.AccessibleTextView
 import com.tilixibiesi.ui.MainPagerActivity
 import com.tilixibiesi.ui.SongRenameDialogs
 import com.tilixibiesi.ui.adapter.MusicAdapter
@@ -81,7 +80,7 @@ class SongsPage(base: Context) : BasePage(base) {
     private lateinit var pullRefresh: PullToRefreshLayout
     private lateinit var musicAdapter: MusicAdapter
     private lateinit var playStateReceiver: PlayStateReceiver
-    private lateinit var btnSearchFloat: AccessibleTextView
+    private lateinit var btnSearchFloat: TextView
     private lateinit var tvTodayDuration: TextView
     private lateinit var tvTotalTodayDuration: TextView
 

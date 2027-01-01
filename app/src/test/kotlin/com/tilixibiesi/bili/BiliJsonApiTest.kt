@@ -9,6 +9,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+import java.io.IOException
+
 /**
  * [BiliJsonApi] 的请求骨架与风控策略表：412/风控页记账、`wasCookieSent` 身份判定、
  * `markOk` 退避恢复按调用点策略分流，策略表与调用点必须一致。
@@ -563,5 +565,20 @@ class BiliJsonApiTest {
         assertTrue(BiliMusicZone.fetchPage(Int.MAX_VALUE).isEmpty())
         assertNull(BiliLyricHelper.fetch("", 0L))
         assertNull(BiliLyricHelper.fetch("BV1xx", 0L))
+    }
+
+    @Test
+    fun `fold 默认映射失败分支到回退值、成功分支取 value`() {
+        val ok: BiliJsonApi.Outcome = BiliJsonApi.Outcome.Ok("ok")
+        val business: BiliJsonApi.Outcome = BiliJsonApi.Outcome.BusinessError(-1)
+        val http: BiliJsonApi.Outcome = BiliJsonApi.Outcome.HttpError(500, false)
+        val rateLimited: BiliJsonApi.Outcome = BiliJsonApi.Outcome.RateLimited
+        val failed: BiliJsonApi.Outcome = BiliJsonApi.Outcome.Failed(IOException("boom"))
+
+        assertEquals("ok", ok.fold<String?>(fallback = null))
+        assertNull(business.fold<String?>(fallback = null))
+        assertNull(http.fold<String?>(fallback = null))
+        assertNull(rateLimited.fold<String?>(fallback = null))
+        assertNull(failed.fold<String?>(fallback = null))
     }
 }

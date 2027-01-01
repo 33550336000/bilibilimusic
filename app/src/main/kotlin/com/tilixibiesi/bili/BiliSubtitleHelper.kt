@@ -43,22 +43,21 @@ object BiliSubtitleHelper {
                 out
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<List<BiliSubtitleTrack>>()
-            is BiliJsonApi.Outcome.BusinessError -> emptyList()
-            is BiliJsonApi.Outcome.HttpError -> {
-                AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${outcome.statusCode}")
+        return outcome.fold<List<BiliSubtitleTrack>>(
+            fallback = emptyList(),
+            onHttpError = {
+                AppLog.d(TAG, "解析弹幕字幕失败: HTTP ${it.statusCode}")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "字幕列表已跳过（限流中）")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.Failed -> {
+            },
+            onFailed = {
                 AppLog.d(TAG, "解析弹幕字幕失败")
                 emptyList()
             }
-        }
+        )
     }
 
     /**

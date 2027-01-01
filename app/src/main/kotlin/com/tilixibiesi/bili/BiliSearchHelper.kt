@@ -71,22 +71,21 @@ object BiliSearchHelper {
                 if (cid <= 0L) null else cid.also { cidCache.put(bvid, it) }
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<Long?>()
-            is BiliJsonApi.Outcome.BusinessError -> null
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("获取 cid", outcome)
+        return outcome.fold<Long?>(
+            fallback = null,
+            onHttpError = {
+                logHttpFailure("获取 cid", it)
                 null
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "获取 cid 失败: B 站风控中，本次请求已跳过")
                 null
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "获取 cid 失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "获取 cid 失败: ${it.cause?.message}")
                 null
             }
-        }
+        )
     }
 
     fun getAudioUrlsByQuality(
@@ -132,22 +131,21 @@ object BiliSearchHelper {
                 }
             }
         )
-        val dashUrls: List<String> = when (dashOutcome) {
-            is BiliJsonApi.Outcome.Ok -> dashOutcome.valueAs<List<String>>()
-            is BiliJsonApi.Outcome.BusinessError -> emptyList()
-            is BiliJsonApi.Outcome.HttpError -> {
-                AppLog.d(TAG, "解析 dash 播放地址失败: HTTP ${dashOutcome.statusCode}")
+        val dashUrls: List<String> = dashOutcome.fold<List<String>>(
+            fallback = emptyList(),
+            onHttpError = {
+                AppLog.d(TAG, "解析 dash 播放地址失败: HTTP ${it.statusCode}")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "解析 dash 播放地址失败: B 站风控中，本次请求已跳过")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "解析 dash 播放地址失败: ${dashOutcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "解析 dash 播放地址失败: ${it.cause?.message}")
                 emptyList()
             }
-        }
+        )
         // 按后端类型分派：原始地址（去重、*ov 降级）→ UPOS 国内镜像 → PCDN 官方代理；
         // 首条用于起播，顺序不得改变，扩展项只用于失败重试。见 [BiliCdnRouter]。
         if (dashUrls.isNotEmpty()) return BiliCdnRouter.buildCandidates(dashUrls)
@@ -165,22 +163,21 @@ object BiliSearchHelper {
                     .filter { it.isNotEmpty() }
             }
         )
-        return when (durlOutcome) {
-            is BiliJsonApi.Outcome.Ok -> durlOutcome.valueAs<List<String>>()
-            is BiliJsonApi.Outcome.BusinessError -> emptyList()
-            is BiliJsonApi.Outcome.HttpError -> {
-                AppLog.d(TAG, "解析 durl 播放地址失败: HTTP ${durlOutcome.statusCode}")
+        return durlOutcome.fold<List<String>>(
+            fallback = emptyList(),
+            onHttpError = {
+                AppLog.d(TAG, "解析 durl 播放地址失败: HTTP ${it.statusCode}")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "解析 durl 播放地址失败: B 站风控中，本次请求已跳过")
                 emptyList()
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "解析 durl 播放地址失败: ${durlOutcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "解析 durl 播放地址失败: ${it.cause?.message}")
                 emptyList()
             }
-        }
+        )
     }
 
     private fun logHttpFailure(name: String, e: BiliJsonApi.Outcome.HttpError) {
@@ -230,29 +227,29 @@ object BiliSearchHelper {
                 SearchResult(list, page < numPages, 0)
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<SearchResult>()
-            is BiliJsonApi.Outcome.BusinessError ->
-                SearchResult(emptyList(), false, outcome.code)
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("搜索", outcome)
+        return outcome.fold<SearchResult>(
+            fallback = SearchResult(emptyList(), false, -1),
+            onBusinessError = { SearchResult(emptyList(), false, it.code) },
+            onHttpError = {
+                logHttpFailure("搜索", it)
                 SearchResult(
                     emptyList(),
                     false,
                     BiliJsonApi.httpFailureCode(
-                        outcome.isRateLimited,
+                        it.isRateLimited,
                         BiliAuthApi.CODE_RATE_LIMITED,
                         -1
                     )
                 )
-            }
-            is BiliJsonApi.Outcome.RateLimited ->
+            },
+            onRateLimited = {
                 SearchResult(emptyList(), false, BiliAuthApi.CODE_RATE_LIMITED)
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "搜索请求失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "搜索请求失败: ${it.cause?.message}")
                 SearchResult(emptyList(), false, -1)
             }
-        }
+        )
     }
 
     fun getVideoDetail(bvid: String, cookie: String = ""): VideoDetail? {
@@ -279,22 +276,21 @@ object BiliSearchHelper {
                 )
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<VideoDetail?>()
-            is BiliJsonApi.Outcome.BusinessError -> null
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("视频详情", outcome)
+        return outcome.fold<VideoDetail?>(
+            fallback = null,
+            onHttpError = {
+                logHttpFailure("视频详情", it)
                 null
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "解析视频详情失败: B 站风控中，本次请求已跳过")
                 null
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "解析视频详情失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "解析视频详情失败: ${it.cause?.message}")
                 null
             }
-        }
+        )
     }
 
     fun getPlayUrls(bvid: String, cid: Long, cookie: String = ""): PlayUrlResult? {
@@ -351,22 +347,21 @@ object BiliSearchHelper {
                 PlayUrlResult(videoQualities, audioQualities)
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<PlayUrlResult?>()
-            is BiliJsonApi.Outcome.BusinessError -> null
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("播放地址", outcome)
+        return outcome.fold<PlayUrlResult?>(
+            fallback = null,
+            onHttpError = {
+                logHttpFailure("播放地址", it)
                 null
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "解析播放地址失败: B 站风控中，本次请求已跳过")
                 null
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "解析播放地址失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "解析播放地址失败: ${it.cause?.message}")
                 null
             }
-        }
+        )
     }
 
     private fun formatResolution(w: Int, h: Int): String = when {

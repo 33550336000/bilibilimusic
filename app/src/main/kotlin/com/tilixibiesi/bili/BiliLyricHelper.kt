@@ -87,23 +87,21 @@ object BiliLyricHelper {
                     ?.takeIf { it.isNotEmpty() }
             }
         )
-        val musicId: String = when (musicIdOutcome) {
-            is BiliJsonApi.Outcome.Ok ->
-                musicIdOutcome.valueAs<String?>() ?: return null
-            is BiliJsonApi.Outcome.BusinessError -> return null
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("请求歌词 music_id", musicIdOutcome)
-                return null
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+        val musicId: String = musicIdOutcome.fold<String?>(
+            fallback = null,
+            onHttpError = {
+                logHttpFailure("请求歌词 music_id", it)
+                null
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "歌词查询已跳过（限流中）")
-                return null
-            }
-            is BiliJsonApi.Outcome.Failed -> {
+                null
+            },
+            onFailed = {
                 AppLog.d(TAG, "请求歌词 music_id 失败")
-                return null
+                null
             }
-        }
+        ) ?: return null
 
         val lyricUrlOutcome = BiliJsonApi.request(
             policy = BiliJsonApi.Policies.LYRIC_MV,
@@ -116,20 +114,21 @@ object BiliLyricHelper {
                     ?.takeIf { it.isNotEmpty() }
             }
         )
-        val lyricUrl: String = when (lyricUrlOutcome) {
-            is BiliJsonApi.Outcome.Ok ->
-                lyricUrlOutcome.valueAs<String?>() ?: return null
-            is BiliJsonApi.Outcome.BusinessError -> return null
-            is BiliJsonApi.Outcome.HttpError -> {
-                logHttpFailure("请求 mv_lyric", lyricUrlOutcome)
-                return null
-            }
-            is BiliJsonApi.Outcome.RateLimited,
-            is BiliJsonApi.Outcome.Failed -> {
+        val lyricUrl: String = lyricUrlOutcome.fold<String?>(
+            fallback = null,
+            onHttpError = {
+                logHttpFailure("请求 mv_lyric", it)
+                null
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "请求 mv_lyric 失败")
-                return null
+                null
+            },
+            onFailed = {
+                AppLog.d(TAG, "请求 mv_lyric 失败")
+                null
             }
-        }
+        ) ?: return null
 
         val lrc = try {
             val bytes = HttpUtils.getBytes(

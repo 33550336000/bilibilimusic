@@ -12,6 +12,7 @@ import com.tilixibiesi.util.AtomicFileWriter
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.DownloadNotifier
 import com.tilixibiesi.util.DownloadProgress
+import com.tilixibiesi.util.DownloadIo
 
 import android.app.AlertDialog
 import android.content.Context
@@ -352,18 +353,21 @@ object BiliDownloadManager {
             }
 
             val total = conn.contentLength.toLong()
-            var downloaded = 0L
             var lastPercent = fromPercent - 1
             var lastPostAt = 0L
-
-            conn.inputStream.use { input ->
-                FileOutputStream(dest).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var len: Int
-                    while (input.read(buffer).also { len = it } != -1) {
-                        output.write(buffer, 0, len)
-                        downloaded += len
-                        val pct = DownloadProgress.percent(downloaded, total, lastPercent, fromPercent, toPercent)
+            val result = conn.inputStream.use { input ->
+                DownloadIo.copyToFile(
+                    input = input,
+                    target = dest,
+                    expectedBytes = total,
+                    onProgress = { downloaded, expected ->
+                        val pct = DownloadProgress.percent(
+                            downloaded,
+                            expected,
+                            lastPercent,
+                            fromPercent,
+                            toPercent
+                        )
                         val now = System.currentTimeMillis()
                         if (DownloadProgress.shouldEmit(pct, lastPercent, now, lastPostAt)) {
                             lastPercent = pct
@@ -378,11 +382,11 @@ object BiliDownloadManager {
                             )
                         }
                     }
-                }
+                )
             }
             // read 返回 -1 不等于完整：长度不符即视为下载失败并删除临时文件，
             // 避免产出被 CacheManager 误判为已缓存的截断文件。
-            if (total > 0 && dest.length() != total) {
+            if (!result.complete || (total > 0 && dest.length() != total)) {
                 AppLog.d(TAG, "下载长度不符: 期望 $total 实际 ${dest.length()}")
                 dest.delete()
                 handler.post {
@@ -394,7 +398,7 @@ object BiliDownloadManager {
                 }
                 return false
             }
-            if (downloaded <= 0L) {
+            if (result.bytes <= 0L) {
                 dest.delete()
                 return false
             }

@@ -895,22 +895,21 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 PlayInfo(BiliUrls.normalize(url), cid)
             }
         )
-        return when (outcome) {
-            is BiliJsonApi.Outcome.Ok -> outcome.valueAs<PlayInfo?>()
-            is BiliJsonApi.Outcome.BusinessError -> null
-            is BiliJsonApi.Outcome.HttpError -> {
-                AppLog.d(TAG, "解析播放信息失败: HTTP ${outcome.statusCode}")
+        return outcome.fold<PlayInfo?>(
+            fallback = null,
+            onHttpError = {
+                AppLog.d(TAG, "解析播放信息失败: HTTP ${it.statusCode}")
                 null
-            }
-            is BiliJsonApi.Outcome.RateLimited -> {
+            },
+            onRateLimited = {
                 AppLog.d(TAG, "解析播放信息已跳过（限流中）")
                 null
-            }
-            is BiliJsonApi.Outcome.Failed -> {
-                AppLog.d(TAG, "解析播放信息失败: ${outcome.cause?.message}")
+            },
+            onFailed = {
+                AppLog.d(TAG, "解析播放信息失败: ${it.cause?.message}")
                 null
             }
-        }
+        )
     }
     private fun prepareMediaPlayer(url: String, actualStartPos: Int, thisRequestId: Int) {
         mediaPlayer = MediaPlayer().apply {
