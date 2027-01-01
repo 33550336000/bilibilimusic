@@ -30,6 +30,9 @@ object BiliRateLimit {
 
     private const val TAG = "BiliRateLimit"
 
+    /** 内容屏蔽错误码（非风控锁、非登录失效）。 */
+    const val CODE_CONTENT_BLOCKED = -352
+
     private const val FILE_REL = AppPaths.COOKIE_DIR_REL + "/state/state.txt"
 
     const val TEXT_OK = "0"
@@ -329,7 +332,7 @@ object BiliRateLimit {
     fun isRateLimitCode(code: Int): Boolean =
         code == BiliAuthApi.CODE_RATE_LIMITED ||
             code == BiliAuthApi.CODE_FORBIDDEN ||
-            code == -352
+            code == CODE_CONTENT_BLOCKED
 
 /**
  * 业务码是否为登录失效（非风控）：由 [noteBusinessCode] 触发 [BiliCookieStore.suspend]；
@@ -345,7 +348,7 @@ object BiliRateLimit {
         if (isAuthInvalidCode(code)) {
             if (!BiliCookieStore.isSuspended() && BiliCookieStore.hasLogin()) {
                 BiliCookieStore.suspend()
-                AppLog.d(TAG, "登录 Cookie 已失效(-101)，降级为游客/匿名继续可用")
+                AppLog.d(TAG, "登录 Cookie 已失效，降级为游客/匿名继续可用")
             }
             return false
         }

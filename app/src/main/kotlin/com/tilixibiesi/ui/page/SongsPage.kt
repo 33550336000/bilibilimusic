@@ -28,7 +28,6 @@ import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
-import com.tilixibiesi.util.PlatformCompat
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.ShareHelper
 import com.tilixibiesi.util.ToastUtils
@@ -295,8 +294,7 @@ class SongsPage(base: Context) : BasePage(base) {
     }
 
     private fun startMusicService() {
-        // API 26 起才要求用 startForegroundService 拉起需进前台的音乐服务，低版本走 startService
-        PlatformCompat.startForegroundService(this, Intent(this, MusicPlayerService::class.java))
+        MusicServiceCommands.startForeground(this)
     }
 
     /**

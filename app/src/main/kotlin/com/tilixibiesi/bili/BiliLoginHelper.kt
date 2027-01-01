@@ -224,13 +224,11 @@ object BiliLoginHelper {
     private fun createApi23WebViewClient(progress: ProgressBar): WebViewClient {
         return object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                progress.visibility = View.VISIBLE
+                handlePageStarted(progress)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                progress.visibility = View.GONE
-                extractCookie()
-                if (!loggedInThisSession) verifyLoggedIn()
+                handlePageFinished(progress)
             }
 
             override fun onReceivedError(
@@ -247,13 +245,11 @@ object BiliLoginHelper {
     private fun createLegacyWebViewClient(progress: ProgressBar): WebViewClient {
         return object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                progress.visibility = View.VISIBLE
+                handlePageStarted(progress)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                progress.visibility = View.GONE
-                extractCookie()
-                if (!loggedInThisSession) verifyLoggedIn()
+                handlePageFinished(progress)
             }
 
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -266,6 +262,16 @@ object BiliLoginHelper {
                 progress.visibility = View.GONE
             }
         }
+    }
+
+    private fun handlePageStarted(progress: ProgressBar) {
+        progress.visibility = View.VISIBLE
+    }
+
+    private fun handlePageFinished(progress: ProgressBar) {
+        progress.visibility = View.GONE
+        extractCookie()
+        if (!loggedInThisSession) verifyLoggedIn()
     }
 
     // internal 而非 private：onPageFinished 的两个匿名 WebViewClient（API 23+/旧版）

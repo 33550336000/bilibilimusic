@@ -27,28 +27,6 @@ fun JSONObject.str(key: String): String {
 /** 读取可空字符串字段：缺键、JSON null 或空串都返回 null。 */
 fun JSONObject.strOrNull(key: String): String? = str(key).ifEmpty { null }
 
-/** 读取子对象：缺键、JSON null 或不是对象时返回 null。 */
-fun JSONObject.obj(key: String): JSONObject? = optJSONObject(key)
-
-/** 读取子数组：缺键、JSON null 或不是数组时返回 null。 */
-fun JSONObject.arr(key: String): JSONArray? = optJSONArray(key)
-
-/**
- * 宽松遍历数组里的对象元素：标量、嵌套数组、JSON null 元素直接跳过，不抛异常。
- *
- * 适用于"能读多少算多少"的容错路径。注意 [DataFileUtils] 的歌曲列表/歌单读盘**不能**用它：
- * 那里约定坏元素必须让整份文件判为损坏并留 `.bad` 备份，应改用 [requireObjects]。
- */
-fun JSONArray.objects(): Sequence<JSONObject> {
-    val self = this
-    return sequence {
-        for (i in 0 until self.length()) {
-            val item = self.optJSONObject(i)
-            if (item != null) yield(item)
-        }
-    }
-}
-
 /**
  * 严格遍历数组里的对象元素：与 `getJSONObject(i)` 语义一致，遇到非对象元素就抛
  * `JSONException`，由调用方决定是否备份损坏文件。

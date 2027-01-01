@@ -37,6 +37,19 @@ object MusicServiceCommands {
             .onFailure { AppLog.d(TAG, "发送播放命令失败($action): ${it.message}") }
     }
 
+    /**
+     * 通过前台服务入口启动 [MusicPlayerService]。与 [send] 的差异只在启动方式：
+     * API 26+ 必须走 `startForegroundService`，调用方不直接构造 Intent。
+     */
+    fun startForeground(context: Context, action: String? = null, vararg extras: Pair<String, Any>) {
+        val intent = Intent(context, MusicPlayerService::class.java).apply {
+            if (action != null) this.action = action
+            extras.forEach { (key, value) -> putExtraSafely(this, key, value) }
+        }
+        runCatching { PlatformCompat.startForegroundService(context, intent) }
+            .onFailure { AppLog.d(TAG, "前台启动播放服务失败(${action ?: "no-action"}): ${it.message}") }
+    }
+
     private fun putExtraSafely(intent: Intent, key: String, value: Any) {
         when (value) {
             is Boolean -> intent.putExtra(key, value)

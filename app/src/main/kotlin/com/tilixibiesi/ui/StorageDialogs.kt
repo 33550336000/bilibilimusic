@@ -10,7 +10,7 @@ import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.FontUtils
-import com.tilixibiesi.util.PlatformCompat
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.ToastUtils
 
 import android.app.AlertDialog
@@ -81,13 +81,12 @@ class StorageDialogs(
                 return@setOnItemClickListener
             }
             val actualName = CacheManager.nameOf(file)
-            val intent = android.content.Intent(context, MusicPlayerService::class.java).apply {
-                action = MusicPlayerService.ACTION_PLAY_FILE
-                putExtra(MusicPlayerService.EXTRA_FILE_PATH, file.absolutePath)
-                putExtra(MusicPlayerService.EXTRA_DISPLAY_NAME, actualName)
-            }
-            // API 26 起才要求用 startForegroundService 拉起需进前台的音乐服务，低版本走 startService
-            PlatformCompat.startForegroundService(context, intent)
+            MusicServiceCommands.startForeground(
+                context,
+                MusicPlayerService.ACTION_PLAY_FILE,
+                MusicPlayerService.EXTRA_FILE_PATH to file.absolutePath,
+                MusicPlayerService.EXTRA_DISPLAY_NAME to actualName
+            )
             ToastUtils.show(
                 context,
                 LanguageUtils.getString(

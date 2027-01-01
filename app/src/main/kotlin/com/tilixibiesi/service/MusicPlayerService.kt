@@ -217,7 +217,7 @@ class MusicPlayerService : Service(),
         )
 
         resolver = PlaybackResolver(this, mainHandler, session, biliUrls, cacheManager, resolverSource)
-        ticker = ProgressTicker(this, mainHandler, tickerState)
+        ticker = ProgressTicker(mainHandler, tickerState)
         lyrics = Lyrics(this, mainHandler) { notifications.update(session.displayName ?: return@Lyrics, holder.playing()) }
 
         initWifiLock()

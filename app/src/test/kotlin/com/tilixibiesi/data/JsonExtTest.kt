@@ -5,7 +5,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -14,7 +13,7 @@ import org.junit.Test
 /**
  * [JsonExt] 的读取口径：显式 `JSONObject.NULL` 与缺失统一按缺失处理，
  * 屏蔽 JSON-java 与 Android `org.json` 的 `optString` 差异；
- * `objects()` 跳过非对象，`requireObjects()` 惰性抛异常供调用方留 .bad 备份。
+ * `requireObjects()` 惰性抛异常供调用方留 .bad 备份。
  */
 class JsonExtTest {
 
@@ -68,57 +67,15 @@ class JsonExtTest {
         assertNull(obj.strOrNull("n"))
     }
 
-    @Test
-    fun `obj 只在值是对象时返回`() {
-        val obj = JSONObject("""{"o":{"a":1},"s":"x","arr":[],"n":null}""")
-        val child = obj.obj("o")
-        assertNotNull(child)
-        assertEquals(1, child?.optInt("a") ?: -1)
-        assertNull(obj.obj("missing"))
-        assertNull(obj.obj("s"))
-        assertNull(obj.obj("arr"))
-        assertNull(obj.obj("n"))
-    }
+
+
+
+
 
     @Test
-    fun `arr 只在值是数组时返回`() {
-        val obj = JSONObject("""{"a":[1,2],"e":[],"o":{},"s":"x","n":null}""")
-        assertEquals(2, obj.arr("a")?.length() ?: -1)
-        val empty = obj.arr("e")
-        assertNotNull(empty)
-        assertEquals(0, empty?.length() ?: -1)
-        assertNull(obj.arr("missing"))
-        assertNull(obj.arr("o"))
-        assertNull(obj.arr("s"))
-        assertNull(obj.arr("n"))
-    }
-
-    @Test
-    fun `objects 跳过标量 null 与嵌套数组元素`() {
-        val arr = JSONArray("""[{"k":"one"},2,"x",null,[1,2],{"k":"two"}]""")
-        assertEquals(listOf("one", "two"), arr.objects().map { it.str("k") }.toList())
-    }
-
-    @Test
-    fun `objects 对空数组返回空序列`() {
-        assertEquals(0, JSONArray().objects().count())
-        assertEquals(0, JSONArray("[]").objects().count())
-    }
-
-    @Test
-    fun `objects 保留对象元素的原始顺序`() {
-        val arr = JSONArray()
-            .put(JSONObject().put("k", "第一"))
-            .put(JSONObject().put("k", "第二"))
-            .put(JSONObject().put("k", "第三"))
-        assertEquals(listOf("第一", "第二", "第三"), arr.objects().map { it.str("k") }.toList())
-    }
-
-    @Test
-    fun `requireObjects 与 objects 对纯对象数组结果一致`() {
+    fun `requireObjects 对纯对象数组按原顺序返回`() {
         val arr = JSONArray("""[{"k":"one"},{"k":"two"}]""")
         assertEquals(listOf("one", "two"), arr.requireObjects().map { it.str("k") }.toList())
-        assertEquals(arr.objects().map { it.str("k") }.toList(), arr.requireObjects().map { it.str("k") }.toList())
         assertEquals(0, JSONArray().requireObjects().count())
     }
 

@@ -79,6 +79,16 @@ class AppPathsTest {
     }
 
     @Test
+    fun `replaceIllegalFileChars 只替换非法字符`() {
+        assertEquals("a_b", AppPaths.replaceIllegalFileChars("a/b"))
+        assertEquals("  abc  ", AppPaths.replaceIllegalFileChars("  abc  "))
+        assertEquals("abc.", AppPaths.replaceIllegalFileChars("abc."))
+        assertEquals("", AppPaths.replaceIllegalFileChars(""))
+        val long = "a".repeat(300)
+        assertEquals(long, AppPaths.replaceIllegalFileChars(long))
+    }
+
+    @Test
     fun `默认存储根在外部存储且缓存目录不与系统 cache 冲突`() {
         // 默认根是外部存储；运行期可由 ADB storage_root extra 切换。
         assertEquals("/sdcard/.Path/system/axeron/long/Android", StoragePaths.MAIN_ROOT)

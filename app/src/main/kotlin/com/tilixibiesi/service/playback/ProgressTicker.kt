@@ -3,7 +3,6 @@ package com.tilixibiesi.service.playback
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.PlaybackStatsWriter
 
-import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 
@@ -16,10 +15,8 @@ import android.os.SystemClock
  * 调用顺序：广播 → 会话同步 → 统计 → [State.onTick]。
  */
 class ProgressTicker(
-    private val context: Context,
     private val handler: Handler,
-    private val state: State,
-    private val collectStats: Boolean = true
+    private val state: State
 ) {
 
 
@@ -53,7 +50,6 @@ class ProgressTicker(
         const val TAG = "ProgressTicker"
 
         const val TICK_INTERVAL_MS = 1000L
-
 
         const val SEEK_BACK_TOLERANCE_MS = 2_000L
     }
@@ -104,7 +100,7 @@ class ProgressTicker(
         if (state.shouldBroadcast()) state.broadcast(current, duration)
         state.syncSession(current)
 
-        if (collectStats) accumulate(current)
+        accumulate(current)
         state.onTick(current, duration)
     }
 
