@@ -66,6 +66,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_np_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -84,6 +85,7 @@
                     android:gravity="center_vertical">
 
                     <TextView
+                        android:textIsSelectable="true"
                         android:id="@+id/tv_np_artist"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -106,6 +108,7 @@
                 </LinearLayout>
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_np_album"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -133,6 +136,7 @@
                     android:orientation="horizontal">
 
                     <TextView
+                        android:textIsSelectable="true"
                         android:id="@+id/tv_np_cur"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -146,6 +150,7 @@
                         android:layout_weight="1" />
 
                     <TextView
+                        android:textIsSelectable="true"
                         android:id="@+id/tv_np_total"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -252,6 +257,7 @@
             android:paddingBottom="24dp">
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_lrc_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -263,6 +269,7 @@
                 android:ellipsize="end" />
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_lrc_artist"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -274,6 +281,7 @@
                 android:ellipsize="end" />
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_lrc_album"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -302,6 +310,7 @@
             </ScrollView>
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_np_no_lyrics"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"

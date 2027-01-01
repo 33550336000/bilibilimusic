@@ -17,6 +17,7 @@
         android:padding="8dp"
         android:gravity="center_vertical">
         <TextView
+            android:textIsSelectable="true"
             android:id="@+id/tv_playlist_hint"
             android:layout_width="0dp"
             android:layout_height="wrap_content"

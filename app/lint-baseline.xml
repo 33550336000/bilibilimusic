@@ -33,61 +33,6 @@
     <issue
         id="SelectableText"
         message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_me.xml"
-            line="99"
-            column="14"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_me.xml"
-            line="107"
-            column="14"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="                &lt;TextView"
-        errorLine2="                 ~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_search.xml"
-            line="170"
-            column="18"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="                &lt;TextView"
-        errorLine2="                 ~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_search.xml"
-            line="179"
-            column="18"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_search.xml"
-            line="216"
-            column="14"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
         errorLine1="&lt;TextView"
         errorLine2=" ~~~~~~~~">
         <location
@@ -160,72 +105,6 @@
             file="src/main/res/layout/layout_floating_player.xml"
             line="38"
             column="10"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="                &lt;TextView"
-        errorLine2="                 ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="68"
-            column="18"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="                    &lt;TextView"
-        errorLine2="                     ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="86"
-            column="22"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="                &lt;TextView"
-        errorLine2="                 ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="108"
-            column="18"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="254"
-            column="14"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="265"
-            column="14"/>
-    </issue>
-
-    <issue
-        id="SelectableText"
-        message="Consider making the text value selectable by specifying `android:textIsSelectable=&quot;true&quot;`"
-        errorLine1="            &lt;TextView"
-        errorLine2="             ~~~~~~~~">
-        <location
-            file="src/main/res/layout/page_now_playing.xml"
-            line="276"
-            column="14"/>
     </issue>
 
 </issues>

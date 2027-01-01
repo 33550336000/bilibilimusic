@@ -19,6 +19,7 @@
         android:padding="16dp">
 
         <TextView
+            android:textIsSelectable="true"
             android:id="@+id/title_settings_page"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -45,6 +46,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -144,6 +146,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -241,6 +244,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"

@@ -19,6 +19,7 @@
         android:padding="16dp">
 
         <TextView
+            android:textIsSelectable="true"
             android:id="@+id/title_settings_page"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -45,6 +46,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -89,6 +91,7 @@
                     android:importantForAutofill="no" />
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/label_font_color"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -102,6 +105,7 @@
             </FrameLayout>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_slider_desc"
@@ -123,6 +127,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_saturation"
@@ -143,6 +148,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_value"
@@ -163,6 +169,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_font_color_preview"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -172,6 +179,7 @@
                 android:layout_marginBottom="12dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_size_slider_desc"
@@ -192,6 +200,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_font_size_preview"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -221,6 +230,7 @@
                     android:importantForAutofill="no" />
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/label_font_size"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -252,6 +262,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -286,6 +297,7 @@
                 android:layout_marginBottom="12dp" />
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_background_brightness"
@@ -306,6 +318,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_alpha_value"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -314,6 +327,7 @@
                 android:textSize="14sp" />
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_dialog_style"
@@ -323,6 +337,7 @@
                 android:layout_marginBottom="12dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_dialog_bg_color"
@@ -343,6 +358,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_saturation"
@@ -363,6 +379,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_value"
@@ -388,6 +405,7 @@
                 android:gravity="center_vertical"
                 android:layout_marginBottom="12dp">
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_dialog_bg_preview"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -404,6 +422,7 @@
             </LinearLayout>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_dialog_font_color"
@@ -424,6 +443,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_saturation"
@@ -444,6 +464,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_font_color_value"
@@ -469,6 +490,7 @@
                 android:gravity="center_vertical"
                 android:layout_marginBottom="12dp">
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_dialog_font_preview"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -496,6 +518,7 @@
             </LinearLayout>
 
             <TextView
+                android:textIsSelectable="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/label_dialog_alpha"
@@ -516,6 +539,7 @@
                 android:layout_marginBottom="4dp"/>
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_dialog_alpha_preview"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -543,6 +567,7 @@
                 android:layout_marginBottom="12dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"

@@ -73,6 +73,7 @@
             android:indeterminate="true" />
 
         <TextView
+            android:textIsSelectable="true"
             android:id="@+id/tv_searching_hint"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -168,6 +169,7 @@
                 android:paddingBottom="14dp">
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_switch_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -177,6 +179,7 @@
                     android:textSize="16sp" />
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_switch_author"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -214,6 +217,7 @@
             android:paddingEnd="112dp">
 
             <TextView
+                android:textIsSelectable="true"
                 android:id="@+id/tv_video_title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -268,6 +272,7 @@
                     android:layout_weight="1" />
 
                 <TextView
+                    android:textIsSelectable="true"
                     android:id="@+id/tv_video_time"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
