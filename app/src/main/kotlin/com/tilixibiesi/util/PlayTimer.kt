@@ -48,7 +48,11 @@ class PlayTimer(
         endElapsedMs = SystemClock.elapsedRealtime() + seconds * 1000L
         ToastUtils.show(
             context,
-            LanguageUtils.getString(context, R.string.timer_start, formatDuration(seconds))
+            LanguageUtils.getString(
+                context,
+                R.string.timer_start,
+                TimeFormatUtils.formatDuration(seconds.toLong(), context, alwaysIncludeSeconds = false)
+            )
         )
         scheduleAt(endElapsedMs)
     }
@@ -71,14 +75,4 @@ class PlayTimer(
         handler.postAtTime(timeoutRunnable, SystemClock.uptimeMillis() + delayMs)
     }
 
-    private fun formatDuration(totalSeconds: Int): String {
-        val h = totalSeconds / 3600
-        val m = (totalSeconds % 3600) / 60
-        val s = totalSeconds % 60
-        return buildString {
-            if (h > 0) append(LanguageUtils.getString(context, R.string.duration_hours_format, h))
-            if (m > 0) append(LanguageUtils.getString(context, R.string.duration_minutes_format, m))
-            if (s > 0 || isEmpty()) append(LanguageUtils.getString(context, R.string.duration_seconds_format, s))
-        }
-    }
 }

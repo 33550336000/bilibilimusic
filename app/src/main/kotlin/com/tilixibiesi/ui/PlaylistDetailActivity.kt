@@ -1,4 +1,5 @@
 package com.tilixibiesi.ui
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.R
 import com.tilixibiesi.data.DataFileUtils
@@ -159,12 +160,12 @@ class PlaylistDetailActivity : BaseActivity() {
             if (realPos == -1) return@OnItemClickListener
             checkLocalFileForBean(musicBean)
             MusicPlayerService.setQueue(musicList)
-            val intent = Intent(this@PlaylistDetailActivity, MusicPlayerService::class.java).apply {
-                action = MusicPlayerService.ACTION_PLAY
-                putExtra(MusicPlayerService.EXTRA_POSITION, realPos)
-                putExtra(MusicPlayerService.EXTRA_TOGGLE_IF_CURRENT, true)
-            }
-            startService(intent)
+            MusicServiceCommands.send(
+                this@PlaylistDetailActivity,
+                MusicPlayerService.ACTION_PLAY,
+                MusicPlayerService.EXTRA_POSITION to realPos,
+                MusicPlayerService.EXTRA_TOGGLE_IF_CURRENT to true
+            )
             // 本页不持有进度状态，点歌后先让播放条把标题/封面换成这一首，
             // 之后再靠广播把播放状态和进度补齐。
             playbackBar.onTrackSelected(musicBean)

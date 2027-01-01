@@ -459,7 +459,6 @@ class SearchPage(base: Context) : BasePage(base) {
                     (activity as? MainPagerActivity)?.setVideoFullscreen(false)
                     PredictiveBack.unregister(activity, PredictiveBack.TAG_FULLSCREEN_VIDEO)
                 }
-                override fun setSystemUIForFullscreen() = setFullScreen()
                 override fun restoreSystemUI() = this@SearchPage.restoreSystemUI()
                 override fun setFullScreen() = this@SearchPage.setFullScreen()
                 override fun onRequestSwitchNext() {
@@ -1005,8 +1004,7 @@ class SearchPage(base: Context) : BasePage(base) {
     /** 勾选框上挂的数据。`index` 为 -1 表示这一行是分隔标题，不可点。 */
     private class QualityTag(
         val kind: QualityKind,
-        val index: Int,
-        val description: String
+        val index: Int
     )
 
     /** 一行勾选框属于哪一类。 */
@@ -1088,35 +1086,35 @@ class SearchPage(base: Context) : BasePage(base) {
         choices.videoQualities.forEachIndexed { i, q ->
             rows.add(
                 LanguageUtils.getString(this, R.string.video_quality_format, q.description) to
-                    QualityTag(QualityKind.VIDEO, i, q.description)
+                    QualityTag(QualityKind.VIDEO, i)
             )
         }
         if (choices.audioQualities.isNotEmpty()) {
             rows.add(
                 LanguageUtils.getString(this, R.string.separator_audio) to
-                    QualityTag(QualityKind.HEADER, -1, "")
+                    QualityTag(QualityKind.HEADER, -1)
             )
             choices.audioQualities.forEachIndexed { i, q ->
                 rows.add(
                     LanguageUtils.getString(this, R.string.audio_quality_format, q.description) to
-                        QualityTag(QualityKind.AUDIO, i, q.description)
+                        QualityTag(QualityKind.AUDIO, i)
                 )
             }
         }
         rows.add(
             LanguageUtils.getString(this, R.string.subtitle_separator) to
-                QualityTag(QualityKind.HEADER, -1, "")
+                QualityTag(QualityKind.HEADER, -1)
         )
         if (choices.subtitleTracks.isEmpty()) {
             rows.add(
                 LanguageUtils.getString(this, R.string.subtitle_none) to
-                    QualityTag(QualityKind.HEADER, -1, "")
+                QualityTag(QualityKind.HEADER, -1)
             )
         } else {
             choices.subtitleTracks.forEachIndexed { i, t ->
                 rows.add(
                     LanguageUtils.getString(this, R.string.subtitle_option, t.displayName) to
-                        QualityTag(QualityKind.SUBTITLE, i, "")
+                        QualityTag(QualityKind.SUBTITLE, i)
                 )
             }
         }

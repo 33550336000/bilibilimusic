@@ -25,6 +25,5 @@ interface Prefs {
 
         fun apply()
 
-        fun commit(): Boolean
     }
 }

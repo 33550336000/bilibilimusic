@@ -180,19 +180,6 @@ class RootPrefs(
             }
         }
 
-        override fun commit(): Boolean {
-            synchronized(lock) {
-                var next = if (clearAll) mutableMapOf() else HashMap(cache)
-                for (key in removals) next.remove(key)
-                for ((key, value) in pending) {
-                    if (value == null) next.remove(key) else next[key] = value
-                }
-                val seq = writeSeq.incrementAndGet()
-                return persist(next, seq).also { ok ->
-                    if (ok) cache = next
-                }
-            }
-        }
     }
 
     private val lastPersistedSeq = AtomicLong(0)

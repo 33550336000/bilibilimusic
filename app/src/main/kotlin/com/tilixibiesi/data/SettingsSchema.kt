@@ -63,10 +63,7 @@ object SettingsSchema {
     const val ALPHA_MIN = 0
     const val ALPHA_MAX = 100
     const val GLASS_FPS_MIN = 1
-    const val GLASS_FPS_10 = 10
     const val GLASS_FPS_30 = 30
-    const val GLASS_FPS_60 = 60
-    const val GLASS_FPS_120 = 120
     const val GLASS_FPS_144 = 144
     const val AUDIO_FOCUS_CALL_LEVEL = 0
     const val AUDIO_FOCUS_FULL_EXCLUSIVE = 1

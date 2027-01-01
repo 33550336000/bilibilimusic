@@ -1,5 +1,6 @@
 package com.tilixibiesi.data
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.AtomicFileWriter
@@ -220,7 +221,7 @@ object LanguageUtils {
                 conn.connectTimeout = 15000
                 conn.readTimeout = 30000
                 conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
                 if (conn.responseCode !in 200..299) return false
                 val jsonStr = conn.inputStream.bufferedReader().readText()
                 val obj = JSONObject(jsonStr)

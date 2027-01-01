@@ -1,5 +1,6 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.util.AppExecutors
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
@@ -72,11 +73,8 @@ internal object BiliAudioProbe {
             conn.instanceFollowRedirects = true
             conn.requestMethod = "GET"
             conn.setRequestProperty("Range", "bytes=0-${PROBE_BYTES - 1}")
-            conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            )
+            conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+            conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
             val code = conn.responseCode
             if (code !in 200..299) {
                 AppLog.d(TAG, "探针 HTTP $code: ${hostOf(url)}")

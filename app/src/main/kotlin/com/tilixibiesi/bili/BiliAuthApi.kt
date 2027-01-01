@@ -27,9 +27,10 @@ object BiliAuthApi {
         val uname: String?,
         val face: String?,
         val mid: Long
-    ) {
-        val isOk: Boolean get() = code == CODE_OK && !uname.isNullOrEmpty()
-    }
+    )
+
+    /** 业务码是否为登录失效。 */
+    fun isAuthInvalid(code: Int): Boolean = code == CODE_NOT_LOGIN
 
     /**
      * 换匿名身份可能恢复的失败码（[CODE_NOT_LOGIN] / [CODE_RATE_LIMITED] / [CODE_FORBIDDEN]），

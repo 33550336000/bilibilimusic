@@ -1,5 +1,6 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.service.DownloadService
@@ -318,8 +319,7 @@ object BiliDownloadManager {
         }
     }
 
-    private fun sanitize(name: String): String =
-        name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    private fun sanitize(name: String): String = AppPaths.replaceIllegalFileChars(name)
 
     private fun downloadFileWithProgress(
         context: Context,
@@ -338,8 +338,8 @@ object BiliDownloadManager {
             conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
-            conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+            conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
             conn.instanceFollowRedirects = true
 
             val code = conn.responseCode

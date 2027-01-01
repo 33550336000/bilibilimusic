@@ -326,13 +326,16 @@ object BiliRateLimit {
         if (wasLimited || diskLimited) persistOk()
     }
 
-    fun isRateLimitCode(code: Int): Boolean = code == -412 || code == -799 || code == -352
+    fun isRateLimitCode(code: Int): Boolean =
+        code == BiliAuthApi.CODE_RATE_LIMITED ||
+            code == BiliAuthApi.CODE_FORBIDDEN ||
+            code == -352
 
 /**
  * 业务码是否为登录失效（非风控）：由 [noteBusinessCode] 触发 [BiliCookieStore.suspend]；
  * 风控码判定见 [isRateLimitCode]。
  */
-    fun isAuthInvalidCode(code: Int): Boolean = code == -101
+    fun isAuthInvalidCode(code: Int): Boolean = BiliAuthApi.isAuthInvalid(code)
 
 /**
  * 业务层返回码归一处：按当前登录身份把风控码分流为降级 Cookie 或锁 [markLimited]，

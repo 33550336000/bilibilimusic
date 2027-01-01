@@ -86,7 +86,7 @@ object HttpUtils {
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 10000
                 connection.readTimeout = 15000
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+                connection.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
 
                 if (connection.responseCode in 200..299) {
                     reader = BufferedReader(InputStreamReader(connection.inputStream))
@@ -224,8 +224,8 @@ object HttpUtils {
         conn.requestMethod = "GET"
         conn.connectTimeout = connectTimeout
         conn.readTimeout = readTimeout
-        conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+        conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         return conn
     }

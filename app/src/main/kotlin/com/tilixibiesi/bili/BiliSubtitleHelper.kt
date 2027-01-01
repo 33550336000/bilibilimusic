@@ -27,7 +27,7 @@ object BiliSubtitleHelper {
                 val out = ArrayList<BiliSubtitleTrack>(arr.length())
                 for (i in 0 until arr.length()) {
                     val s = arr.optJSONObject(i) ?: continue
-                    val url = normalizeUrl(s.optString("subtitle_url", ""))
+                    val url = BiliUrls.normalize(s.optString("subtitle_url", ""))
                     if (url.isEmpty()) continue
                     val lan = s.optString("lan", "")
                     if (lan.isEmpty()) continue
@@ -36,7 +36,6 @@ object BiliSubtitleHelper {
                             lan = lan,
                             lanDoc = s.optString("lan_doc", "").ifEmpty { lan },
                             subtitleUrl = url,
-                            id = s.optString("id_str", ""),
                             isAi = s.optInt("ai_type", 0) != 0 || lan.startsWith("ai-")
                         )
                     )
@@ -126,6 +125,4 @@ object BiliSubtitleHelper {
         val ms = total % 1000
         return String.format(java.util.Locale.ROOT, "%02d:%02d:%02d,%03d", h, m, s, ms)
     }
-
-    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 }

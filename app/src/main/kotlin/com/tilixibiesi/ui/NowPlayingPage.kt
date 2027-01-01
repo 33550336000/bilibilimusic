@@ -1,5 +1,6 @@
 package com.tilixibiesi.ui
 
+import com.tilixibiesi.util.TimeFormatUtils
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliCoverLoader
 import com.tilixibiesi.bili.BiliLyric
@@ -47,7 +48,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 
-import java.util.Locale
 
 /**
  * 「正在播放」全屏页。由 [com.tilixibiesi.ui.page.SongsPage] 懒加载创建并持有。
@@ -412,7 +412,7 @@ class NowPlayingPage(
     private fun setupSeekBars() {
         sbProgress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) tvCur.text = formatTime(progress)
+                if (fromUser) tvCur.text = TimeFormatUtils.formatPlaybackTime(progress)
             }
 
             override fun onStartTrackingTouch(sb: SeekBar?) {
@@ -641,11 +641,11 @@ class NowPlayingPage(
 
         if (durationMs != null && durationMs > 0) {
             if (sbProgress.max != durationMs) sbProgress.max = durationMs
-            tvTotal.text = formatTime(durationMs)
+            tvTotal.text = TimeFormatUtils.formatPlaybackTime(durationMs)
         }
         if (positionMs != null && !isUserSeeking) {
             sbProgress.progress = positionMs.coerceIn(0, sbProgress.max.coerceAtLeast(0))
-            tvCur.text = formatTime(positionMs)
+            tvCur.text = TimeFormatUtils.formatPlaybackTime(positionMs)
             updateLyricHighlight(positionMs)
         }
     }
@@ -800,11 +800,6 @@ class NowPlayingPage(
         val view = lyricLines.getOrNull(index) ?: return
         val target = view.top - (svLyrics.height - view.height) / 2
         svLyrics.smoothScrollTo(0, target.coerceAtLeast(0))
-    }
-
-    private fun formatTime(ms: Int): String {
-        val sec = (ms / 1000).coerceAtLeast(0)
-        return String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
     }
 
     private fun dp(value: Float): Int = (value * context.resources.displayMetrics.density).toInt()

@@ -1,7 +1,6 @@
 package com.tilixibiesi.util
 
-import com.tilixibiesi.util.bestEffort
-
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.R
 import com.tilixibiesi.service.DownloadService
 import com.tilixibiesi.bili.BiliApiHelper
@@ -295,13 +294,10 @@ class CacheManager {
             conn.connectTimeout = 15000
             conn.readTimeout = 20000
             conn.requestMethod = "GET"
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            )
+            conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
             conn.setRequestProperty("Accept", "*/*")
             if (BiliApiHelper.needsBiliHeaders(url)) {
-                conn.setRequestProperty("Referer", "https://www.bilibili.com/")
+                conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
                 conn.setRequestProperty("Origin", "https://www.bilibili.com")
             }
 
@@ -367,8 +363,8 @@ class CacheManager {
             try {
                 conn.connectTimeout = 15000
                 conn.readTimeout = 20000
-                conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+                conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
                 if (conn.responseCode == 200) {
                     conn.inputStream.use { input ->
                         FileOutputStream(tempFile).use { output -> input.copyTo(output) }

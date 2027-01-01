@@ -1,5 +1,6 @@
 package com.tilixibiesi.service
 
+import com.tilixibiesi.util.MediaSessionManager
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliLyric
 import com.tilixibiesi.data.LanguageUtils
@@ -175,14 +176,7 @@ class VideoPlaybackService : Service() {
                 if (known) positionMs.coerceAtLeast(0) else PlaybackState.PLAYBACK_POSITION_UNKNOWN,
                 if (playing) 1.0f else 0f
             )
-            .setActions(
-                PlaybackState.ACTION_PLAY or
-                    PlaybackState.ACTION_PAUSE or
-                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackState.ACTION_SKIP_TO_NEXT or
-                    PlaybackState.ACTION_STOP or
-                    PlaybackState.ACTION_SEEK_TO
-            )
+            .setActions(MediaSessionManager.PLAYBACK_ACTIONS)
         return builder.build()
     }
 

@@ -1,5 +1,6 @@
 package com.tilixibiesi.ui.page
 
+import com.tilixibiesi.data.SettingsSchema
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.data.LanguageUtils
@@ -313,10 +314,14 @@ internal fun SettingsPage.restoreDefaultSettings() {
 }
 
 private fun SettingsPage.resetFontAndBackgroundControls() {
-    SpUtils.saveBackgroundAlpha(this, 100)
-    findViewById<SeekBar>(R.id.sb_background_alpha)?.progress = 100
+    SpUtils.saveBackgroundAlpha(this, SettingsSchema.DEFAULT_BACKGROUND_ALPHA)
+    findViewById<SeekBar>(R.id.sb_background_alpha)?.progress = SettingsSchema.DEFAULT_BACKGROUND_ALPHA
     findViewById<TextView>(R.id.tv_alpha_value)?.text =
-        LanguageUtils.getString(this, R.string.current_brightness, 100)
+        LanguageUtils.getString(
+            this,
+            R.string.current_brightness,
+            SettingsSchema.DEFAULT_BACKGROUND_ALPHA
+        )
 
     val defaultColor = Color.parseColor(SpUtils.DEFAULT_FONT_COLOR)
     beginFontColorSync()
@@ -330,26 +335,30 @@ private fun SettingsPage.resetFontAndBackgroundControls() {
     findViewById<TextView>(R.id.tv_font_color_preview)?.text =
         LanguageUtils.getString(this, R.string.current_color, SpUtils.DEFAULT_FONT_COLOR)
 
-    SpUtils.saveFontSize(this, 15)
-    findViewById<SeekBar>(R.id.sb_font_size)?.progress = 15
+    SpUtils.saveFontSize(this, SettingsSchema.DEFAULT_FONT_SIZE)
+    findViewById<SeekBar>(R.id.sb_font_size)?.progress = SettingsSchema.DEFAULT_FONT_SIZE
     findViewById<EditText>(R.id.et_font_size_input)?.setText(
-        String.format(Locale.getDefault(), "%d", 15)
+        String.format(Locale.getDefault(), "%d", SettingsSchema.DEFAULT_FONT_SIZE)
     )
     findViewById<TextView>(R.id.tv_font_size_preview)?.apply {
-        text = LanguageUtils.getString(this@resetFontAndBackgroundControls, R.string.current_font_size, 15)
-        textSize = 15f
+        text = LanguageUtils.getString(
+            this@resetFontAndBackgroundControls,
+            R.string.current_font_size,
+            SettingsSchema.DEFAULT_FONT_SIZE
+        )
+        textSize = SettingsSchema.DEFAULT_FONT_SIZE.toFloat()
     }
 }
 
 private fun SettingsPage.resetDialogStyleControls() {
-    SpUtils.saveDialogBgColor(this, "#FFFFFF")
-    SpUtils.saveDialogFontColor(this, "")
-    SpUtils.saveDialogAlpha(this, 100)
+    SpUtils.saveDialogBgColor(this, SettingsSchema.DEFAULT_DIALOG_BG_COLOR)
+    SpUtils.saveDialogFontColor(this, SettingsSchema.DEFAULT_DIALOG_FONT_COLOR)
+    SpUtils.saveDialogAlpha(this, SettingsSchema.DEFAULT_DIALOG_ALPHA)
 
     val white = Color.WHITE
     applyDialogBgColorToPicker(white)
     findViewById<TextView>(R.id.tv_dialog_bg_preview)?.text =
-        LanguageUtils.getString(this, R.string.current_color, "#FFFFFF")
+        LanguageUtils.getString(this, R.string.current_color, SettingsSchema.DEFAULT_DIALOG_BG_COLOR)
     findViewById<View>(R.id.view_dialog_bg_sample)?.setBackgroundColor(white)
 
     val globalFontColor = FontUtils.color(this)
@@ -362,7 +371,11 @@ private fun SettingsPage.resetDialogStyleControls() {
         )
     findViewById<View>(R.id.view_dialog_font_sample)?.setBackgroundColor(globalFontColor)
 
-    findViewById<SeekBar>(R.id.sb_dialog_alpha)?.progress = 100
+    findViewById<SeekBar>(R.id.sb_dialog_alpha)?.progress = SettingsSchema.DEFAULT_DIALOG_ALPHA
     findViewById<TextView>(R.id.tv_dialog_alpha_preview)?.text =
-        LanguageUtils.getString(this, R.string.current_alpha, 100)
+        LanguageUtils.getString(
+            this,
+            R.string.current_alpha,
+            SettingsSchema.DEFAULT_DIALOG_ALPHA
+        )
 }

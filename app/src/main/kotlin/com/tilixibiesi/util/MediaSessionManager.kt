@@ -26,6 +26,15 @@ class MediaSessionManager {
 
     companion object {
         private const val TAG = "MediaSessionManager"
+
+        /** 音乐与视频媒体会话共用的可控制能力，避免两处按钮集合漂移。 */
+        val PLAYBACK_ACTIONS: Long =
+            PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SKIP_TO_NEXT or
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SEEK_TO
     }
 
     private var mediaSession: MediaSession? = null
@@ -65,14 +74,7 @@ class MediaSessionManager {
             setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_NONE, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
-                    .setActions(
-                        PlaybackState.ACTION_PLAY or
-                                PlaybackState.ACTION_PAUSE or
-                                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                                PlaybackState.ACTION_SKIP_TO_NEXT or
-                                PlaybackState.ACTION_STOP or
-                                PlaybackState.ACTION_SEEK_TO
-                    )
+                    .setActions(PLAYBACK_ACTIONS)
                     .build()
             )
             isActive = true
@@ -112,14 +114,7 @@ class MediaSessionManager {
                     if (hasPosition) position.coerceAtLeast(0) else PlaybackState.PLAYBACK_POSITION_UNKNOWN,
                     speed
                 )
-                .setActions(
-                    PlaybackState.ACTION_PLAY or
-                            PlaybackState.ACTION_PAUSE or
-                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                            PlaybackState.ACTION_SKIP_TO_NEXT or
-                            PlaybackState.ACTION_STOP or
-                            PlaybackState.ACTION_SEEK_TO
-                )
+                .setActions(PLAYBACK_ACTIONS)
                 .build()
         )
     }

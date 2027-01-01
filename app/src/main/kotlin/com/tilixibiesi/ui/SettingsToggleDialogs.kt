@@ -1,5 +1,6 @@
 package com.tilixibiesi.ui
 
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.data.LanguageUtils
@@ -11,7 +12,6 @@ import com.tilixibiesi.util.ToastUtils
 
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.widget.Button
 
 class SettingsToggleDialogs(
@@ -171,9 +171,7 @@ class SettingsToggleDialogs(
                     btn.text = str(R.string.btn_play_mode_format, modes[which])
                     dialog.dismiss()
                     ToastUtils.show(context, str(R.string.toast_play_mode_changed, modes[which]))
-                    context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                        action = MusicPlayerService.ACTION_UPDATE_FOCUS_MODE
-                    })
+                    MusicServiceCommands.send(context, MusicPlayerService.ACTION_UPDATE_FOCUS_MODE)
                 }
                 .setNegativeButton(str(R.string.btn_cancel), null)
         )

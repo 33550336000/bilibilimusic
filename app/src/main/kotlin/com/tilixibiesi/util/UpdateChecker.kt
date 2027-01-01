@@ -1,5 +1,6 @@
 package com.tilixibiesi.util
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.network.HttpUtils
 
@@ -68,8 +69,7 @@ object UpdateChecker {
     /** 一个可下载的新版本；[stamp] 即 versionName，[url] 为原始 GitHub 地址。 */
     data class Update(
         val stamp: String,
-        val url: String,
-        val sizeBytes: Long
+        val url: String
     )
 
     /** 下载到本地的 APK 目录。 */
@@ -116,7 +116,7 @@ object UpdateChecker {
             val stamp = STAMP_PATTERN.find(name)?.value ?: continue
             if (!isNewer(stamp, currentVersionName)) continue
             if (best == null || stamp > best.stamp) {
-                best = Update(stamp, url, asset.optLong("size", 0L))
+                best = Update(stamp, url)
             }
         }
         return best
@@ -241,19 +241,9 @@ object UpdateChecker {
         return ranked.sortedBy { it.second }.map { it.first }
     }
 
-    /** 测速选出的最优下载地址；全军覆没时退回链接池原顺序（原站排第一）。 */
-    fun pickFastestUrl(url: String): String {
-        val urls = candidateUrls(url)
-        if (urls.isEmpty()) return url
-        return rankByLatency(urls).firstOrNull() ?: urls.first()
-    }
-
     private fun applyDownloadHeaders(conn: HttpURLConnection) {
-        conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-        conn.setRequestProperty(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-        )
+        conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+        conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
     }
 
     /**

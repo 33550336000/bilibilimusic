@@ -3,7 +3,6 @@ package com.tilixibiesi.util
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.tilixibiesi.data.SpUtils
-import kotlin.math.round
 
 /**
  * 探测视频的帧率，用于设置视频背景时自动把玻璃刷新率对齐到背景帧率。

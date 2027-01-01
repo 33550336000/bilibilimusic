@@ -1,5 +1,6 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.network.HttpUtils
 import com.tilixibiesi.util.AppLog
 import com.tilixibiesi.util.bestEffort
@@ -42,8 +43,8 @@ object BiliDanmakuLoader {
     fun fetch(cid: Long, cookie: String = "", request: Request? = null): List<DanmakuItem>? {
         if (cid <= 0) return null
         val headers = mutableMapOf(
-            "Referer" to "https://www.bilibili.com/",
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            "Referer" to HttpRequestDefaults.BILI_REFERER,
+            "User-Agent" to HttpRequestDefaults.DESKTOP_CHROME_UA
         )
         if (cookie.isNotEmpty()) headers["Cookie"] = cookie
         return try {

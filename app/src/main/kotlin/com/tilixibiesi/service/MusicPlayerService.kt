@@ -1,8 +1,8 @@
 package com.tilixibiesi.service
 
+import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.R
 import com.tilixibiesi.bili.BiliHistoryHelper
-import com.tilixibiesi.bili.BiliSearchHelper
 import com.tilixibiesi.data.DataFileUtils
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
@@ -37,7 +37,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import android.widget.Toast
 
 import java.io.File
@@ -151,30 +150,18 @@ class MusicPlayerService : Service(),
 
         fun pauseForVideoPlayback(context: Context) {
             if (!isServiceRunning) return
-            bestEffort {
-                context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                    action = ACTION_PAUSE_FOR_VIDEO
-                })
-            }
+            MusicServiceCommands.send(context, ACTION_PAUSE_FOR_VIDEO)
         }
 
         fun refreshAudioQuality(context: Context) {
             if (!isServiceRunning) return
-            bestEffort {
-                context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                    action = ACTION_UPDATE_AUDIO_QUALITY
-                })
-            }
+            MusicServiceCommands.send(context, ACTION_UPDATE_AUDIO_QUALITY)
         }
 
         /** 重命名/恢复原名后调用，重发通知、锁屏与播放状态广播；服务未启动时无出口，无需补推。 */
         fun refreshCurrentTrackInfo(context: Context) {
             if (!isServiceRunning) return
-            bestEffort {
-                context.startService(Intent(context, MusicPlayerService::class.java).apply {
-                    action = ACTION_REFRESH_TRACK_INFO
-                })
-            }
+            MusicServiceCommands.send(context, ACTION_REFRESH_TRACK_INFO)
         }
     }
 

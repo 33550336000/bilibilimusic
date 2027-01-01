@@ -40,8 +40,6 @@ object BiliLoginHelper {
 
     private const val TAG = "BiliLoginHelper"
 
-    const val CODE_NOT_LOGIN = -101
-
     private const val LOGIN_URL = "https://passport.bilibili.com/login"
     private const val COOKIE_QUERY_URL = "https://bilibili.com"
 
@@ -64,7 +62,7 @@ object BiliLoginHelper {
     val isShowing: Boolean
         get() = webView != null
 
-    fun isAuthInvalid(code: Int): Boolean = code == CODE_NOT_LOGIN
+    fun isAuthInvalid(code: Int): Boolean = BiliAuthApi.isAuthInvalid(code)
 
     fun ensureLoggedIn(activity: Activity?, onReady: () -> Unit) {
         val target = activity ?: ActivityTracker.current()

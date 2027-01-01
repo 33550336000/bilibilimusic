@@ -116,12 +116,12 @@ object BiliSearchHelper {
                         val base = a.optString("baseUrl", "")
                         if (id == 0 || base.isEmpty() || byId.containsKey(id)) continue
 
-                        val urls = mutableListOf(normalizeUrl(base))
+                        val urls = mutableListOf(BiliUrls.normalize(base))
                         val backup = a.optJSONArray("backupUrl")
                         if (backup != null) {
                             for (j in 0 until backup.length()) {
                                 val u = backup.optString(j, "")
-                                if (u.isNotEmpty()) urls.add(normalizeUrl(u))
+                                if (u.isNotEmpty()) urls.add(BiliUrls.normalize(u))
                             }
                         }
                         byId[id] = urls
@@ -161,7 +161,7 @@ object BiliSearchHelper {
             parse = { obj ->
                 val durl = obj.optJSONObject("data")?.optJSONArray("durl")
                 if (durl == null || durl.length() <= 0) emptyList()
-                else listOf(normalizeUrl(durl.optJSONObject(0)?.optString("url", "").orEmpty()))
+                else listOf(BiliUrls.normalize(durl.optJSONObject(0)?.optString("url", "").orEmpty()))
                     .filter { it.isNotEmpty() }
             }
         )
@@ -182,8 +182,6 @@ object BiliSearchHelper {
             }
         }
     }
-
-    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 
     private fun logHttpFailure(name: String, e: BiliJsonApi.Outcome.HttpError) {
         if (e.isRateLimited) {
@@ -326,7 +324,7 @@ object BiliSearchHelper {
                                     quality = v.optInt("id", 0),
                                     description = v.optString("codecs", "") + " " +
                                         formatResolution(v.optInt("width", 0), v.optInt("height", 0)),
-                                    videoUrl = normalizeUrl(base),
+                                    videoUrl = BiliUrls.normalize(base),
                                     audioUrl = null
                                 )
                             )
@@ -344,7 +342,7 @@ object BiliSearchHelper {
                                     description = a.optString("codecs", "") +
                                         " " + (a.optInt("bandwidth", 0) / 1000).toString() + "kbps",
                                     videoUrl = null,
-                                    audioUrl = normalizeUrl(base)
+                                    audioUrl = BiliUrls.normalize(base)
                                 )
                             )
                         }

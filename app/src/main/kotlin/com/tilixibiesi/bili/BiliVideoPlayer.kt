@@ -1,4 +1,6 @@
 package com.tilixibiesi.bili
+import com.tilixibiesi.util.TimeFormatUtils
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.R
 import com.tilixibiesi.data.LanguageUtils
 import com.tilixibiesi.data.SpUtils
@@ -31,7 +33,6 @@ import android.view.*
 import android.widget.*
 
 import java.lang.ref.WeakReference
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 /**
  * 全屏 B 站视频播放器：SurfaceTexture 渲染 + 手势控制 + 弹幕 + 字幕 + 记忆播放进度。
@@ -45,7 +46,6 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     interface Callback {
         fun onFullscreenOpened()
         fun onFullscreenClosed()
-        fun setSystemUIForFullscreen()
         fun restoreSystemUI()
         fun setFullScreen()
         fun onRequestSwitchNext()
@@ -235,8 +235,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 if (fromUser) {
                     tvTime.text = context.getString(
                         R.string.player_time_format,
-                        formatTime(progress),
-                        formatTime(mediaPlayer?.duration ?: 0)
+                        TimeFormatUtils.formatPlaybackTime(progress),
+                        TimeFormatUtils.formatPlaybackTime(mediaPlayer?.duration ?: 0)
                     )
                 }
             }
@@ -551,8 +551,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
         seekBar.progress = pos.coerceIn(0, duration)
         tvTime.text = context.getString(
             R.string.player_time_format,
-            formatTime(pos),
-            formatTime(duration)
+            TimeFormatUtils.formatPlaybackTime(pos),
+            TimeFormatUtils.formatPlaybackTime(duration)
         )
     }
 
@@ -577,7 +577,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
     fun onConfigurationChanged(newConfig: Configuration) {
         if (layoutFullscreen.visibility == View.VISIBLE) {
             handler.post {
-                callback?.setSystemUIForFullscreen()
+                callback?.setFullScreen()
                 updateControlsPositionForOrientation(newConfig.orientation)
                 textureView.post { updateLayoutForOrientation() }
             }
@@ -793,8 +793,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                         seekBar.progress = position
                         tvTime.text = context.getString(
                             R.string.player_time_format,
-                            formatTime(position),
-                            formatTime(duration)
+                            TimeFormatUtils.formatPlaybackTime(position),
+                            TimeFormatUtils.formatPlaybackTime(duration)
                         )
                     }
                 }
@@ -923,8 +923,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 seekBar.progress = mp.currentPosition
                 tvTime.text = context.getString(
                     R.string.player_time_format,
-                    formatTime(mp.currentPosition),
-                    formatTime(mp.duration)
+                    TimeFormatUtils.formatPlaybackTime(mp.currentPosition),
+                    TimeFormatUtils.formatPlaybackTime(mp.duration)
                 )
             }
 
@@ -950,8 +950,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 seekBar.max = mp.duration
                 tvTime.text = context.getString(
                     R.string.player_time_format,
-                    formatTime(mp.currentPosition),
-                    formatTime(mp.duration)
+                    TimeFormatUtils.formatPlaybackTime(mp.currentPosition),
+                    TimeFormatUtils.formatPlaybackTime(mp.duration)
                 )
                 startProgressUpdater()
                 hideAllControls()
@@ -973,7 +973,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
                 seekBar.progress = 0
                 tvTime.text = context.getString(
                     R.string.player_time_placeholder,
-                    formatTime(mediaPlayer?.duration ?: 0)
+                    TimeFormatUtils.formatPlaybackTime(mediaPlayer?.duration ?: 0)
                 )
                 startProgressUpdater()
                 resumeDanmakuIfPlaying()
@@ -988,8 +988,8 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
 
             try {
                 val headers = mapOf(
-                    "Referer" to "https://www.bilibili.com/",
-                    "User-Agent" to "Mozilla/5.0"
+                    "Referer" to HttpRequestDefaults.BILI_REFERER,
+                    "User-Agent" to HttpRequestDefaults.DESKTOP_CHROME_UA
                 )
                 setDataSource(activity, Uri.parse(url), headers)
                 prepareAsync()
@@ -1052,7 +1052,7 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
 
                 tvTitle.text = video.title
                 layoutFullscreen.visibility = View.VISIBLE
-                callback?.setSystemUIForFullscreen()
+                callback?.setFullScreen()
                 if (Build.VERSION.SDK_INT >= 23) {
                     activity.window.decorView.foreground = null
                 }
@@ -1094,8 +1094,4 @@ class BiliVideoPlayer(private val activity: BaseActivity) : VideoPlaybackControl
 
     private fun dpToPx(dp: Int): Int = (dp * activity.resources.displayMetrics.density).toInt()
 
-    private fun formatTime(ms: Int): String {
-        val sec = ms / 1000
-        return String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
-    }
 }

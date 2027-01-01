@@ -1,5 +1,6 @@
 package com.tilixibiesi.service.playback
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.bili.BiliAudioProbe
 import com.tilixibiesi.bili.BiliAudioQuality
 import com.tilixibiesi.bili.BiliSearchHelper
@@ -80,10 +81,10 @@ class PlaybackResolver(
     }
 
     fun headers(path: String): Map<String, String> =
-        if (path.startsWith("http") && com.tilixibiesi.bili.BiliApiHelper.needsBiliHeaders(path)) {
+        if (com.tilixibiesi.bili.BiliApiHelper.needsBiliHeaders(path)) {
             mapOf(
-                "Referer" to "https://www.bilibili.com/",
-                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                "Referer" to HttpRequestDefaults.BILI_REFERER,
+                "User-Agent" to HttpRequestDefaults.DESKTOP_CHROME_UA
             )
         } else {
             emptyMap()

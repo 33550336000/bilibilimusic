@@ -4,7 +4,6 @@ data class BiliSubtitleTrack(
     val lan: String,
     val lanDoc: String,
     val subtitleUrl: String,
-    val id: String = "",
     val isAi: Boolean = false
 ) {
     val displayName: String

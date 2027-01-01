@@ -32,10 +32,6 @@ object PrefsManager {
     @Volatile
     private var languagePrefs: RootPrefs? = null
 
-    @Volatile
-    var rootPath: String = StoragePaths.MAIN_ROOT
-        private set
-
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
@@ -44,7 +40,6 @@ object PrefsManager {
             val app = context.applicationContext
             val root = resolveRoot(app)
             StoragePaths.setRoot(root)
-            rootPath = root
 
             mainPrefs = RootPrefs { File(root, CONFIG_REL_PATH) }
             languagePrefs = RootPrefs { File(root, LANGUAGE_REL_PATH) }

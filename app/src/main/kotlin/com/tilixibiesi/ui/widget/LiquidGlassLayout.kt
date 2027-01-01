@@ -1,8 +1,6 @@
 package com.tilixibiesi.ui.widget
 
-import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.util.AppLog
-import com.tilixibiesi.util.BackgroundVideoView
 import com.tilixibiesi.util.bestEffort
 
 import android.animation.ValueAnimator
@@ -26,7 +24,6 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View

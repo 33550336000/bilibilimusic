@@ -82,8 +82,11 @@ object AppPaths {
 
     private const val MAX_NAME_LENGTH = 100
 
+    /** 只替换 FAT/Windows 非法文件名字符，不改变其它字符或长度。 */
+    fun replaceIllegalFileChars(name: String): String = name.replace(ILLEGAL_FILE_CHARS, "_")
+
     fun sanitizeName(name: String): String {
-        val cleaned = name.replace(ILLEGAL_FILE_CHARS, "_").trim().trimEnd('.')
+        val cleaned = replaceIllegalFileChars(name).trim().trimEnd('.')
         val limited = if (cleaned.length > MAX_NAME_LENGTH) cleaned.substring(0, MAX_NAME_LENGTH) else cleaned
         return limited.trimEnd('.', ' ').ifEmpty { "unnamed" }
     }

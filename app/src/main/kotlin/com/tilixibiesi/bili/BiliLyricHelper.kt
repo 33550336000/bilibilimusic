@@ -133,7 +133,7 @@ object BiliLyricHelper {
 
         val lrc = try {
             val bytes = HttpUtils.getBytes(
-                normalizeUrl(lyricUrl),
+                BiliUrls.normalize(lyricUrl),
                 headersWithCookie(cookie),
                 connectTimeout = TIMEOUT_MS,
                 readTimeout = TIMEOUT_MS
@@ -214,6 +214,4 @@ object BiliLyricHelper {
         val last = lines.last().fromSec
         return last <= durationSec + 120f
     }
-
-    private fun normalizeUrl(u: String): String = BiliUrls.normalize(u)
 }

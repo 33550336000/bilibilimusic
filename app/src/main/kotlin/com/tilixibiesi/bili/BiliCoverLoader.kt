@@ -1,5 +1,7 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.util.BitmapDecodeUtils
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.R
 import com.tilixibiesi.data.AppPaths
 import com.tilixibiesi.model.MusicBean
@@ -272,11 +274,8 @@ object BiliCoverLoader {
         return try {
             conn.connectTimeout = 10000
             conn.readTimeout = 15000
-            conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            )
+            conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
+            conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
             // 之前不看状态码：403/404 时 inputStream 抛 IOException，被外层当成网络失败
             // 记进 failed 集合，但日志里看不出去别。这里显式判一次。
             val code = conn.responseCode
@@ -307,13 +306,6 @@ object BiliCoverLoader {
         }
     }
 
-    private fun decodeCapped(bytes: ByteArray, maxDimension: Int = MAX_DECODE_DIMENSION): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        var longest = maxOf(bounds.outWidth, bounds.outHeight)
-        while (longest / sample > maxDimension) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    }
+    private fun decodeCapped(bytes: ByteArray, maxDimension: Int = MAX_DECODE_DIMENSION): Bitmap? =
+        BitmapDecodeUtils.decodeSampled(bytes, maxDimension)
 }

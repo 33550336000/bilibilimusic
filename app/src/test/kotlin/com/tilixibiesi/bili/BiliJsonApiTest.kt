@@ -1,5 +1,6 @@
 package com.tilixibiesi.bili
 
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.network.HttpUtils
 
 import org.junit.Assert.assertEquals
@@ -488,10 +489,7 @@ class BiliJsonApiTest {
     fun `apiHeaders 带 Referer、桌面 UA 与非空 Cookie`() {
         val withCookie = BiliRequestHeaders.apiHeaders("SESSDATA=abc")
         assertEquals("https://www.bilibili.com/", withCookie["Referer"])
-        assertEquals(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            withCookie["User-Agent"]
-        )
+        assertEquals(HttpRequestDefaults.DESKTOP_CHROME_UA, withCookie["User-Agent"])
         assertEquals("SESSDATA=abc", withCookie["Cookie"])
         assertEquals(3, withCookie.size)
 

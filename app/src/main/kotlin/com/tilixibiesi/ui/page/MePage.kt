@@ -39,11 +39,11 @@ class MePage(base: Context) : BasePage(base) {
     private companion object {
         private const val TAG = "MePage"
 
-        const val CODE_OK = 0
-        const val CODE_NOT_LOGIN = BiliLoginHelper.CODE_NOT_LOGIN
-        const val CODE_RATE_LIMITED = -412
-        const val CODE_FORBIDDEN = -799
-        const val CODE_NETWORK_ERROR = -1
+        const val CODE_OK = BiliAuthApi.CODE_OK
+        const val CODE_NOT_LOGIN = BiliAuthApi.CODE_NOT_LOGIN
+        const val CODE_RATE_LIMITED = BiliAuthApi.CODE_RATE_LIMITED
+        const val CODE_FORBIDDEN = BiliAuthApi.CODE_FORBIDDEN
+        const val CODE_NETWORK_ERROR = BiliAuthApi.CODE_NETWORK_ERROR
 
         const val DEDUP_INTERVAL_MS = 2_000L
 

@@ -1,4 +1,6 @@
 package com.tilixibiesi.bili
+import com.tilixibiesi.util.BitmapDecodeUtils
+import com.tilixibiesi.network.HttpRequestDefaults
 import com.tilixibiesi.R
 import com.tilixibiesi.model.BiliVideo
 import com.tilixibiesi.ui.widget.LiquidGlassLayout
@@ -7,7 +9,6 @@ import com.tilixibiesi.util.bestEffort
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -267,19 +268,8 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
         return view
     }
 
-    private fun decodeCapped(input: java.io.InputStream): Bitmap? {
-        val bytes = input.readBytes()
-        if (bytes.isEmpty()) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        var longest = maxOf(bounds.outWidth, bounds.outHeight)
-        while (longest / sample > MAX_DECODE_DIMENSION) sample *= 2
-        return BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        )
-    }
+    private fun decodeCapped(input: java.io.InputStream): Bitmap? =
+        BitmapDecodeUtils.decodeSampled(input.readBytes(), MAX_DECODE_DIMENSION)
 
     private fun loadImageWithRetry(coverUrl: String, maxRetries: Int) {
         var retries = 0
@@ -290,8 +280,8 @@ class BiliVideoGridAdapter(private val context: Context) : BaseAdapter() {
                 conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                conn.setRequestProperty("Referer", "https://www.bilibili.com/")
+                conn.setRequestProperty("User-Agent", HttpRequestDefaults.DESKTOP_CHROME_UA)
+                conn.setRequestProperty("Referer", HttpRequestDefaults.BILI_REFERER)
                 conn.useCaches = true
 
                 if (conn.responseCode in 200..299) {

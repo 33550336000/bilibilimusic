@@ -1,5 +1,6 @@
 package com.tilixibiesi.data
 
+import com.tilixibiesi.util.TimeFormatUtils
 import com.tilixibiesi.R
 import com.tilixibiesi.service.MusicPlayerService
 import com.tilixibiesi.util.AppExecutors
@@ -132,20 +133,8 @@ object PlaybackStatsManager {
         }
     }
 
-    fun formatDuration(seconds: Long, context: Context): String {
-        val h = seconds / 3600
-        val m = (seconds % 3600) / 60
-        val s = seconds % 60
-        val parts = mutableListOf<String>()
-        if (h > 0) {
-            parts.add(LanguageUtils.getString(context, R.string.duration_hours_format, h.toInt()))
-        }
-        if (m > 0) {
-            parts.add(LanguageUtils.getString(context, R.string.duration_minutes_format, m.toInt()))
-        }
-        parts.add(LanguageUtils.getString(context, R.string.duration_seconds_format, s.toInt()))
-        return parts.joinToString("")
-    }
+    fun formatDuration(seconds: Long, context: Context): String =
+        TimeFormatUtils.formatDuration(seconds, context)
 
     fun loadPlaybackDetailsAsync(onResult: (Map<String, Map<String, Long>>) -> Unit) {
         AppExecutors.io.execute {
