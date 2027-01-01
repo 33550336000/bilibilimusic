@@ -17,7 +17,9 @@ import java.util.Random
 
 /**
  * 播放队列：主列表、B 站收藏历史、本地文件三种取值域的推进；优先级不可改：文件 > 历史 > 主列表。
- * 线程约定：播放控制（[step] / [indexOfCurrent]）仅主线程；异步加载在 io 干活、主线程落地并校验
+ * 上/下一首（[playNext] / [playPrev]）始终按队列顺序推进，与 [PlaybackSession.playMode] 无关；
+ * 播放模式只决定自然播完后的 [advanceOnCompletion]。
+ * 线程约定：播放控制（[stepSequential] / [advanceOnCompletion] / [indexOfCurrent]）仅主线程；异步加载在 io 干活、主线程落地并校验
  * [PlaybackSession.isCurrent]。主列表存于 companion 为进程级共享（UI 可在服务启动前推队列）。
  */
 class PlayQueue(
@@ -82,6 +84,34 @@ class PlayQueue(
         private fun isSameTrack(a: MusicBean, b: MusicBean): Boolean =
             a.musicName == b.musicName ||
                 DataFileUtils.getDisplayName(a.musicName) == DataFileUtils.getDisplayName(b.musicName)
+
+        /** 顺序推进目标下标；越界返回 null，由调用方决定衔接下一取值域或回绕。 */
+        internal fun sequentialTarget(currentIndex: Int, delta: Int, size: Int): Int? {
+            if (size <= 0) return null
+            val base = when {
+                currentIndex in 0 until size -> currentIndex
+                delta > 0 -> -1
+                else -> size
+            }
+            val target = base + delta
+            return if (target in 0 until size) target else null
+        }
+
+        /** 随机目标下标；[avoidCurrent] 为 true 且列表多于一首时排除当前下标。空列表返回 -1。 */
+        internal fun randomTarget(
+            size: Int,
+            currentIndex: Int,
+            avoidCurrent: Boolean,
+            random: Random
+        ): Int {
+            if (size <= 0) return -1
+            if (!avoidCurrent || size == 1) return random.nextInt(size)
+            var target: Int
+            do {
+                target = random.nextInt(size)
+            } while (target == currentIndex)
+            return target
+        }
     }
 
     private val random = Random()
@@ -160,25 +190,20 @@ class PlayQueue(
     }
 
 
-    fun playNext() = step(+1)
+    fun playNext() = stepSequential(+1)
 
-    fun playPrev() = step(-1)
+    fun playPrev() = stepSequential(-1)
 
-    /** 前进/后退一首：优先级 文件 > 收藏历史 > 主列表；两空时走 [stepWithHistoryFallback] 异步补拉。 */
-    fun step(delta: Int) {
+    /** 手动上/下一首：严格按队列顺序，不受播放模式影响；优先级 文件 > 收藏历史 > 主列表。 */
+    private fun stepSequential(delta: Int) {
         if (isFileMode()) {
             stepFile(delta)
             return
         }
 
         if (historyList.isNotEmpty() && historyIndex != -1) {
-            val size = historyList.size
-            val target = if (session.playMode == SpUtils.PlayMode.RANDOM) {
-                random.nextInt(size)
-            } else {
-                historyIndex + delta
-            }
-            if (target in 0 until size) {
+            val target = sequentialTarget(historyIndex, delta, historyList.size)
+            if (target != null) {
                 host.playBean(historyList[target])
                 return
             }
@@ -190,38 +215,43 @@ class PlayQueue(
                 return
             }
             // 主列表也空：重拉历史，仍空则停播
-            stepWithHistoryFallback(delta) { host.stopPlayback() }
+            stepWithHistoryFallback(delta, pickRandom = false) { host.stopPlayback() }
             return
         }
 
         val list = queue
         if (list.isNullOrEmpty()) {
-            stepWithHistoryFallback(delta) { host.stopPlayback() }
+            stepWithHistoryFallback(delta, pickRandom = false) { host.stopPlayback() }
             return
         }
-        val baseIndex = indexOfCurrent()
-        val target = when (session.playMode) {
-            SpUtils.PlayMode.RANDOM -> random.nextInt(list.size)
-            else -> if (baseIndex >= 0) baseIndex + delta else (if (delta > 0) 0 else list.size - 1)
-        }
-        if (target in list.indices) {
+        val target = sequentialTarget(indexOfCurrent(), delta, list.size)
+        if (target != null) {
             host.playIndex(target)
             return
         }
         // 主列表到头须先衔接收藏历史，不能直接回绕到 0（否则会跳过全部收藏）。
-        stepWithHistoryFallback(delta) {
+        stepWithHistoryFallback(delta, pickRandom = false) {
             host.playIndex(if (delta > 0) 0 else list.size - 1)
         }
     }
 
     /** 队列两空的兜底：io 线程拉收藏历史并校验代际号，有则播首/尾，否则 onExhausted。 */
-    private fun stepWithHistoryFallback(delta: Int, onExhausted: () -> Unit) {
+    private fun stepWithHistoryFallback(delta: Int, pickRandom: Boolean, onExhausted: () -> Unit) {
         val gen = session.generation
         loadHistoryAsync(gen, session::isCurrent, bean = null) {
             if (historyList.isEmpty()) {
                 onExhausted()
             } else {
-                host.playBean(if (delta > 0) historyList.first() else historyList.last())
+                val bean = if (pickRandom) {
+                    historyList.getOrNull(
+                        randomTarget(historyList.size, currentIndex = -1, avoidCurrent = false, random = random)
+                    )
+                } else if (delta > 0) {
+                    historyList.first()
+                } else {
+                    historyList.last()
+                }
+                if (bean != null) host.playBean(bean) else onExhausted()
             }
         }
     }
@@ -237,24 +267,38 @@ class PlayQueue(
         host.playFile(path, File(path).name)
     }
 
-    /** 一曲播完后决定下一首；单曲循环的瞬间重播由调用方处理。 */
+    /** 自然播完后按播放模式决定下一首：顺序走 [stepSequential]，随机走 [advanceRandom]；单曲循环的瞬间重播由调用方处理。 */
     fun advanceOnCompletion() {
-        if (isFileMode()) {
-            if (session.playMode == SpUtils.PlayMode.RANDOM) {
-                if (fileList.size > 1) {
-                    var nextIndex: Int
-                    do {
-                        nextIndex = random.nextInt(fileList.size)
-                    } while (nextIndex == fileIndex)
-                    fileIndex = nextIndex
-                }
-                fileList.getOrNull(fileIndex)?.let { host.playFile(it, File(it).name) }
-                return
-            }
-            stepFile(+1)
+        if (session.playMode == SpUtils.PlayMode.RANDOM) {
+            advanceRandom()
             return
         }
-        step(+1)
+        stepSequential(+1)
+    }
+
+    /** 随机模式的自然推进：文件列表避免连续重复，历史与主列表保持随机抽取。 */
+    private fun advanceRandom() {
+        if (isFileMode()) {
+            if (fileList.isEmpty()) return
+            val nextIndex = randomTarget(fileList.size, fileIndex, avoidCurrent = true, random = random)
+            if (nextIndex >= 0) fileIndex = nextIndex
+            fileList.getOrNull(fileIndex)?.let { host.playFile(it, File(it).name) }
+            return
+        }
+        if (historyList.isNotEmpty() && historyIndex != -1) {
+            val target = randomTarget(historyList.size, historyIndex, avoidCurrent = false, random = random)
+            if (target >= 0) {
+                host.playBean(historyList[target])
+                return
+            }
+        }
+        val list = queue
+        if (list.isNullOrEmpty()) {
+            stepWithHistoryFallback(delta = +1, pickRandom = true) { host.stopPlayback() }
+            return
+        }
+        val target = randomTarget(list.size, indexOfCurrent(), avoidCurrent = false, random = random)
+        if (target >= 0) host.playIndex(target) else host.stopPlayback()
     }
 
 
