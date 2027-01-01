@@ -178,16 +178,12 @@ object SpUtils {
             .apply()
     }
 
-    // ---- 液态玻璃视频背景刷新率 ----
-    // 抓帧节流档位；值即目标 fps。30 为默认（观感流畅且开销可控）。
+    // ---- 视频背景液态玻璃抓帧节奏（内部自动值，不向用户提供设置项） ----
+    // 值即目标 fps，默认 30；设置视频背景时由 VideoFpsProbe 自动对齐到视频帧率。
     const val GLASS_FPS_MIN = SettingsSchema.GLASS_FPS_MIN
-    const val GLASS_FPS_10 = SettingsSchema.GLASS_FPS_10
-    const val GLASS_FPS_30 = SettingsSchema.GLASS_FPS_30
-    const val GLASS_FPS_60 = SettingsSchema.GLASS_FPS_60
-    const val GLASS_FPS_120 = SettingsSchema.GLASS_FPS_120
     const val GLASS_FPS_144 = SettingsSchema.GLASS_FPS_144
 
-    /** 目标刷新率（fps）。读到的值不一定是合法档位，调用方自行 coerce。 */
+    /** 视频背景抓帧目标帧率（fps）。读到的值不一定是合法档位，调用方自行 coerce。 */
     fun getGlassRefreshFps(context: Context): Int =
         readValue(context, SettingsSchema.GLASS_REFRESH_FPS) as Int
 
@@ -196,10 +192,8 @@ object SpUtils {
     }
 
     /**
-     * 一帧的时间间隔（ms）：**抓视频帧**与**玻璃背景重采**共用这一节奏。
-     *
-     * 单一设置 [getGlassRefreshFps] 同时驱动两条链路，避免"用户调高抓帧率、
-     * 玻璃却按渲染帧率无限重采"造成的主线程过载。下限 4ms 防极端值打满 CPU。
+     * 视频背景抓帧间隔（ms）：按 [getGlassRefreshFps] 节流 TextureView.getBitmap，
+     * 下限 4ms 防极端值打满 CPU。
      */
     fun glassFrameIntervalMs(context: Context): Long =
         (1000L / getGlassRefreshFps(context).coerceIn(SettingsSchema.GLASS_FPS_MIN, GLASS_FPS_144))

@@ -338,9 +338,6 @@ open class SettingsPage(
             toggleDialogs.showAppOrientationDialog()
         }
 
-        val btnGlassFps = view<Button>(R.id.btn_glass_refresh_fps)
-        btnGlassFps.setOnClickListener { toggleDialogs.showGlassRefreshFpsDialog(btnGlassFps) }
-
         val btnToggleSearchMode = view<Button>(R.id.btn_toggle_search_mode)
         btnToggleSearchMode.setOnClickListener { toggleDialogs.showSearchModeDialog(btnToggleSearchMode) }
 

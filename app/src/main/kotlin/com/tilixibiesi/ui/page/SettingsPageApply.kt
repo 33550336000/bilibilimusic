@@ -63,8 +63,6 @@ internal fun SettingsPage.refreshSettingsControls() {
     findViewById<Button>(R.id.btn_app_orientation)?.text =
         LanguageUtils.getString(this, R.string.btn_app_orientation)
 
-    refreshGlassFpsLabel()
-
     findViewById<Button>(R.id.btn_bili_audio_quality)?.let {
         refreshBiliAudioQualityLabel(it)
     }
