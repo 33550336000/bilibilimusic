@@ -220,12 +220,14 @@ class PlaybackBar(
             }
         })
 
-        // 键盘/遥控器焦点落在进度条上：上下键离开到同栏按钮；左右键交给 SeekBar 调进度，并在按键抬起/停止时
-        // 主动提交 ACTION_SEEK —— API21 的 SeekBar 用方向键只改 progress（fromUser），不会触发 onStopTrackingTouch。
+        // 键盘/遥控器焦点落在进度条上：上下键离开到同栏按钮；左右键由本类接管（不让 SeekBar 自行处理），
+        // 按当前进度计算目标值并在抬起/超时后提交 ACTION_SEEK —— API21 的 SeekBar 方向键不会触发 onStopTrackingTouch，
+        // 且其内部步长与广播回写会相互覆盖，必须自己维护待提交目标。
         seekBar.setOnKeyListener { _, keyCode, event ->
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    finishKeySeek()
                     val target = btnPlayPause.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
                         ?: btnPrev.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
                         ?: btnDetail.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
@@ -235,13 +237,12 @@ class PlaybackBar(
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
-                        // 方向键调整期间压住广播回写，否则下一次进度广播会把刚调的位置盖回去。
-                        isUserSeeking = true
-                        scheduleKeySeekCommit()
+                        adjustSeekByKey(if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                        true
                     } else if (event.action == KeyEvent.ACTION_UP) {
-                        commitKeySeek()
-                    }
-                    false
+                        finishKeySeek()
+                        true
+                    } else true
                 }
                 else -> false
             }
@@ -279,8 +280,7 @@ class PlaybackBar(
     /** 宿主销毁时调用：注销广播、取消定时、关闭弹窗与全屏页；未 [bind] 过时直接返回。 */
     fun release() {
         if (!bound) return
-        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
-        isUserSeeking = false
+        cancelKeySeek()
         songDetailDialogs.dismiss()
         playTimer.cancel(notify = false)
         nowPlayingPage?.release()
@@ -350,8 +350,7 @@ class PlaybackBar(
         tvTitle.text = ""
         BiliCoverLoader.loadForBean(ivCover, null)
         setVisible(true)
-        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
-        isUserSeeking = false
+        cancelKeySeek()
         seekBar.visibility = View.GONE
         resetSeekBar()
         refreshGlassContent()
@@ -487,8 +486,8 @@ class PlaybackBar(
         // 按广播里的曲目名解析封面，此时服务侧 currentPlayingName 与宿主列表未必已对齐。
         syncCover(beanByDisplayName(musicName))
         showWithProgress()
-        isUserSeeking = false
         if (nameChanged) {
+            cancelKeySeek()
             resetSeekBar()
             sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
             // 仅名字真变了才通知玻璃重采，避免进度广播每帧整树重采样。
@@ -557,23 +556,35 @@ class PlaybackBar(
     }
 
     private val keySeekHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val keySeekCommitRunnable = Runnable { commitKeySeek() }
+    private val keySeekCommitRunnable = Runnable { finishKeySeek() }
 
-    /** 方向键调进度后的兜底提交：按键抬起事件丢失时仍能把新位置发给服务。 */
-    private fun scheduleKeySeekCommit() {
-        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
-        keySeekHandler.postDelayed(keySeekCommitRunnable, 450L)
-    }
+    /** 方向键调进度期间维护的待提交目标（毫秒）；-1 表示当前没有待提交的键盘调进度。 */
+    private var pendingKeySeekMs = -1
 
-    private fun commitKeySeek() {
-        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
-        if (!isUserSeeking) return
-        isUserSeeking = false
-        if (!hasValidDuration) {
+    /** 按左右键把进度移动一档；先更新本地进度并记录待提交目标，抬起/超时后统一发 ACTION_SEEK。 */
+    private fun adjustSeekByKey(direction: Int) {
+        if (!hasValidDuration || seekBar.max <= 0) {
             ToastUtils.show(activity, LanguageUtils.getString(activity, R.string.seek_not_available))
             return
         }
-        val targetMs = seekBar.progress
+        val step = (seekBar.max / 20).coerceAtLeast(1000)
+        val base = if (pendingKeySeekMs >= 0) pendingKeySeekMs else seekBar.progress
+        val target = (base + direction * step).coerceIn(0, seekBar.max)
+        pendingKeySeekMs = target
+        // 调进度期间压住进度广播回写，否则服务端旧位置会把本地刚调的目标盖回去。
+        isUserSeeking = true
+        seekBar.progress = target
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        keySeekHandler.postDelayed(keySeekCommitRunnable, 500L)
+    }
+
+    /** 提交键盘调进度的目标位置并恢复广播回写。 */
+    private fun finishKeySeek() {
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        val targetMs = pendingKeySeekMs
+        pendingKeySeekMs = -1
+        if (targetMs < 0) return
+        isUserSeeking = false
         sendAction(
             MusicPlayerService.ACTION_SEEK,
             MusicPlayerService.EXTRA_SEEK_POSITION to targetMs
@@ -581,7 +592,15 @@ class PlaybackBar(
         sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
     }
 
+    /** 清掉尚未提交的键盘调进度（切歌/停止/销毁时必须丢弃，避免把旧曲目目标 seek 到新曲目上）。 */
+    private fun cancelKeySeek() {
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        pendingKeySeekMs = -1
+        isUserSeeking = false
+    }
+
     private fun resetSeekBar() {
+        cancelKeySeek()
         hasValidDuration = false
         seekBar.max = DEFAULT_SEEK_MAX
         seekBar.progress = 0
