@@ -5,6 +5,7 @@ import com.tilixibiesi.data.SpUtils
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -13,6 +14,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -35,6 +37,10 @@ object TvCompat {
 
     private const val FOCUS_RING_COLOR = 0xFF00A0FF.toInt()
     private const val FOCUS_RING_STROKE_DP = 3
+
+    /** 置空 RippleDrawable 的颜色：TV 焦点反馈由 [FocusHighlightBackground] 的描边层负责，
+     *  framework RippleDrawable 在 focused 时启动的背景高亮在 API 21 失焦后可能残留。 */
+    private val TRANSPARENT_RIPPLE_COLOR: ColorStateList = ColorStateList.valueOf(Color.TRANSPARENT)
 
     /** 设备 TV 判定在本进程内不变，缓存一次，避免方向键高频处理反复走 packageManager。 */
     @Volatile
@@ -85,6 +91,12 @@ object TvCompat {
         val base = when {
             current is FocusHighlightBackground -> current.base
             else -> current
+        }
+        // 只处理直接作为背景的 framework RippleDrawable；LayerDrawable / 自定义背景不改动。
+        // 已包裹成 FocusHighlightBackground 的控件会走上面的提前返回，不会重复设置。
+        if (current is RippleDrawable) {
+            current.mutate()
+            current.setColor(TRANSPARENT_RIPPLE_COLOR)
         }
         val overlay = existingOverlay ?: run {
             val created = buildFocusRingOverlay(view.resources.displayMetrics.density)
