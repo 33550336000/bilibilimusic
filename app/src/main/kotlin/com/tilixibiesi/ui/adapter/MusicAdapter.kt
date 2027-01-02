@@ -91,7 +91,7 @@ class MusicAdapter(
             // 圆角封面裁剪：XML 的 clipToOutline 要 API31，改用 API21 的 View 方法。
             holder.ivIndexCover.clipToOutline = true
             view.tag = holder
-            if (TvCompat.isTv(view.context)) {
+            if (TvCompat.needsFocusStyling(view.context)) {
                 // TV 遥控器靠 ListView 行焦点上下移动，行内按钮不抢焦点；
                 // 手机继续屏蔽子控件焦点，保持原有触摸行为不变。
                 TvCompat.prepareListRow(view)
@@ -168,6 +168,8 @@ class MusicAdapter(
             onAddToPlaylistClick?.onRow(position, musicBean)
         }
 
+        // TV 列表的选中行靠 selected 状态显示描边；复用行绑定到当前选中位置时同步一次。
+        if (TvCompat.needsFocusStyling(context)) TvCompat.syncRowSelectedState(view, parent, position)
         return view
     }
 

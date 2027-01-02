@@ -12,6 +12,7 @@ import com.tilixibiesi.util.CacheManager
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.ToastUtils
+import com.tilixibiesi.util.TvCompat
 
 import android.app.AlertDialog
 import android.content.Context
@@ -73,6 +74,7 @@ class StorageDialogs(
             dividerHeight = 0
             selector = ColorDrawable(Color.TRANSPARENT)
         }
+        TvCompat.attachRowSelectionHighlight(listView)
 
         listView.setOnItemClickListener { _, _, pos, _ ->
             val file = files[pos]
@@ -186,6 +188,7 @@ class StorageDialogs(
         lvWords.divider = null
         lvWords.dividerHeight = 0
         lvWords.selector = ColorDrawable(Color.TRANSPARENT)
+        TvCompat.attachRowSelectionHighlight(lvWords)
 
         lvWords.setOnItemLongClickListener { _, _, pos, _ ->
             showDialog(

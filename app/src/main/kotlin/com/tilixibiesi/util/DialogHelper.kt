@@ -44,7 +44,7 @@ object DialogHelper {
                 window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 show()
                 DialogDragHelper.attach(this)
-                TvCompat.excludeSelectableTextFocus(window?.decorView)
+                TvCompat.prepareDialogFocus(window?.decorView)
             }
         }
     }
@@ -84,7 +84,6 @@ object DialogHelper {
         }
 
         dialog.show()
-        TvCompat.excludeSelectableTextFocus(dialog.window?.decorView)
 
         applyAdaptiveWidth(dialog, activity, 0.85f)
 
@@ -142,6 +141,9 @@ object DialogHelper {
             dialog.window?.decorView?.let { setTypefaceRecursive(it, Typeface.defaultFromStyle(Typeface.BOLD_ITALIC)) }
         }
 
+        // 焦点准备放在最后：前面的 makeChildrenBackgroundTransparent 会把子控件背景刷成透明，
+        // 若先加焦点描边会被那一步覆盖；这里的顺序保证弹窗按钮与列表选中行都有高亮。
+        TvCompat.prepareDialogFocus(dialog.window?.decorView)
         return dialog
     }
 

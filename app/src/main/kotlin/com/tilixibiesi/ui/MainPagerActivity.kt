@@ -21,13 +21,15 @@ import com.tilixibiesi.ui.widget.PlaybackBar
 import com.tilixibiesi.ui.widget.applyGlassStyle
 import com.tilixibiesi.util.BackgroundHelper
 import com.tilixibiesi.util.bestEffort
-import com.tilixibiesi.util.DpadHorizontal
-import com.tilixibiesi.util.DpadNavigation
-import com.tilixibiesi.util.HorizontalAction
+import com.tilixibiesi.util.DpadContext
+import com.tilixibiesi.util.DpadDecision
+import com.tilixibiesi.util.DpadKey
+import com.tilixibiesi.util.DpadRouter
 import com.tilixibiesi.util.NavZone
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ToastUtils
 import com.tilixibiesi.util.TvCompat
+import com.tilixibiesi.util.VerticalDirection
 import com.tilixibiesi.util.ViewUtils
 import com.tilixibiesi.util.WindowUtils
 
@@ -39,10 +41,12 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.view.FocusFinder
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -156,10 +160,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
                         if (playerBarInset > 0) applyPlayerBarInsetTo(view)
                         if (position == currentPosition) {
                             notifyPageShown(position)
-                            requestNavFocus(
-                                position,
-                                preferPage = SpUtils.getDpadNavPriority(this@MainPagerActivity)
-                            )
+                            requestNavFocus(position)
                         }
                     }
                 }
@@ -167,7 +168,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             onPageChangeListener = { pos -> handlePageChanged(pos) }
             onScrollStateChanged = { _ -> invalidateGlassBackdrop() }
             dragGuard = { _, _ ->
-                pageAt<SearchPage>(PAGE_SEARCH)?.isVideoFullscreenActive == true
+                pages.any { it.blocksHorizontalPageSwipe() }
             }
         }
         applySearchPageAvailability()
@@ -199,9 +200,9 @@ class MainPagerActivity : BaseActivity(), PageHost {
             pager.markTemporaryVisible(PAGE_MORE_SETTINGS, takeFocus = false)
         }
         pager.setCurrentPage(safeTarget, false)
-        if (TvCompat.isTv(this)) {
-            // TV 遥控器靠焦点树导航，启动时把焦点落到导航项。
-            requestNavFocus(safeTarget, preferPage = SpUtils.getDpadNavPriority(this))
+        if (TvCompat.dpadMode(this) != TvCompat.DpadMode.NONE) {
+            // TV 遥控器/浮层导航靠焦点树工作，启动时把焦点落到导航项或页面。
+            requestNavFocus(safeTarget)
         }
 
         AppPermissionsBridge.request(this)
@@ -236,8 +237,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
             if (page.created) notifyPageShown(currentPosition)
         }
         // 开启“左右键优先聚焦浮层”后，键盘方向键在非 TV 设备上也需要初始焦点，否则 D-pad 事件进不来。
-        if (currentFocus == null && SpUtils.getDpadNavPriority(this)) {
-            requestNavFocus(currentPosition, preferPage = true)
+        if (currentFocus == null && dpadNavigationActive()) {
+            requestNavFocus(currentPosition)
         }
     }
 
@@ -350,9 +351,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
         (NAV_HEIGHT_DP * resources.displayMetrics.density).toInt()
 
     private fun addPagerNavButton(navBar: LinearLayout, label: String, page: Int, iconRes: Int) {
-        val tvMode = TvCompat.isTv(this)
-        // 开启“左右键优先聚焦浮层”后，导航栏作为浮层区域必须可聚焦（非 TV 键盘导航也适用）。
-        val focusable = tvMode || SpUtils.getDpadNavPriority(this)
+        // 底栏作为 D-pad 浮层区域必须可聚焦；手机触摸模式（未开启浮层导航）保持不可聚焦。
+        val focusable = dpadNavigationActive()
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -391,15 +391,15 @@ class MainPagerActivity : BaseActivity(), PageHost {
         navBar.addView(item)
     }
 
-    /** TV 模式把焦点落到当前页首个可操作控件：底栏存在时优先聚焦对应导航项，
-     * 底栏关闭时退回页面自身首个控件，避免 D-pad 卡在 ScrollView。
+    /** 把焦点落到当前页：底栏存在且不是“页面优先”模式时优先聚焦对应导航项，
+     * 否则落到页面显式声明的初始焦点控件。
      */
-    private fun requestNavFocus(page: Int, preferPage: Boolean = false) {
-        val dpadPriority = SpUtils.getDpadNavPriority(this)
-        if (!TvCompat.isTv(this) && !dpadPriority && !preferPage) return
+    private fun requestNavFocus(page: Int) {
+        if (!dpadNavigationActive()) return
+        val preferPage = headerPrefersPage()
         updateNavHighlight()
         if (preferPage) {
-            focusPageInitial(page, currentFocus, force = true)
+            focusPageInitial(page, currentFocus)
             return
         }
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return
@@ -415,14 +415,22 @@ class MainPagerActivity : BaseActivity(), PageHost {
                     .map { nav.getChildAt(it) }
                     .firstOrNull { (it.tag as? Int) == activePage }
                 if (target != null) TvCompat.requestFocusCompat(target)
-                else focusPageInitial(page, currentFocus, force = dpadPriority)
+                else focusPageInitial(page, currentFocus)
             }
         } else {
-            focusPageInitial(page, currentFocus, force = dpadPriority)
+            focusPageInitial(page, currentFocus)
         }
     }
 
-    private fun focusPageInitial(page: Int, fallback: View?, force: Boolean = false) {
+    /** 开启“左右键优先聚焦浮层”时，切页/回到页面应直接进入页面初始控件；TV 上优先落底栏导航项。 */
+    private fun headerPrefersPage(): Boolean =
+        TvCompat.dpadMode(this) == TvCompat.DpadMode.PRIORITY
+
+    /** 当前设备是否走 D-pad 浮层/导航逻辑（TV 或开启“左右键优先聚焦浮层”）。 */
+    private fun dpadNavigationActive(): Boolean =
+        TvCompat.dpadMode(this) != TvCompat.DpadMode.NONE
+
+    private fun focusPageInitial(page: Int, fallback: View?) {
         val pageInstance = pages.getOrNull(page) ?: return
         // 页面懒创建，未创建时 pageView/控件字段仍是 null 或未初始化，不能在此时求值。
         if (!pageInstance.created) return
@@ -430,7 +438,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
             pageInstance.pageView,
             pageInstance.initialFocusView(),
             fallback,
-            force = force || SpUtils.getDpadNavPriority(this)
+            force = TvCompat.dpadMode(this) == TvCompat.DpadMode.PRIORITY
         )
     }
 
@@ -537,7 +545,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (position != PAGE_MORE_SETTINGS) {
             pager.requestClearTemporaryVisible(PAGE_MORE_SETTINGS)
         }
-        requestNavFocus(position, preferPage = SpUtils.getDpadNavPriority(this))
+        requestNavFocus(position)
     }
 
     fun updateNavHighlight() {
@@ -718,7 +726,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     private fun handleBackPressed(): Boolean {
-        if (pageAt<SongsPage>(PAGE_SONGS)?.handleNowPlayingBack() == true) return true
+        if (pages.any { it.created && it.consumeBackBeforePageSwitch() }) return true
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onBackPressed()) return true
         if (currentPosition == PAGE_MORE_SETTINGS) {
@@ -739,11 +747,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val page = pages.getOrNull(currentPosition)
         if (page?.created == true && page.onKeyDown(keyCode, event)) return true
-        val dpadPriority = SpUtils.getDpadNavPriority(this)
-        if (handleDpadNavigation(keyCode, event, dpadPriority)) return true
+        if (handleDpadNavigation(keyCode, event)) return true
         val handled = super.onKeyDown(keyCode, event)
         // 悬浮播放条与当前页不在同一 ViewGroup，上下键走出播放条后把焦点带回当前页。
-        if (!handled && (TvCompat.isTv(this) || dpadPriority) &&
+        if (!handled && dpadNavigationActive() &&
             (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
         ) {
             val focus = currentFocus ?: return handled
@@ -754,7 +761,11 @@ class MainPagerActivity : BaseActivity(), PageHost {
             val inOverlay = TvCompat.isAncestorOf(floatingPlayerBar, focus) ||
                 (nav != null && TvCompat.isAncestorOf(nav, focus))
             if (inOverlay && !TvCompat.isAncestorOf(pageRoot, focus)) {
-                TvCompat.focusInitial(pageRoot, pageInstance.initialFocusView(), force = dpadPriority)
+                TvCompat.focusInitial(
+                    pageRoot,
+                    pageInstance.initialFocusView(),
+                    force = TvCompat.dpadMode(this) == TvCompat.DpadMode.PRIORITY
+                )
             }
         }
         return handled
@@ -767,13 +778,15 @@ class MainPagerActivity : BaseActivity(), PageHost {
      * 输入框（EditText）与可横向滚动/SeekBar 上的左右键继续交给控件，保证编辑与调进度不受影响。
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && SpUtils.getDpadNavPriority(this)) {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            TvCompat.dpadMode(this) == TvCompat.DpadMode.PRIORITY
+        ) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (handleDpadNavigation(event.keyCode, event, dpadPriority = true)) return true
+                    if (handleDpadNavigation(event.keyCode, event)) return true
                 }
             }
         }
@@ -781,64 +794,110 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     /**
-     * D-pad 方向键导航：
-     * - 设置关闭：仅 TV 上左右键按最近可用页切页（沿用输入框/横向滚动例外），设置页子页面链由 [DpadNavigation.pageTarget] 处理。
-     * - 设置开启：任意设备左右键优先进入浮层区域并在区域内移动，区域边界再切页；上下键在页面与浮层区域间移动。
-     * - 焦点位于正在播放全屏页（decorView 覆盖层）或视频全屏播放器时直接放行，不抢焦点不切页。
+     * D-pad 方向键导航：按键策略由 [DpadRouter] 决定（纯逻辑、可单测），这里只负责采集
+     * 当前焦点/区域快照并执行决策。TV 与开启“左右键优先聚焦浮层”的设备共用同一入口。
      * @return true 表示已消费按键；false 交回系统/父类做页内焦点移动
      */
-    private fun handleDpadNavigation(keyCode: Int, event: KeyEvent, dpadPriority: Boolean): Boolean {
-        val horizontal = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-        val vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-        if (!horizontal && !vertical) return false
+    private fun handleDpadNavigation(keyCode: Int, event: KeyEvent): Boolean {
+        val key = dpadKeyOf(keyCode) ?: return false
         if (isFinishing || isDestroyed) return false
-        // 视频全屏时左右/上下键归播放器自身，不切页也不抢焦点。
-        if (pageAt<SearchPage>(PAGE_SEARCH)?.isVideoFullscreenActive == true) return false
-        // 「正在播放」全屏页挂在 decorView 上盖住后台页面，期间不抢焦点/不切页。
-        if (pageAt<SongsPage>(PAGE_SONGS)?.isNowPlayingVisible() == true) return false
-        val dir = when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> DpadHorizontal.LEFT
-            KeyEvent.KEYCODE_DPAD_RIGHT -> DpadHorizontal.RIGHT
-            else -> null
-        }
+        val mode = TvCompat.dpadMode(this)
+        if (mode == TvCompat.DpadMode.NONE) return false
+        if (pages.any { it.created && it.interceptsDpadNavigation() }) return false
         syncBottomNavFocusability()
-        if (!dpadPriority) {
-            // 设置关闭：TV 遥控器左右键切页；焦点在输入框/进度条/横向列表时交给页内处理。
-            if (dir != null && event.repeatCount == 0 && TvCompat.isTv(this) &&
-                !TvCompat.shouldIgnoreHorizontalDpad(currentFocus)
-            ) {
-                val target = DpadNavigation.pageTarget(currentPosition, dir) { isPageAvailable(it) }
-                if (target != null) {
-                    setPage(target, true)
-                    return true
-                }
-            }
-            return false
-        }
+        val ui = captureDpadContext(event)
+        val decision = DpadRouter.decide(
+            key = key,
+            currentPage = currentPosition,
+            tv = TvCompat.isTv(this),
+            settingEnabled = mode == TvCompat.DpadMode.PRIORITY,
+            context = ui.context
+        )
+        return applyDpadDecision(decision, ui)
+    }
+
+    private fun dpadKeyOf(keyCode: Int): DpadKey? = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT -> DpadKey.LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> DpadKey.RIGHT
+        KeyEvent.KEYCODE_DPAD_UP -> DpadKey.UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> DpadKey.DOWN
+        else -> null
+    }
+
+    /** 一次按键的焦点/区域快照；区域控件序列只在此处取一次，决策层据此算下标与长度。 */
+    private data class DpadSnapshot(
+        val context: DpadContext,
+        val regionControls: List<View>,
+        val nav: ViewGroup?,
+        val pageRoot: View?,
+        val pageOverlay: View?
+    )
+
+    private fun captureDpadContext(event: KeyEvent): DpadSnapshot {
         val focus = currentFocus
-        if (pages.getOrNull(currentPosition)?.created != true) return false
         val nav = bottomNavView()
-        if (focus == null) {
-            // 当前无焦点（如触摸后清焦点）：落在浮层/页面上的按键不出错，下一页切页时由 requestNavFocus 恢复焦点。
-            if (dir != null && event.repeatCount == 0) {
-                val target = DpadNavigation.pageTarget(currentPosition, dir) { isPageAvailable(it) }
-                if (target != null) {
-                    setPage(target, true)
-                    return true
-                }
+        val page = pages.getOrNull(currentPosition)
+        val pageRoot = page?.pageView
+        val pageOverlay = page?.overlayFocusView()
+        val playerControls = playerBarZoneControls()
+        val navControls = navZoneControls(nav)
+        val resolvedZone = currentFocusZone(focus, nav, pageOverlay)
+        val zone = resolvedZone ?: NavZone.PAGE
+        val regionControls = zoneControls(zone, nav, pageOverlay, playerControls, navControls)
+        val context = DpadContext(
+            zone = zone,
+            focusIndexInZone = regionControls.indexOf(focus),
+            zoneSize = regionControls.size,
+            searchAvailable = pageOverlay != null,
+            playerBarAvailable = playerControls.isNotEmpty(),
+            bottomNavAvailable = navControls.isNotEmpty(),
+            pageAvailable = ::isPageAvailable,
+            canMoveInPage = { dir -> canMoveInPage(focus, pageRoot, pageOverlay, dir) },
+            focusInSeekBar = focus is SeekBar && focus.id == R.id.seekbar_progress,
+            playerBarSeekBarAvailable = playerBarSeekBar() != null,
+            repeatCount = event.repeatCount,
+            pageIntercepts = page?.interceptsDpadNavigation() == true,
+            pageCreated = page?.created == true,
+            hasFocus = focus != null,
+            focusInKnownZone = focus != null && resolvedZone != null,
+            inTextInput = TvCompat.isTextInputFocused(focus),
+            ignoreHorizontal = TvCompat.shouldIgnoreHorizontalDpad(focus)
+        )
+        return DpadSnapshot(context, regionControls, nav, pageRoot, pageOverlay)
+    }
+
+    private fun applyDpadDecision(decision: DpadDecision, ui: DpadSnapshot): Boolean = when (decision) {
+        DpadDecision.PassThrough -> false
+        DpadDecision.Consume -> true
+        is DpadDecision.FocusZone -> {
+            if (focusZoneEntry(decision.zone, decision.edgeFirst, ui)) {
+                true
+            } else if (decision.consumeOnFail) {
+                true
+            } else if (decision.fallbackPage != null) {
+                setPage(decision.fallbackPage, true)
+                true
+            } else {
+                false
             }
-            return false
         }
-        val zone = currentFocusZone(focus, nav) ?: return false
-        if (dir != null) {
-            if (TvCompat.shouldIgnoreHorizontalDpad(focus)) return false
-            return handleHorizontalDpad(zone, dir, event, nav, focus)
+        is DpadDecision.MoveInZone -> {
+            val target = ui.regionControls.getOrNull(decision.index)
+            if (target != null && TvCompat.requestFocusCompat(target)) true else false
         }
-        // 输入框上的上下键留给光标/输入法，不触发区域导航。
-        if (TvCompat.isTextInputFocused(focus)) return false
-        // 页面内连按上/下键属页内移动/滚动，交给系统；浮层内连按仍可沿区域链移动。
-        if (zone == NavZone.PAGE && event.repeatCount > 0) return false
-        return handleVerticalDpad(zone, keyCode == KeyEvent.KEYCODE_DPAD_DOWN, nav, focus)
+        is DpadDecision.SwitchPage -> {
+            setPage(decision.targetPage, true)
+            true
+        }
+        DpadDecision.FocusPageInitial -> {
+            focusCurrentPageInitial(ui.pageRoot, ui.pageOverlay)
+            true
+        }
+        DpadDecision.MoveInPage -> moveFocusDownInPage(ui)
+        DpadDecision.FocusPlayerBarSeekBar -> {
+            val sb = playerBarSeekBar()
+            if (sb != null && TvCompat.requestFocusCompat(sb)) true else false
+        }
     }
 
     private fun bottomNavView(): ViewGroup? =
@@ -846,27 +905,19 @@ class MainPagerActivity : BaseActivity(), PageHost {
             ?.findViewWithTag<View>(TAG_BOTTOM_NAV) as? ViewGroup
 
     /** 当前焦点所在的 D-pad 区域；焦点不在页面/播放栏/导航栏（如正在播放全屏页、弹窗）时返回 null。 */
-    private fun currentFocusZone(focus: View, nav: ViewGroup?): NavZone? {
+    private fun currentFocusZone(focus: View?, nav: ViewGroup?, pageOverlay: View?): NavZone? {
+        if (focus == null) return null
         val page = pages.getOrNull(currentPosition) ?: return null
         val pageRoot = page.pageView
         if (pageRoot != null && TvCompat.isAncestorOf(pageRoot, focus)) {
-            // 搜索按钮只在“当前页是歌曲页且按钮可见可聚焦”时才算独立浮层区域；其他页即使页面树里有隐藏按钮也按 PAGE 处理。
-            if (currentPosition == PAGE_SONGS && searchZoneAvailable()) {
-                val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
-                if (search != null && TvCompat.isAncestorOf(search, focus)) return NavZone.SEARCH_BUTTON
+            if (pageOverlay != null && TvCompat.isAncestorOf(pageOverlay, focus)) {
+                return NavZone.SEARCH_BUTTON
             }
             return NavZone.PAGE
         }
         if (TvCompat.isAncestorOf(floatingPlayerBar, focus)) return NavZone.PLAYER_BAR
         if (nav != null && TvCompat.isAncestorOf(nav, focus)) return NavZone.BOTTOM_NAV
         return null
-    }
-
-    private fun searchZoneAvailable(): Boolean {
-        if (currentPosition != PAGE_SONGS) return false
-        val songs = pageAt<SongsPage>(PAGE_SONGS) ?: return false
-        if (!songs.created) return false
-        return songs.isSearchFloatFocusable()
     }
 
     private fun playerBarZoneControls(): List<View> {
@@ -893,20 +944,27 @@ class MainPagerActivity : BaseActivity(), PageHost {
         return TvCompat.collectFocusableControls(nav)
     }
 
-    private fun zoneControls(zone: NavZone, nav: ViewGroup?): List<View> = when (zone) {
-        NavZone.SEARCH_BUTTON -> if (searchZoneAvailable()) {
-            listOfNotNull(pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull())
-        } else {
-            emptyList()
-        }
-        NavZone.PLAYER_BAR -> playerBarZoneControls()
-        NavZone.BOTTOM_NAV -> navZoneControls(nav)
+    private fun zoneControls(
+        zone: NavZone,
+        nav: ViewGroup?,
+        pageOverlay: View?,
+        playerControls: List<View>,
+        navControls: List<View>
+    ): List<View> = when (zone) {
+        NavZone.SEARCH_BUTTON -> listOfNotNull(pageOverlay)
+        NavZone.PLAYER_BAR -> playerControls
+        NavZone.BOTTOM_NAV -> navControls
         NavZone.PAGE -> emptyList()
     }
 
     /** 把焦点落到指定区域的入口控件：播放栏固定优先播放/暂停键（不停在 SeekBar），其余区域按进入方向取首/末项。 */
-    private fun focusZoneEntry(zone: NavZone, edgeFirst: Boolean, nav: ViewGroup?): Boolean {
-        val controls = zoneControls(zone, nav)
+    private fun focusZoneEntry(zone: NavZone, edgeFirst: Boolean, ui: DpadSnapshot): Boolean {
+        val controls = ui.regionControls.takeIf { zone == ui.context.zone } ?: when (zone) {
+            NavZone.SEARCH_BUTTON -> listOfNotNull(ui.pageOverlay)
+            NavZone.PLAYER_BAR -> playerBarZoneControls()
+            NavZone.BOTTOM_NAV -> navZoneControls(ui.nav)
+            NavZone.PAGE -> emptyList()
+        }
         if (controls.isEmpty()) return false
         val preferred =
             if (zone == NavZone.PLAYER_BAR) controls.firstOrNull { it.id == R.id.btn_play_pause } else null
@@ -914,136 +972,73 @@ class MainPagerActivity : BaseActivity(), PageHost {
         return TvCompat.requestFocusCompat(target)
     }
 
-    private fun handleHorizontalDpad(
-        zone: NavZone,
-        dir: DpadHorizontal,
-        event: KeyEvent,
-        nav: ViewGroup?,
-        focus: View
+    /** 页面内按住下键时是否还有下方的页内焦点目标（列表非末项、容器仍可滚动、页面根内焦点搜索仍有目标）。
+     * 焦点搜索只限当前页面根，避免全局搜索越过页面命中悬浮播放栏。
+     */
+    private fun canMoveInPage(
+        focus: View?,
+        pageRoot: View?,
+        pageOverlay: View?,
+        direction: VerticalDirection
     ): Boolean {
-        val searchOk = searchZoneAvailable()
-        val playerOk = playerBarZoneControls().isNotEmpty()
-        val navOk = navZoneControls(nav).isNotEmpty()
-        if (zone == NavZone.PAGE) {
-            // 页面内：优先进入浮层区域；没有可用浮层才走普通切页。
-            val region = DpadNavigation.primaryRegion(searchOk, playerOk, navOk)
-            if (region != null) {
-                if (focusZoneEntry(region, edgeFirst = dir == DpadHorizontal.RIGHT, nav = nav)) return true
+        if (focus == null) return false
+        if (direction != VerticalDirection.DOWN) return false
+        if (focus is AbsListView) {
+            val count = focus.adapter?.count ?: 0
+            if (focus.selectedItemPosition < count - 1) return true
+        } else if (focus.canScrollVertically(1)) {
+            var scroller: View? = focus.parent as? View
+            while (scroller != null) {
+                if (scroller.canScrollVertically(1)) return true
+                scroller = scroller.parent as? View
             }
-            if (event.repeatCount > 0) return true
-            val target = DpadNavigation.pageTarget(currentPosition, dir) { isPageAvailable(it) }
-            if (target != null) {
-                setPage(target, true)
-                return true
-            }
-            return false
         }
-        val controls = zoneControls(zone, nav)
-        if (controls.isEmpty()) return false
-        val index = controls.indexOf(focus)
-        if (index < 0) {
-            return focusZoneEntry(zone, edgeFirst = dir == DpadHorizontal.RIGHT, nav = nav)
-        }
-        val canChangePage = DpadNavigation.pageTarget(currentPosition, dir) { isPageAvailable(it) } != null
-        return when (
-            DpadNavigation.horizontalInZone(
-                atStart = index == 0,
-                atEnd = index == controls.lastIndex,
-                direction = dir,
-                canChangePage = canChangePage
-            )
-        ) {
-            HorizontalAction.MOVE_IN_ZONE -> {
-                val next = if (dir == DpadHorizontal.LEFT) index - 1 else index + 1
-                TvCompat.requestFocusCompat(controls[next])
-                true
-            }
-            HorizontalAction.CHANGE_PAGE -> if (event.repeatCount == 0) switchPageByDpad(dir) else true
-            HorizontalAction.NONE -> true
-        }
+        return findNextFocusDownInPage(focus, pageRoot, pageOverlay) != null
     }
 
-    private fun handleVerticalDpad(zone: NavZone, down: Boolean, nav: ViewGroup?, focus: View): Boolean {
-        // 播放栏内上下键：按钮行按上进入进度条；进度条按下回按钮行（优先播放/暂停），按上回主页面。
-        if (zone == NavZone.PLAYER_BAR) {
-            if (focus is SeekBar) {
-                if (down) return focusZoneEntry(NavZone.PLAYER_BAR, edgeFirst = true, nav = nav)
-                focusCurrentPageInitial()
-                return true
-            }
-            val sb = playerBarSeekBar()
-            if (!down && sb != null) return TvCompat.requestFocusCompat(sb)
-        }
-        val target = DpadNavigation.verticalTarget(
-            current = zone,
-            down = down,
-            searchAvailable = searchZoneAvailable(),
-            playerBarAvailable = playerBarZoneControls().isNotEmpty(),
-            bottomNavAvailable = navZoneControls(nav).isNotEmpty()
-        )
-        if (target == null) {
-            // 页面内向上/无可用浮层时交回系统做页内焦点移动；浮层内无可去区域则消费按键保持焦点。
-            return zone != NavZone.PAGE
-        }
-        if (zone == NavZone.PAGE && down) {
-            // 页面内下键：优先在页面自身控件间移动/滚动；只有页内没有更多下方焦点（列表到底/已是末项）才进入浮层链。
-            if (focus is android.widget.AbsListView) {
-                // 列表自身按选中项逐行下移；仍在非末项时交给列表处理，滚到底/末项才离开到浮层。
-                val count = focus.adapter?.count ?: 0
-                if (focus.selectedItemPosition < count - 1) return false
-            } else if (focus.canScrollVertically(1)) {
-                var scroller: View? = focus.parent as? View
-                while (scroller != null) {
-                    if (scroller.canScrollVertically(1)) return false
-                    scroller = scroller.parent as? View
-                }
-            }
-            val pageRoot = pages.getOrNull(currentPosition)?.pageView
-            val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
-            val next = focus.focusSearch(View.FOCUS_DOWN)
-            val nextInPage = next != null && next !== focus &&
-                pageRoot != null && TvCompat.isAncestorOf(pageRoot, next)
-            val nextIsSearch = next != null && next === search
-            if (nextInPage && !nextIsSearch) return false
-        }
-        if (target == NavZone.PAGE) {
-            focusCurrentPageInitial()
-            return true
-        }
-        val entered = focusZoneEntry(target, edgeFirst = true, nav = nav)
-        return entered || zone != NavZone.PAGE
+    /** 页面根内的下一个下方焦点控件；[pageOverlay]（如搜索按钮）属于浮层区域，不算页内目标。
+     * 只以 [pageRoot] 为根调用 [FocusFinder]，不触发全局焦点搜索。
+     */
+    private fun findNextFocusDownInPage(focus: View, pageRoot: View?, pageOverlay: View?): View? {
+        val root = pageRoot as? ViewGroup ?: return null
+        if (!TvCompat.isAncestorOf(root, focus)) return null
+        val next = FocusFinder.getInstance().findNextFocus(root, focus, View.FOCUS_DOWN) ?: return null
+        if (next === focus || next === root || next === pageOverlay) return null
+        if (!TvCompat.isAncestorOf(root, next)) return null
+        return next
     }
 
-    /** 左右键切到最近可用页；无可用目标页时消费按键并保持原焦点。 */
-    private fun switchPageByDpad(dir: DpadHorizontal): Boolean {
-        val target = DpadNavigation.pageTarget(currentPosition, dir) { isPageAvailable(it) } ?: return true
-        setPage(target, true)
-        return true
+    /** 执行页面内下移：列表自身移动选中项时交回系统（返回 false）；其余在页面根内聚焦下一个控件。 */
+    private fun moveFocusDownInPage(ui: DpadSnapshot): Boolean {
+        val focus = currentFocus ?: return false
+        if (focus is AbsListView) return false
+        val next = findNextFocusDownInPage(focus, ui.pageRoot, ui.pageOverlay) ?: return false
+        return TvCompat.requestFocusCompat(next)
     }
 
-    private fun focusCurrentPageInitial() {
+    private fun focusCurrentPageInitial(pageRoot: View?, pageOverlay: View?) {
         val pageInstance = pages.getOrNull(currentPosition) ?: return
         if (!pageInstance.created) return
-        val root = pageInstance.pageView ?: return
-        val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
+        val root = pageRoot ?: return
         // 从浮层回到页面时不能落到搜索按钮（它属于浮层区，会卡在上键循环里）。
         val preferred = pageInstance.initialFocusView()
-            ?.takeIf { it !== search && TvCompat.isAncestorOf(root, it) && TvCompat.canTakeFocus(it) }
+            ?.takeIf { it !== pageOverlay && TvCompat.isAncestorOf(root, it) && TvCompat.canTakeFocus(it) }
         val target = preferred
-            ?: TvCompat.collectFocusableControls(root) { it === search }.firstOrNull()
+            ?: TvCompat.collectFocusableControls(root) { it === pageOverlay }.firstOrNull()
         if (target != null) TvCompat.requestFocusCompat(target)
     }
 
     /** 底栏项的可聚焦性随手 "左右键优先聚焦浮层" 开关变化；设置页切换后无需重建底栏也能生效。 */
     private fun syncBottomNavFocusability() {
         val nav = bottomNavView() ?: return
-        val focusable = TvCompat.isTv(this) || SpUtils.getDpadNavPriority(this)
+        val focusable = dpadNavigationActive()
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i)
             if (item.isFocusable == focusable) continue
             if (!focusable && item === currentFocus) {
                 // 底栏项即将变为不可聚焦：先把焦点移回当前页，避免焦点丢失。
-                focusCurrentPageInitial()
+                val page = pages.getOrNull(currentPosition)
+                focusCurrentPageInitial(page?.pageView, page?.overlayFocusView())
             }
             item.isFocusable = focusable
             if (focusable) TvCompat.applyFocusHighlight(item)
@@ -1139,7 +1134,7 @@ class MainPagerActivity : BaseActivity(), PageHost {
         removeBottomNav()
         onStartBottomNav()
         updateNavHighlight()
-        requestNavFocus(currentPosition, preferPage = SpUtils.getDpadNavPriority(this))
+        requestNavFocus(currentPosition)
     }
 
     private fun isPageAvailable(page: Int): Boolean = when (page) {

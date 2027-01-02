@@ -148,6 +148,20 @@ abstract class BasePage(base: Context) : ContextWrapper(base) {
      */
     open fun initialFocusView(): View? = null
 
+    /** 页面内是否有一个独立于主页面内容之外的“浮层区域”（如歌曲页的悬浮搜索按钮）；
+     * 宿主 D-pad 导航据此把它当作独立区域，并在页面内区域导航时跳过它。 */
+    open fun overlayFocusView(): View? = null
+
+    /** 页面是否有覆盖层正在占用方向键（如全屏视频、正在播放全屏页）；
+     * 宿主在此期间不抢焦点也不切页。 */
+    open fun interceptsDpadNavigation(): Boolean = false
+
+    /** 页面是否阻止主界面横向切页手势（如全屏视频正在播放）。 */
+    open fun blocksHorizontalPageSwipe(): Boolean = false
+
+    /** 页面侧滑横切时返回键仍应先交给当前页处理（如歌曲页关闭正在播放页）。 */
+    open fun consumeBackBeforePageSwitch(): Boolean = false
+
     internal fun performCreate(host: PageHost, savedInstanceState: Bundle?): View {
         this.host = host
         onCreate(savedInstanceState)

@@ -182,6 +182,10 @@ class SearchPage(base: Context) : BasePage(base) {
 
     override fun initialFocusView(): View? = etSearch
 
+    override fun interceptsDpadNavigation(): Boolean = isVideoFullscreenActive
+
+    override fun blocksHorizontalPageSwipe(): Boolean = isVideoFullscreenActive
+
     override fun onPageHide() {
         dismissSearchHistory()
         if (::biliVideoAdapter.isInitialized) biliVideoAdapter.releaseCovers()
@@ -328,9 +332,11 @@ class SearchPage(base: Context) : BasePage(base) {
 
         musicAdapter = MusicAdapter(this, searchResultList)
         lvSearchResult.adapter = musicAdapter
+        TvCompat.attachRowSelectionHighlight(lvSearchResult)
 
         biliVideoAdapter = BiliVideoGridAdapter(this)
         gvBiliResult.adapter = biliVideoAdapter
+        TvCompat.attachRowSelectionHighlight(gvBiliResult)
 
         gvBiliResult.setOnItemClickListener { _, _, position, _ ->
             if (position < biliVideoList.size && ::videoPlayer.isInitialized) {
@@ -583,7 +589,9 @@ class SearchPage(base: Context) : BasePage(base) {
         etSearch.clearFocus()
         // 搜索后把焦点交还切换按钮：clearFocus 若无人接手会变成无焦点，方向键将无从回到模式切换。
         // 仅遥控器/键盘场景（TV 或开启“左右键优先聚焦浮层”）生效，手机软键盘搜索不抢焦点。
-        if (::btnBiliToggle.isInitialized && (TvCompat.isTv(this) || SpUtils.getDpadNavPriority(this))) {
+        if (::btnBiliToggle.isInitialized &&
+            (TvCompat.isTv(this) || SpUtils.getDpadNavPriority(this))
+        ) {
             TvCompat.requestFocusCompat(btnBiliToggle)
         }
         filterMusic(keyword)
@@ -602,6 +610,7 @@ class SearchPage(base: Context) : BasePage(base) {
         applySearchHistoryGlassEnabled(glass)
         val adapter = ArrayAdapter<String>(this, R.layout.item_search_history)
         list.adapter = adapter
+        TvCompat.attachRowSelectionHighlight(list)
         list.setOnItemClickListener { _, _, position, _ ->
             val keyword = adapter.getItem(position) ?: return@setOnItemClickListener
             dismissSearchHistory()

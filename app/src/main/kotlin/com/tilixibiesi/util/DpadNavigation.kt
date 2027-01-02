@@ -19,6 +19,12 @@ object DpadPages {
 /** 水平方向键。 */
 enum class DpadHorizontal { LEFT, RIGHT }
 
+/** 方向键类型；与 Android KeyEvent 无关，保持本文件可纯 JVM 测试。 */
+enum class DpadKey { LEFT, RIGHT, UP, DOWN }
+
+/** 页面内垂直移动方向。 */
+enum class VerticalDirection { UP, DOWN }
+
 /**
  * D-pad 焦点区域：
  * - [PAGE]：当前页面内容（含页面自身的可聚焦控件）
@@ -30,6 +36,220 @@ enum class NavZone { PAGE, SEARCH_BUTTON, PLAYER_BAR, BOTTOM_NAV }
 
 /** 区域内左右键的移动结果。 */
 enum class HorizontalAction { MOVE_IN_ZONE, CHANGE_PAGE, NONE }
+
+/** 一次 D-pad 导航决策，交给宿主执行；不依赖 Android View。 */
+sealed interface DpadDecision {
+    /** 不消费，交回系统/页面处理（页内移动、滚动、输入框光标等）。 */
+    data object PassThrough : DpadDecision
+
+    /** 消费按键并保持当前焦点不变。 */
+    data object Consume : DpadDecision
+
+    /**
+     * 进入指定区域的入口控件：播放栏固定优先播放/暂停，其余区域按进入方向取首/末项。
+     * [fallbackPage] 非空时，入口聚焦失败就切到该页（页面内左右键进入浮层失败后的原回退）；
+     * [consumeOnFail] 为 true 时入口聚焦失败也消费按键（浮层内上下键无路可走时保持焦点）。
+     */
+    data class FocusZone(
+        val zone: NavZone,
+        val edgeFirst: Boolean,
+        val fallbackPage: Int? = null,
+        val consumeOnFail: Boolean = false
+    ) : DpadDecision
+
+    /** 在当前区域内把焦点移到指定序号的控件。 */
+    data class MoveInZone(val index: Int) : DpadDecision
+
+    /** 切换到指定页面（沿左右键方向搜索到的最近可用页）。 */
+    data class SwitchPage(val targetPage: Int) : DpadDecision
+
+    /** 焦点回到主页面首个可聚焦控件（跳过页面浮层区域，如搜索按钮）。 */
+    data object FocusPageInitial : DpadDecision
+
+    /** 在当前页面根内部把焦点向下移动一项；宿主对列表焦点交回系统移动选中项。 */
+    data object MoveInPage : DpadDecision
+
+    /** 在播放栏内把焦点切到进度条（反向由 FocusZone 表达）。 */
+    data object FocusPlayerBarSeekBar : DpadDecision
+}
+
+/** 当前按键的运行时快照，由宿主按键时组装一次，避免同一按键反复遍历视图树。 */
+data class DpadContext(
+    val zone: NavZone = NavZone.PAGE,
+    /** 当前焦点在区域控件序列中的下标；-1 表示不在该序列中（或区域不是控件序列）。 */
+    val focusIndexInZone: Int = -1,
+    /** 区域控件序列长度；仅浮层区域（搜索按钮/播放栏/导航栏）有意义。 */
+    val zoneSize: Int = 0,
+    val searchAvailable: Boolean = false,
+    val playerBarAvailable: Boolean = false,
+    val bottomNavAvailable: Boolean = false,
+    /** 当前模式下某页面是否可切到（搜索页随搜索模式开关变化）。 */
+    val pageAvailable: (Int) -> Boolean = { false },
+    /** 页面内按上/下是否还能在页内移动（列表未到末项、容器还能滚动、页面根内焦点搜索仍有目标）。 */
+    val canMoveInPage: (VerticalDirection) -> Boolean = { false },
+    val focusInSeekBar: Boolean = false,
+    val playerBarSeekBarAvailable: Boolean = false,
+    val repeatCount: Int = 0,
+    /** 当前页存在页面级覆盖层（全屏视频/正在播放页）。 */
+    val pageIntercepts: Boolean = false,
+    val pageCreated: Boolean = true,
+    /** 当前无焦点（如触摸后 clearFocus）：左右键允许直接切页。 */
+    val hasFocus: Boolean = true,
+    /** 焦点是否落在已知页面/浮层区域内；仅在 [hasFocus] 为 true 时生效，false 表示焦点在弹窗/其他覆盖层，按键直接放行。 */
+    val focusInKnownZone: Boolean = true,
+    /** 焦点位于输入框（上下键留给光标/输入法）。 */
+    val inTextInput: Boolean = false,
+    /** 焦点位于输入框/进度条/横向滚动容器（左右键交给控件）。 */
+    val ignoreHorizontal: Boolean = false,
+)
+
+/**
+ * 纯逻辑 D-pad 路由：把按键与 [DpadContext] 映射为宿主可执行的 [DpadDecision]。
+ * - 设置关闭（[settingEnabled] = false）：仅 TV 上左右键按最近可用页切页，上下键不接管。
+ * - 设置开启：任意设备左右键优先进入浮层区域并在区域内移动，区域边界再切页；
+ *   上下键在页面与浮层区域间沿固定链移动，播放栏内可在进度条与按钮行之间往返。
+ */
+object DpadRouter {
+
+    fun decide(
+        key: DpadKey,
+        currentPage: Int,
+        tv: Boolean,
+        settingEnabled: Boolean,
+        context: DpadContext
+    ): DpadDecision {
+        // 无焦点由 hasFocus 表达，左右键按设计直接切页；仅焦点存在却不在已知区域（弹窗/覆盖层）时放行。
+        if (context.pageIntercepts || (context.hasFocus && !context.focusInKnownZone)) {
+            return DpadDecision.PassThrough
+        }
+        if (!settingEnabled) {
+            return legacy(key, currentPage, tv, context)
+        }
+        return priority(key, currentPage, context)
+    }
+
+    /** 设置关闭：仅 TV 左右键切页，沿用输入框/横向滚动/进度条例外；上下键不接管。 */
+    private fun legacy(key: DpadKey, currentPage: Int, tv: Boolean, context: DpadContext): DpadDecision {
+        if (!tv) return DpadDecision.PassThrough
+        val dir = key.horizontal() ?: return DpadDecision.PassThrough
+        if (context.repeatCount > 0 || context.ignoreHorizontal) return DpadDecision.PassThrough
+        return switchPageOrPass(currentPage, dir, context)
+    }
+
+    /** 设置开启：任意设备按区域链与页内优先级导航。 */
+    private fun priority(key: DpadKey, currentPage: Int, context: DpadContext): DpadDecision {
+        if (!context.pageCreated) return DpadDecision.PassThrough
+        val dir = key.horizontal()
+        if (dir != null) {
+            if (!context.hasFocus) {
+                if (context.repeatCount > 0) return DpadDecision.PassThrough
+                return switchPageOrPass(currentPage, dir, context)
+            }
+            if (context.ignoreHorizontal) return DpadDecision.PassThrough
+            return horizontal(dir, currentPage, context)
+        }
+        if (!context.hasFocus) return DpadDecision.PassThrough
+        if (context.inTextInput) return DpadDecision.PassThrough
+        if (context.zone == NavZone.PAGE && context.repeatCount > 0) return DpadDecision.PassThrough
+        return vertical(key == DpadKey.DOWN, context)
+    }
+
+    private fun horizontal(dir: DpadHorizontal, currentPage: Int, context: DpadContext): DpadDecision {
+        if (context.zone == NavZone.PAGE) {
+            val region = DpadNavigation.primaryRegion(
+                context.searchAvailable,
+                context.playerBarAvailable,
+                context.bottomNavAvailable
+            )
+            if (region != null) {
+                return DpadDecision.FocusZone(
+                    zone = region,
+                    edgeFirst = dir == DpadHorizontal.RIGHT,
+                    fallbackPage = if (context.repeatCount == 0) {
+                        DpadNavigation.pageTarget(currentPage, dir, context.pageAvailable)
+                    } else {
+                        null
+                    },
+                    consumeOnFail = context.repeatCount > 0
+                )
+            }
+            if (context.repeatCount > 0) return DpadDecision.Consume
+            return switchPageOrPass(currentPage, dir, context)
+        }
+        val index = context.focusIndexInZone
+        if (index < 0 || index >= context.zoneSize) {
+            return DpadDecision.FocusZone(context.zone, edgeFirst = dir == DpadHorizontal.RIGHT)
+        }
+        val canChangePage = DpadNavigation.pageTarget(currentPage, dir, context.pageAvailable) != null
+        return when (
+            DpadNavigation.horizontalInZone(
+                atStart = index == 0,
+                atEnd = index == context.zoneSize - 1,
+                direction = dir,
+                canChangePage = canChangePage
+            )
+        ) {
+            HorizontalAction.MOVE_IN_ZONE ->
+                DpadDecision.MoveInZone(if (dir == DpadHorizontal.LEFT) index - 1 else index + 1)
+            HorizontalAction.CHANGE_PAGE ->
+                if (context.repeatCount == 0) {
+                    val target = DpadNavigation.pageTarget(currentPage, dir, context.pageAvailable)
+                    if (target != null) DpadDecision.SwitchPage(target) else DpadDecision.Consume
+                } else {
+                    DpadDecision.Consume
+                }
+            HorizontalAction.NONE -> DpadDecision.Consume
+        }
+    }
+
+    private fun vertical(down: Boolean, context: DpadContext): DpadDecision {
+        if (context.zone == NavZone.PLAYER_BAR) {
+            if (context.focusInSeekBar) {
+                return if (down) {
+                    DpadDecision.FocusZone(NavZone.PLAYER_BAR, edgeFirst = true)
+                } else {
+                    DpadDecision.FocusPageInitial
+                }
+            }
+            if (!down && context.playerBarSeekBarAvailable) {
+                return DpadDecision.FocusPlayerBarSeekBar
+            }
+        }
+        val target = DpadNavigation.verticalTarget(
+            current = context.zone,
+            down = down,
+            searchAvailable = context.searchAvailable,
+            playerBarAvailable = context.playerBarAvailable,
+            bottomNavAvailable = context.bottomNavAvailable
+        )
+        if (target == null) {
+            return if (context.zone == NavZone.PAGE) DpadDecision.PassThrough else DpadDecision.Consume
+        }
+        if (context.zone == NavZone.PAGE && down) {
+            // 页面内下键：只在当前页面根内移动焦点；页内下方已无目标时才进入浮层链。
+            if (context.canMoveInPage(VerticalDirection.DOWN)) return DpadDecision.MoveInPage
+        }
+        return when (target) {
+            NavZone.PAGE -> DpadDecision.FocusPageInitial
+            else -> DpadDecision.FocusZone(
+                zone = target,
+                edgeFirst = true,
+                consumeOnFail = context.zone != NavZone.PAGE
+            )
+        }
+    }
+
+    private fun switchPageOrPass(currentPage: Int, dir: DpadHorizontal, context: DpadContext): DpadDecision {
+        val target = DpadNavigation.pageTarget(currentPage, dir, context.pageAvailable)
+        return if (target != null) DpadDecision.SwitchPage(target) else DpadDecision.PassThrough
+    }
+
+    private fun DpadKey.horizontal(): DpadHorizontal? = when (this) {
+        DpadKey.LEFT -> DpadHorizontal.LEFT
+        DpadKey.RIGHT -> DpadHorizontal.RIGHT
+        DpadKey.UP, DpadKey.DOWN -> null
+    }
+}
 
 object DpadNavigation {
 

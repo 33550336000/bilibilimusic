@@ -8,4 +8,6 @@
     <item name="glass_tint_hint_mapped" type="id" />
     <item name="glass_tint_icon_orig" type="id" />
     <item name="glass_tint_icon_mapped" type="id" />
+    <item name="focus_highlight_applied" type="id" />
+    <item name="list_selection_highlight" type="id" />
 </resources>

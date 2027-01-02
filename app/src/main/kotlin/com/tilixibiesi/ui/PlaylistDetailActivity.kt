@@ -19,6 +19,7 @@ import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.PredictiveBack
 import com.tilixibiesi.util.ShareHelper
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.WindowUtils
 
 import android.app.AlertDialog
@@ -145,6 +146,7 @@ class PlaylistDetailActivity : BaseActivity() {
             }
         }
         lvMusic.adapter = musicAdapter
+        TvCompat.attachRowSelectionHighlight(lvMusic)
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -395,6 +397,7 @@ class PlaylistDetailActivity : BaseActivity() {
                 onLongClick = ::showSubPlaylistOptionsDialog,
                 onAdd = ::pickSongsForSubPlaylist
             )
+            TvCompat.attachRowSelectionHighlight(lvSubPlaylist)
             lvSubPlaylist.post { fitSubPlaylistHeight(lvSubPlaylist) }
         }
     }

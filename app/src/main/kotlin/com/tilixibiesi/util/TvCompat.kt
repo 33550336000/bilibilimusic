@@ -1,5 +1,8 @@
 package com.tilixibiesi.util
 
+import com.tilixibiesi.R
+import com.tilixibiesi.data.SpUtils
+
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -9,12 +12,16 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.AdapterView
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -27,31 +34,88 @@ import android.widget.TextView
 object TvCompat {
 
     private const val FOCUS_RING_COLOR = 0xFF00A0FF.toInt()
+    private const val FOCUS_RING_STROKE_DP = 3
+
+    /** 设备 TV 判定在本进程内不变，缓存一次，避免方向键高频处理反复走 packageManager。 */
+    @Volatile
+    private var cachedTv: Boolean? = null
 
     /** 当前设备是否按 Android TV 处理（含具备 leanback 特性的电视盒子）。 */
     fun isTv(context: Context): Boolean {
+        cachedTv?.let { return it }
         val uiMode = context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
-        if (uiMode == Configuration.UI_MODE_TYPE_TELEVISION) return true
-        return context.packageManager.hasSystemFeature("android.software.leanback")
+        val tv = uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature("android.software.leanback")
+        cachedTv = tv
+        return tv
     }
+
+    /**
+     * 当前设备采用的 D-pad 导航策略：
+     * - [DpadMode.LEGACY_TV]：TV 上未开启“左右键优先聚焦浮层”，仅左右键切页；
+     * - [DpadMode.PRIORITY]：开启“左右键优先聚焦浮层”，方向键按浮层区域导航（任意设备）；
+     * - [DpadMode.NONE]：普通手机未开启，方向键完全交给系统/页面。
+     */
+    fun dpadMode(context: Context): DpadMode = when {
+        SpUtils.getDpadNavPriority(context) -> DpadMode.PRIORITY
+        isTv(context) -> DpadMode.LEGACY_TV
+        else -> DpadMode.NONE
+    }
+
+    /** 是否需要准备 D-pad 焦点（可选中文本、容器、焦点描边、列表选中高亮）。
+     * 只在 TV 上做：非 TV 设备打开“左右键优先聚焦浮层”只影响按键路由，不改变触摸 UI 的样式与焦点树。
+     */
+    fun needsFocusStyling(context: Context): Boolean = isTv(context)
+
+    enum class DpadMode { NONE, LEGACY_TV, PRIORITY }
 
     /** 触摸事件是否来自触摸屏（TV 上接鼠标时仍准确）。 */
     fun isTouchEvent(event: MotionEvent): Boolean =
         (event.source and InputDevice.SOURCE_TOUCHSCREEN) != 0
 
-    /** 给可聚焦控件设 TV 焦点高亮：`StateListDrawable` 仅 focused/hovered 画蓝色描边，保留原按压涟漪。 */
+    /**
+     * 给可聚焦控件叠加 TV 焦点高亮：在保留原 `background`（按钮底色、按压涟漪等）之上
+     * 叠一层只在 focused/hovered 时绘制的蓝色描边。重复调用只更新描边层，不重复包裹原背景。
+     * 控件之后若重新设置 `background`，需要再次调用以恢复描边。
+     */
     fun applyFocusHighlight(view: View) {
-        val focused = FocusRingDrawable(FOCUS_RING_COLOR)
-        val states = StateListDrawable().apply {
+        val current = view.background
+        val existingOverlay = focusRingOverlay(view)
+        if (current is FocusHighlightBackground && existingOverlay != null) return
+        val base = when {
+            current is FocusHighlightBackground -> current.base
+            else -> current
+        }
+        val overlay = existingOverlay ?: run {
+            val created = buildFocusRingOverlay(view.resources.displayMetrics.density)
+            view.setTag(R.id.focus_highlight_applied, created)
+            created
+        }
+        view.background = FocusHighlightBackground(base, overlay)
+    }
+
+    /** 取当前控件上的焦点描边层；没有时才生成并记到 tag，避免每次调用都 new。 */
+    private fun focusRingOverlay(view: View): Drawable? =
+        view.getTag(R.id.focus_highlight_applied) as? Drawable
+
+    /**
+     * 描边层：只在 focused / hovered / selected 状态显示蓝色描边，其余状态透明。
+     * 三个状态分开注册，是因为列表行不能聚焦时靠 selected 显示选中描边，而按钮靠 focused。
+     */
+    private fun buildFocusRingOverlay(density: Float): Drawable {
+        val focused = FocusRingDrawable(density, FOCUS_RING_COLOR)
+        return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(android.R.attr.state_hovered), focused)
+            addState(intArrayOf(android.R.attr.state_selected), focused)
             addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
         }
-        view.background = states
     }
 
     /**
-     * 把列表行及其子控件设为不可聚焦并套用焦点高亮，让焦点留在 ListView 自身。
+     * 把列表行及其子控件设为不可聚焦，让焦点留在 ListView 自身；行内子控件不抢焦点，
+     * 鼠标悬停（hovered）或列表选中（selected）时由描边层给出反馈，选中行状态由
+     * [attachRowSelectionHighlight] 维护。
      * 焦点留在列表上时由系统管理选中项与 DPAD_CENTER 点击（行可聚焦会导致 ListView 不进入 pressed 态、确认键不触发 item 点击）。
      */
     fun prepareListRow(row: View) {
@@ -61,6 +125,100 @@ object TvCompat {
             row.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
         applyFocusHighlight(row)
+    }
+
+    /**
+     * 给 [listView] 挂上“选中行高亮”：TV 上焦点停在 ListView 自身，选中项不处于 focused 状态，
+     * 行自身又被 [prepareListRow] 禁止聚焦，所以用 `selected` 状态把蓝色描边画到选中行上。
+     * 只在 TV 上安装；重复调用时若监听仍是本工具的包装器则只同步选中状态，否则用当前监听重新包装安装。
+     */
+    fun attachRowSelectionHighlight(listView: AbsListView) {
+        if (!needsFocusStyling(listView.context)) return
+        val currentItemListener = listView.onItemSelectedListener
+        val currentFocusListener = listView.onFocusChangeListener
+        val binding = listView.getTag(R.id.list_selection_highlight) as? RowSelectionBinding
+        if (binding != null &&
+            currentItemListener === binding.itemSelectedListener &&
+            currentFocusListener === binding.focusChangeListener
+        ) {
+            syncRowSelection(listView)
+            return
+        }
+        // 业务可能替换过监听；当前监听若仍是旧包装器则取其原监听，避免重复包装。
+        val itemDelegate = (currentItemListener as? RowSelectionListener)?.previous ?: currentItemListener
+        val focusDelegate = (currentFocusListener as? RowFocusChangeListener)?.previous ?: currentFocusListener
+        val selectionListener = RowSelectionListener(itemDelegate)
+        val focusListener = RowFocusChangeListener(focusDelegate)
+        listView.setTag(
+            R.id.list_selection_highlight,
+            RowSelectionBinding(selectionListener, focusListener)
+        )
+        listView.setOnItemSelectedListener(selectionListener)
+        listView.setOnFocusChangeListener(focusListener)
+        syncRowSelection(listView)
+    }
+
+    /** 把 [AbsListView] 当前选中行的 `selected` 状态同步一遍；用户滚动复用的行也会在 onItemSelected 后纠正。 */
+    fun syncRowSelection(listView: AbsListView) {
+        ensureTransparentSelector(listView)
+        // 列表失去焦点时（焦点在输入框/浮层）不显示选中行描边，避免与焦点位置矛盾。
+        val selected = if (listView.hasFocus()) listView.selectedItemPosition else AdapterView.INVALID_POSITION
+        // 选中位置是适配器绝对位置，子视图下标需加上首个可见位置才能对应。
+        val firstVisible = listView.firstVisiblePosition
+        for (i in 0 until listView.childCount) {
+            val child = listView.getChildAt(i)
+            child.isSelected = firstVisible + i == selected
+            if (needsFocusStyling(child.context) && child.background !is FocusHighlightBackground) {
+                applyFocusHighlight(child)
+            }
+        }
+    }
+
+    /** ListView 默认 selector 会与自定义选中描边叠加；仅当 selector 仍不是本工具的清透明 drawable 时替换。 */
+    private fun ensureTransparentSelector(listView: AbsListView) {
+        val binding = listView.getTag(R.id.list_selection_highlight) as? RowSelectionBinding ?: return
+        if (listView.selector !== binding.transparentSelector) {
+            listView.selector = binding.transparentSelector
+        }
+    }
+
+    /** 适配器绑定一行时同步 `selected`：滚动复用行到达当前选中位置时，选中描边仍能立即显示。 */
+    fun syncRowSelectedState(row: View, parent: ViewGroup?, position: Int) {
+        // 与 syncRowSelection 同口径：列表失焦时不显示选中描边；始终赋值以清除复用行旧状态。
+        row.isSelected = parent is AbsListView && parent.hasFocus() && parent.selectedItemPosition == position
+    }
+
+    /** 列表选中高亮的安装记录：监听包装器用于判断业务是否替换过监听，透明 selector 避免重复分配。 */
+    private class RowSelectionBinding(
+        val itemSelectedListener: AdapterView.OnItemSelectedListener,
+        val focusChangeListener: View.OnFocusChangeListener
+    ) {
+        val transparentSelector: ColorDrawable = ColorDrawable(Color.TRANSPARENT)
+    }
+
+    /** 选中项监听包装器：先同步行选中状态，再转发给安装前的监听。 */
+    private class RowSelectionListener(
+        val previous: AdapterView.OnItemSelectedListener?
+    ) : AdapterView.OnItemSelectedListener {
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+            (parent as? AbsListView)?.let { TvCompat.syncRowSelection(it) }
+            previous?.onItemSelected(parent, view, position, id)
+        }
+
+        override fun onNothingSelected(parent: AdapterView<*>?) {
+            (parent as? AbsListView)?.let { TvCompat.syncRowSelection(it) }
+            previous?.onNothingSelected(parent)
+        }
+    }
+
+    /** 焦点变化监听包装器：先同步行选中状态，再转发给安装前的监听。 */
+    private class RowFocusChangeListener(
+        val previous: View.OnFocusChangeListener?
+    ) : View.OnFocusChangeListener {
+        override fun onFocusChange(v: View?, hasFocus: Boolean) {
+            (v as? AbsListView)?.let { TvCompat.syncRowSelection(it) }
+            previous?.onFocusChange(v, hasFocus)
+        }
     }
 
     /** 需要遥控器切页时跳过 D-pad 左右键的 View（输入框、进度条、可横向滚动容器）。 */
@@ -91,15 +249,31 @@ object TvCompat {
 
     /** TV 页面焦点准备：关闭容器与可选中文本的焦点，给原生可点击/可聚焦控件加焦点描边。 */
     fun preparePageFocus(root: View?) {
-        if (root == null || !isTv(root.context)) return
+        if (root == null || !needsFocusStyling(root.context)) return
         excludeSelectableTextFocusRecursive(root)
         disableContainerFocus(root)
+        attachListSelectionHighlights(root)
         highlightFocusables(root)
+    }
+
+    /** 弹窗统一入口：与页面同样处理焦点描边、可选中文本、容器焦点和列表选中行高亮，并补一次初始焦点。 */
+    fun prepareDialogFocus(root: View?) {
+        if (root == null || !needsFocusStyling(root.context)) return
+        preparePageFocus(root)
+        focusInitial(root, force = true)
+    }
+
+    private fun attachListSelectionHighlights(view: View) {
+        if (view is AbsListView) attachRowSelectionHighlight(view)
+        if (view !is ViewGroup) return
+        for (i in 0 until view.childCount) {
+            attachListSelectionHighlights(view.getChildAt(i))
+        }
     }
 
     /** 仅把可选中 TextView 移出 TV 焦点树；手机仍保留长按复制/选择能力。 */
     fun excludeSelectableTextFocus(root: View?) {
-        if (root == null || !isTv(root.context)) return
+        if (root == null || !needsFocusStyling(root.context)) return
         excludeSelectableTextFocusRecursive(root)
     }
 
@@ -128,8 +302,10 @@ object TvCompat {
     }
 
     private fun highlightFocusables(view: View) {
-        /** 只对默认自带焦点的 Button / EditText / SeekBar 加描边；列表行由 [prepareListRow] 单独处理。 */
-        if (view is android.widget.Button || view is EditText || view is SeekBar) {
+        // 列表行及行内按钮由 [prepareListRow] / [syncRowSelection] 单独处理，不在这里重复加描边。
+        if (view is AbsListView) return
+        /** 原生可交互控件（Button / ImageButton / EditText / SeekBar）以及显式可聚焦的点击容器加描边；列表行由 [prepareListRow] 单独处理。 */
+        if (isFocusHighlightTarget(view)) {
             if (view.isFocusable) applyFocusHighlight(view)
         }
         if (view !is ViewGroup) return
@@ -137,6 +313,19 @@ object TvCompat {
             highlightFocusables(view.getChildAt(i))
         }
     }
+
+    /** 判断控件是否属于需要焦点描边的交互控件；排除由 [prepareListRow]/[attachRowSelectionHighlight] 接管的高亮对象。 */
+    private fun isFocusHighlightTarget(view: View): Boolean =
+        view !is AbsListView &&
+            view !is ScrollView &&
+            view !is android.widget.HorizontalScrollView &&
+            (
+                view is android.widget.Button ||
+                    view is ImageButton ||
+                    view is EditText ||
+                    view is SeekBar ||
+                    (view.isClickable && (view.isFocusable || view.isFocusableInTouchMode))
+                )
 
     /**
      * `post` 请求页面初始焦点：优先使用页面显式指定的 [preferred]，
@@ -149,8 +338,8 @@ object TvCompat {
         preferred: View? = null,
         fallback: View? = null,
         force: Boolean = false
-    ): Boolean {
-        if (root == null || (!force && !isTv(root.context))) return false
+    ) {
+        if (root == null || (!force && !needsFocusStyling(root.context))) return
         root.post {
             if (!root.isAttachedToWindow || root.visibility != View.VISIBLE) return@post
             if (root.findFocus()?.isFocusable == true) return@post
@@ -161,7 +350,6 @@ object TvCompat {
             ).firstOrNull()
             target?.let { requestFocusCompat(it) }
         }
-        return true
     }
 
     /** 判断控件当前能否取得焦点：可聚焦、可用，且自身到根的所有祖先均可见。 */
@@ -261,12 +449,12 @@ object TvCompat {
         return false
     }
 
-    /** 画在当前焦点 View 背景上的描边，不额外分配子 View。 */
-    private class FocusRingDrawable(private val color: Int) : Drawable() {
+    /** 画在当前焦点 View 上的描边，不额外分配子 View；描边粗细按屏幕密度换算。 */
+    private class FocusRingDrawable(private val density: Float, private val color: Int) : Drawable() {
         override fun draw(canvas: Canvas) {
             val bounds = bounds
             if (bounds.isEmpty) return
-            val stroke = 3
+            val stroke = (FOCUS_RING_STROKE_DP * density).toInt().coerceAtLeast(1)
             paint.color = color
             canvas.drawRect(
                 bounds.left.toFloat(), bounds.top.toFloat(),
@@ -301,4 +489,10 @@ object TvCompat {
             style = Paint.Style.FILL
         }
     }
+
+    /** 把焦点描边叠在原背景之上：原背景（含 ripple）正常响应状态，描边层自行判断何时显示。 */
+    private class FocusHighlightBackground(
+        val base: Drawable?,
+        overlay: Drawable
+    ) : LayerDrawable(listOfNotNull(base, overlay).toTypedArray())
 }

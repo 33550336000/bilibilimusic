@@ -12,6 +12,7 @@ import com.tilixibiesi.ui.adapter.PlaylistAdapter
 import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.ShareHelper
+import com.tilixibiesi.util.TvCompat
 
 import android.app.AlertDialog
 import android.content.Context
@@ -70,6 +71,7 @@ class PlaylistPage(base: Context) : BasePage(base) {
         applyTitleStyle()
         loadPlaylists()
         adapter.notifyDataSetChanged()
+        TvCompat.attachRowSelectionHighlight(lvPlaylists)
     }
 
     override fun initialFocusView(): View? =

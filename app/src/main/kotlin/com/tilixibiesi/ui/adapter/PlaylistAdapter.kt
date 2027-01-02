@@ -42,7 +42,7 @@ class PlaylistAdapter(
                 btnAdd = view.findViewById(R.id.btn_add_to_playlist)
             )
             view.tag = holder
-            if (TvCompat.isTv(context)) {
+            if (TvCompat.needsFocusStyling(context)) {
                 TvCompat.prepareListRow(view)
             }
         } else {
@@ -64,6 +64,7 @@ class PlaylistAdapter(
         }
         holder.btnAdd.setOnClickListener { onAdd(pl) }
 
+        if (TvCompat.needsFocusStyling(context)) TvCompat.syncRowSelectedState(view, parent, pos)
         return view
     }
 
