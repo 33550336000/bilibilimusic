@@ -78,6 +78,17 @@ object TvCompat {
         return false
     }
 
+    /** 焦点是否落在输入框（含其子控件）上；上下键要留给输入框编辑/输入法，不参与区域导航。 */
+    fun isTextInputFocused(focused: View?): Boolean {
+        if (focused == null) return false
+        var current: View? = focused
+        while (current != null) {
+            if (current is EditText) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
     /** TV 页面焦点准备：关闭容器与可选中文本的焦点，给原生可点击/可聚焦控件加焦点描边。 */
     fun preparePageFocus(root: View?) {
         if (root == null || !isTv(root.context)) return
@@ -165,13 +176,22 @@ object TvCompat {
     }
 
     /**
-     * 按视图树先序收集 [root] 内所有可聚焦叶子控件；**可聚焦 ViewGroup 且内部没有可聚焦子控件时**，
+     * 按视图树先序收集 [root] **内部**所有可聚焦子控件；可聚焦 ViewGroup 且内部没有可聚焦子控件时，
      * 该容器自身作为一项（如底部导航项 LinearLayout、带 FOCUS_BLOCK_DESCENDANTS 的列表行）。
+     * [root] 自身不作为区域子控件（区域可以是可聚焦的根容器）。
      * 跳过不可见节点、[skip] 返回 true 的节点及禁用控件。供 D-pad 区域导航确定控件顺序。
      */
     fun collectFocusableControls(root: View, skip: (View) -> Boolean = { false }): List<View> {
         val result = ArrayList<View>()
-        collectFocusable(root, skip, result)
+        if (root.visibility != View.VISIBLE) return result
+        // 根自身即使可聚焦（如播放栏根、导航栏根）也不作为区域子控件，只收集其内部控件。
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                collectFocusable(root.getChildAt(i), skip, result)
+            }
+        } else if (!skip(root)) {
+            if (root.isFocusable && root.isEnabled) result.add(root)
+        }
         return result
     }
 

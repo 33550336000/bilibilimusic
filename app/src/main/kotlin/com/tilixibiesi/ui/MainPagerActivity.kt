@@ -761,6 +761,26 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     /**
+     * 开启“左右键优先聚焦浮层”后，方向键要在焦点视图消费之前由宿主统一接管：
+     * ListView / TextView 等会先吃掉 DPAD_DOWN/UP（滚动列表/移动光标），导致 Activity.onKeyDown 收不到，
+     * 页面与浮层之间的上下链就无法触发。这里只拦截需要由宿主处理的按键，其余照常下发。
+     * 输入框（EditText）与可横向滚动/SeekBar 上的左右键继续交给控件，保证编辑与调进度不受影响。
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && SpUtils.getDpadNavPriority(this)) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (handleDpadNavigation(event.keyCode, event, dpadPriority = true)) return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /**
      * D-pad 方向键导航：
      * - 设置关闭：仅 TV 上左右键按最近可用页切页（沿用输入框/横向滚动例外），设置页子页面链由 [DpadNavigation.pageTarget] 处理。
      * - 设置开启：任意设备左右键优先进入浮层区域并在区域内移动，区域边界再切页；上下键在页面与浮层区域间移动。
@@ -814,7 +834,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
             if (TvCompat.shouldIgnoreHorizontalDpad(focus)) return false
             return handleHorizontalDpad(zone, dir, event, nav, focus)
         }
-        if (event.repeatCount > 0) return false
+        // 输入框上的上下键留给光标/输入法，不触发区域导航。
+        if (TvCompat.isTextInputFocused(focus)) return false
+        // 页面内连按上/下键属页内移动/滚动，交给系统；浮层内连按仍可沿区域链移动。
+        if (zone == NavZone.PAGE && event.repeatCount > 0) return false
         return handleVerticalDpad(zone, keyCode == KeyEvent.KEYCODE_DPAD_DOWN, nav, focus)
     }
 
@@ -827,8 +850,11 @@ class MainPagerActivity : BaseActivity(), PageHost {
         val page = pages.getOrNull(currentPosition) ?: return null
         val pageRoot = page.pageView
         if (pageRoot != null && TvCompat.isAncestorOf(pageRoot, focus)) {
-            val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
-            if (search != null && TvCompat.isAncestorOf(search, focus)) return NavZone.SEARCH_BUTTON
+            // 搜索按钮只在“当前页是歌曲页且按钮可见可聚焦”时才算独立浮层区域；其他页即使页面树里有隐藏按钮也按 PAGE 处理。
+            if (currentPosition == PAGE_SONGS && searchZoneAvailable()) {
+                val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
+                if (search != null && TvCompat.isAncestorOf(search, focus)) return NavZone.SEARCH_BUTTON
+            }
             return NavZone.PAGE
         }
         if (TvCompat.isAncestorOf(floatingPlayerBar, focus)) return NavZone.PLAYER_BAR
@@ -845,9 +871,10 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
     private fun playerBarZoneControls(): List<View> {
         if (floatingPlayerBar.visibility != View.VISIBLE) return emptyList()
+        // 根节点不能当“可聚焦子控件”，也不能在进入递归前被 skip 掉，否则整条播放栏会返回空列表。
         // 进度条由左右键调进度、上下键离开到按钮；标题/封面不参与区域焦点序列，避免左右键停在非按钮控件。
         return TvCompat.collectFocusableControls(floatingPlayerBar) {
-            it is SeekBar || it === floatingPlayerBar ||
+            it is SeekBar ||
                 it.id == R.id.tv_current_music || it.id == R.id.iv_control_cover
         }
     }
@@ -942,6 +969,27 @@ class MainPagerActivity : BaseActivity(), PageHost {
         if (target == null) {
             // 页面内向上/无可用浮层时交回系统做页内焦点移动；浮层内无可去区域则消费按键保持焦点。
             return zone != NavZone.PAGE
+        }
+        if (zone == NavZone.PAGE && down) {
+            // 页面内下键：优先在页面自身控件间移动/滚动；只有页内没有更多下方焦点（列表到底/已是末项）才进入浮层链。
+            if (focus is android.widget.AbsListView) {
+                // 列表自身按选中项逐行下移；仍在非末项时交给列表处理，滚到底/末项才离开到浮层。
+                val count = focus.adapter?.count ?: 0
+                if (focus.selectedItemPosition < count - 1) return false
+            } else if (focus.canScrollVertically(1)) {
+                var scroller: View? = focus.parent as? View
+                while (scroller != null) {
+                    if (scroller.canScrollVertically(1)) return false
+                    scroller = scroller.parent as? View
+                }
+            }
+            val pageRoot = pages.getOrNull(currentPosition)?.pageView
+            val search = pageAt<SongsPage>(PAGE_SONGS)?.searchFloatViewOrNull()
+            val next = focus.focusSearch(View.FOCUS_DOWN)
+            val nextInPage = next != null && next !== focus &&
+                pageRoot != null && TvCompat.isAncestorOf(pageRoot, next)
+            val nextIsSearch = next != null && next === search
+            if (nextInPage && !nextIsSearch) return false
         }
         if (target == NavZone.PAGE) {
             focusCurrentPageInitial()
