@@ -332,7 +332,7 @@
     <string name="btn_dpad_nav_priority">左右键优先聚焦浮层</string>
     <string name="btn_dpad_nav_priority_on">左右键优先聚焦浮层-开</string>
     <string name="btn_dpad_nav_priority_off">左右键优先聚焦浮层-关</string>
-    <string name="dialog_title_dpad_nav_priority">左右键优先聚焦浮层</string>
+    <string name="dialog_title_dpad_nav_priority">左右键优先聚焦浮层设置</string>
     <string name="dialog_msg_dpad_nav_priority_on">是否开启左右键优先聚焦浮层？开启后左右键会优先聚焦到搜索按钮、播放栏或底部导航栏，向上可回到主页面。</string>
     <string name="dialog_msg_dpad_nav_priority_off">是否关闭左右键优先聚焦浮层？关闭后左右键恢复为切换页面。</string>
     <string name="toast_dpad_nav_priority_enabled">左右键优先聚焦浮层已开启</string>
