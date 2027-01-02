@@ -405,6 +405,8 @@ class MainPagerActivity : BaseActivity(), PageHost {
 
     private fun focusPageInitial(page: Int, fallback: View?) {
         val pageInstance = pages.getOrNull(page) ?: return
+        // 页面懒创建，未创建时 pageView/控件字段仍是 null 或未初始化，不能在此时求值。
+        if (!pageInstance.created) return
         TvCompat.focusInitial(pageInstance.pageView, pageInstance.initialFocusView(), fallback)
     }
 
