@@ -31,6 +31,7 @@ import com.tilixibiesi.util.DialogHelper
 import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.PlaylistDialogHelper
 import com.tilixibiesi.util.PredictiveBack
+import com.tilixibiesi.util.TvCompat
 import com.tilixibiesi.util.ToastUtils
 import com.tilixibiesi.util.WindowUtils
 
@@ -363,6 +364,28 @@ class SearchPage(base: Context) : BasePage(base) {
             false
         }
 
+        // 方向键在输入框内：光标未到边界时交给输入框移动光标；到边界再按则让焦点移到相邻控件，
+        // 否则遥控器/键盘进了输入框后就无法到达右侧的 B 站切换按钮。
+        etSearch.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN || event.isShiftPressed) return@setOnKeyListener false
+            if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) {
+                return@setOnKeyListener false
+            }
+            val textLen = etSearch.text?.length ?: 0
+            val start = etSearch.selectionStart
+            val end = etSearch.selectionEnd
+            val atEdge = when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> start == 0 && end == 0
+                else -> start == textLen && end == textLen
+            }
+            if (!atEdge) return@setOnKeyListener false
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && ::btnBiliToggle.isInitialized) {
+                TvCompat.requestFocusCompat(btnBiliToggle)
+                true
+            } else {
+                false
+            }
+        }
         etSearch.setOnEditorActionListener { _, actionId, event ->
             val isImeConfirm = actionId == EditorInfo.IME_ACTION_SEARCH ||
                 actionId == EditorInfo.IME_ACTION_DONE
@@ -516,6 +539,15 @@ class SearchPage(base: Context) : BasePage(base) {
             if (kw.isNotEmpty()) filterMusic(kw)
             else clearSearchResults()
         }
+        // 左键从切换按钮回到输入框，保证焦点能在输入框与切换按钮间往返。
+        btnBiliToggle.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                TvCompat.requestFocusCompat(etSearch)
+                true
+            } else {
+                false
+            }
+        }
     }
 
     private fun updateBiliButtonState() {
@@ -549,6 +581,11 @@ class SearchPage(base: Context) : BasePage(base) {
         if (keyword.isNotEmpty()) SearchHistoryStore.add(keyword)
         hideSoftKeyboard()
         etSearch.clearFocus()
+        // 搜索后把焦点交还切换按钮：clearFocus 若无人接手会变成无焦点，方向键将无从回到模式切换。
+        // 仅遥控器/键盘场景（TV 或开启“左右键优先聚焦浮层”）生效，手机软键盘搜索不抢焦点。
+        if (::btnBiliToggle.isInitialized && (TvCompat.isTv(this) || SpUtils.getDpadNavPriority(this))) {
+            TvCompat.requestFocusCompat(btnBiliToggle)
+        }
         filterMusic(keyword)
     }
 

@@ -220,18 +220,31 @@ class PlaybackBar(
             }
         })
 
-        // 键盘/遥控器焦点落在进度条上时，上下键离开进度条到同栏按钮（左右键仍由 SeekBar 调进度）。
+        // 键盘/遥控器焦点落在进度条上：上下键离开到同栏按钮；左右键交给 SeekBar 调进度，并在按键抬起/停止时
+        // 主动提交 ACTION_SEEK —— API21 的 SeekBar 用方向键只改 progress（fromUser），不会触发 onStopTrackingTouch。
         seekBar.setOnKeyListener { _, keyCode, event ->
-            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-            if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
-                return@setOnKeyListener false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    val target = btnPlayPause.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                        ?: btnPrev.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                        ?: btnDetail.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                        ?: return@setOnKeyListener false
+                    TvCompat.requestFocusCompat(target)
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        // 方向键调整期间压住广播回写，否则下一次进度广播会把刚调的位置盖回去。
+                        isUserSeeking = true
+                        scheduleKeySeekCommit()
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        commitKeySeek()
+                    }
+                    false
+                }
+                else -> false
             }
-            val target = btnPlayPause.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
-                ?: btnPrev.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
-                ?: btnDetail.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
-                ?: return@setOnKeyListener false
-            TvCompat.requestFocusCompat(target)
-            true
         }
 
         btnPlayPause.setOnClickListener { togglePlayPause() }
@@ -266,6 +279,8 @@ class PlaybackBar(
     /** 宿主销毁时调用：注销广播、取消定时、关闭弹窗与全屏页；未 [bind] 过时直接返回。 */
     fun release() {
         if (!bound) return
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        isUserSeeking = false
         songDetailDialogs.dismiss()
         playTimer.cancel(notify = false)
         nowPlayingPage?.release()
@@ -335,6 +350,8 @@ class PlaybackBar(
         tvTitle.text = ""
         BiliCoverLoader.loadForBean(ivCover, null)
         setVisible(true)
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        isUserSeeking = false
         seekBar.visibility = View.GONE
         resetSeekBar()
         refreshGlassContent()
@@ -537,6 +554,31 @@ class PlaybackBar(
         seekBar.progressTintList = ColorStateList.valueOf(progressColor)
         seekBar.progressBackgroundTintList = ColorStateList.valueOf(backgroundColors)
         seekBar.thumbTintList = ColorStateList.valueOf(thumbColor)
+    }
+
+    private val keySeekHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val keySeekCommitRunnable = Runnable { commitKeySeek() }
+
+    /** 方向键调进度后的兜底提交：按键抬起事件丢失时仍能把新位置发给服务。 */
+    private fun scheduleKeySeekCommit() {
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        keySeekHandler.postDelayed(keySeekCommitRunnable, 450L)
+    }
+
+    private fun commitKeySeek() {
+        keySeekHandler.removeCallbacks(keySeekCommitRunnable)
+        if (!isUserSeeking) return
+        isUserSeeking = false
+        if (!hasValidDuration) {
+            ToastUtils.show(activity, LanguageUtils.getString(activity, R.string.seek_not_available))
+            return
+        }
+        val targetMs = seekBar.progress
+        sendAction(
+            MusicPlayerService.ACTION_SEEK,
+            MusicPlayerService.EXTRA_SEEK_POSITION to targetMs
+        )
+        sendAction(MusicPlayerService.ACTION_REQUEST_PROGRESS)
     }
 
     private fun resetSeekBar() {

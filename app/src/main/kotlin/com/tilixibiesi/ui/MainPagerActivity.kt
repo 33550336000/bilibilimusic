@@ -872,11 +872,20 @@ class MainPagerActivity : BaseActivity(), PageHost {
     private fun playerBarZoneControls(): List<View> {
         if (floatingPlayerBar.visibility != View.VISIBLE) return emptyList()
         // 根节点不能当“可聚焦子控件”，也不能在进入递归前被 skip 掉，否则整条播放栏会返回空列表。
-        // 进度条由左右键调进度、上下键离开到按钮；标题/封面不参与区域焦点序列，避免左右键停在非按钮控件。
+        // 左右键只在按钮行间移动；进度条由上下键进出（见 [playerBarSeekBar]），标题/封面不参与区域焦点序列。
         return TvCompat.collectFocusableControls(floatingPlayerBar) {
             it is SeekBar ||
                 it.id == R.id.tv_current_music || it.id == R.id.iv_control_cover
         }
+    }
+
+    /** 播放栏进度条：可见且启用时才可作为上下键目标；不可用时按键回落到按钮/页面。 */
+    private fun playerBarSeekBar(): SeekBar? {
+        if (floatingPlayerBar.visibility != View.VISIBLE) return null
+        val bar = floatingPlayerBar as? ViewGroup ?: return null
+        val sb = bar.findViewById<SeekBar>(R.id.seekbar_progress) ?: return null
+        if (sb.visibility != View.VISIBLE || !sb.isEnabled || !sb.isFocusable) return null
+        return sb
     }
 
     private fun navZoneControls(nav: ViewGroup?): List<View> {
@@ -955,9 +964,15 @@ class MainPagerActivity : BaseActivity(), PageHost {
     }
 
     private fun handleVerticalDpad(zone: NavZone, down: Boolean, nav: ViewGroup?, focus: View): Boolean {
-        // 进度条上按上下键：离开 SeekBar 到同栏按钮（PlaybackBar 的按键监听为主，此处兜底）。
-        if (zone == NavZone.PLAYER_BAR && focus is SeekBar) {
-            return focusZoneEntry(NavZone.PLAYER_BAR, edgeFirst = true, nav = nav)
+        // 播放栏内上下键：按钮行按上进入进度条；进度条按下回按钮行（优先播放/暂停），按上回主页面。
+        if (zone == NavZone.PLAYER_BAR) {
+            if (focus is SeekBar) {
+                if (down) return focusZoneEntry(NavZone.PLAYER_BAR, edgeFirst = true, nav = nav)
+                focusCurrentPageInitial()
+                return true
+            }
+            val sb = playerBarSeekBar()
+            if (!down && sb != null) return TvCompat.requestFocusCompat(sb)
         }
         val target = DpadNavigation.verticalTarget(
             current = zone,
