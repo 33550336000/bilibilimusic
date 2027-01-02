@@ -17,35 +17,35 @@ import org.junit.Test
  */
 class SettingsSchemaTest {
 
-    /** `SettingsStore` 导出 JSON 的 30 个字段（29 个 schema key + language）及顺序。 */
+    /** `SettingsStore` 导出 JSON 的 31 个字段（30 个 schema key + language）及顺序。 */
     private val expectedExportKeys = setOf(
         "font_color", "font_size", "background_alpha",
         "default_background_path", "default_background_portrait_path", "default_background_landscape_path",
         "volume_key_switch", "search_mode", "auto_cache",
         "dialog_bg_color", "dialog_font_color", "dialog_alpha",
         "audio_focus_mode", "bili_audio_quality", "show_today_duration",
-        "bottom_nav", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
+        "bottom_nav", "dpad_nav_priority", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
         "main_add_button", "main_delete_button", "main_source_bili_zone",
         "auto_check_update", "accept_pre_release_update", "danmaku", "play_mode",
         "search_btn_x", "search_btn_y", "collapsed_sections",
         SettingsSchema.LANGUAGE_EXPORT_KEY
     )
 
-    /** `DebugBridge.writePref` 的 25 个 debug key。 */
+    /** `DebugBridge.writePref` 的 26 个 debug key。 */
     private val expectedDebugKeys = setOf(
         "font_color", "font_size", "background_alpha", "play_mode",
         "dialog_bg_color", "dialog_font_color", "dialog_alpha", "audio_focus_mode",
         "bili_audio_quality", "search_mode", "volume_key_switch", "auto_cache",
-        "show_today_duration", "bottom_nav", "liquid_glass", "liquid_glass_cards",
+        "show_today_duration", "bottom_nav", "dpad_nav_priority", "liquid_glass", "liquid_glass_cards",
         "glass_refresh_fps", "main_add_button", "main_delete_button",
         "main_source_bili_zone", "auto_check_update", "accept_pre_release_update",
         "auto_load_default", "app_orientation", "danmaku_enabled"
     )
 
-    /** `DebugBridge.buildState` 的 `prefs` 段 18 个输出字段及顺序。 */
+    /** `DebugBridge.buildState` 的 `prefs` 段 19 个输出字段及顺序。 */
     private val expectedStatePrefKeys = listOf(
         "font_size", "font_color", "background_alpha", "search_mode",
-        "bottom_nav", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
+        "bottom_nav", "dpad_nav_priority", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
         "main_source_bili_zone", "auto_cache", "bili_audio_quality",
         "app_orientation", "play_mode", "last_update_check_at",
         "collapsed_sections", "current_music_name", "search_button_x", "search_button_y"
@@ -57,18 +57,18 @@ class SettingsSchemaTest {
     fun `存储 key 全部唯一且数量符合预期`() {
         val keys = SettingsSchema.entries.map { it.key }
         assertEquals("存储 key 必须唯一", keys.size, keys.toSet().size)
-        // 35 个存储项 = 29 个导出项 + 6 个非导出状态项。
-        assertEquals(35, SettingsSchema.entries.size)
+        // 36 个存储项 = 30 个导出项 + 6 个非导出状态项。
+        assertEquals(36, SettingsSchema.entries.size)
     }
 
     @Test
-    fun `导出 key 恰为旧版 29 项加 language`() {
-        assertEquals(29, SettingsSchema.exportEntries.size)
+    fun `导出 key 恰为旧版 30 项加 language`() {
+        assertEquals(30, SettingsSchema.exportEntries.size)
         val exportKeys = SettingsSchema.exportEntries.map { it.exportKey!! }
         assertEquals("导出 key 不能重复", exportKeys.size, exportKeys.toSet().size)
         val allExportKeys = exportKeys.toSet() + SettingsSchema.LANGUAGE_EXPORT_KEY
         assertEquals(expectedExportKeys, allExportKeys)
-        assertEquals(30, allExportKeys.size)
+        assertEquals(31, allExportKeys.size)
     }
 
     @Test
@@ -84,7 +84,7 @@ class SettingsSchemaTest {
                 "dialog_bg_color", "dialog_font_color", "dialog_alpha",
                 "audio_focus_mode", "bili_audio_quality", "show_today_duration",
                 "language",
-                "bottom_nav", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
+                "bottom_nav", "dpad_nav_priority", "liquid_glass", "liquid_glass_cards", "glass_refresh_fps",
                 "main_add_button", "main_delete_button", "main_source_bili_zone",
                 "auto_check_update", "accept_pre_release_update", "danmaku", "play_mode",
                 "search_btn_x", "search_btn_y", "collapsed_sections"
@@ -207,6 +207,7 @@ class SettingsSchemaTest {
         assertEquals(0, SettingsSchema.BILI_AUDIO_QUALITY.defaultValue)
         assertEquals(false, SettingsSchema.SHOW_TODAY_DURATION.defaultValue)
         assertEquals(false, SettingsSchema.BOTTOM_NAV_ENABLED.defaultValue)
+        assertEquals(false, SettingsSchema.DPAD_NAV_PRIORITY.defaultValue)
         assertEquals(false, SettingsSchema.LIQUID_GLASS_ENABLED.defaultValue)
         assertEquals(false, SettingsSchema.LIQUID_GLASS_CARDS_ENABLED.defaultValue)
         assertEquals(30, SettingsSchema.GLASS_REFRESH_FPS.defaultValue)
@@ -334,9 +335,9 @@ class SettingsSchemaTest {
     // ---- debug 映射 ----
 
     @Test
-    fun `debug key 恰为 25 个且唯一`() {
+    fun `debug key 恰为 26 个且唯一`() {
         val keys = SettingsSchema.debugEntries.map { it.debug!!.key }
-        assertEquals(25, keys.size)
+        assertEquals(26, keys.size)
         assertEquals("debug key 必须唯一", keys.size, keys.toSet().size)
         assertEquals(expectedDebugKeys, keys.toSet())
     }
@@ -350,6 +351,7 @@ class SettingsSchemaTest {
         }
         // 5 项用导出名作 debug key；danmaku 例外，用存储名 danmaku_enabled。
         assertEquals(SettingsSchema.BOTTOM_NAV_ENABLED, SettingsSchema.debugEntry("bottom_nav"))
+        assertEquals(SettingsSchema.DPAD_NAV_PRIORITY, SettingsSchema.debugEntry("dpad_nav_priority"))
         assertEquals(SettingsSchema.LIQUID_GLASS_ENABLED, SettingsSchema.debugEntry("liquid_glass"))
         assertEquals(SettingsSchema.LIQUID_GLASS_CARDS_ENABLED, SettingsSchema.debugEntry("liquid_glass_cards"))
         assertEquals(SettingsSchema.MAIN_ADD_BUTTON_VISIBLE, SettingsSchema.debugEntry("main_add_button"))
@@ -393,10 +395,10 @@ class SettingsSchemaTest {
     // ---- state prefs ----
 
     @Test
-    fun `state prefs 恰为 18 个字段且顺序不变`() {
+    fun `state prefs 恰为 19 个字段且顺序不变`() {
         val keys = SettingsSchema.statePrefs.map { it.jsonKey }
         assertEquals(expectedStatePrefKeys, keys)
-        assertEquals(18, keys.size)
+        assertEquals(19, keys.size)
         assertEquals("state 字段不能重复", keys.size, keys.toSet().size)
         assertTrue(SettingsSchema.statePrefs.all { it.entry in SettingsSchema.entries })
     }

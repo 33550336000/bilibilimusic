@@ -129,6 +129,12 @@ object SpUtils {
         writeValue(context, SettingsSchema.BOTTOM_NAV_ENABLED, enabled)
     }
 
+    fun getDpadNavPriority(context: Context): Boolean =
+        readValue(context, SettingsSchema.DPAD_NAV_PRIORITY) as Boolean
+    fun saveDpadNavPriority(context: Context, enabled: Boolean) {
+        writeValue(context, SettingsSchema.DPAD_NAV_PRIORITY, enabled)
+    }
+
     fun getLiquidGlassEnabled(context: Context): Boolean =
         readBool(context, SettingsSchema.LIQUID_GLASS_ENABLED)
     fun setLiquidGlassEnabled(context: Context, enabled: Boolean) {

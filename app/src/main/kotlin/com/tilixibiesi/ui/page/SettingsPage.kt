@@ -249,6 +249,19 @@ open class SettingsPage(
         )
 
         setupToggleButton(
+            buttonId = R.id.btn_dpad_nav_priority,
+            titleRes = R.string.dialog_title_dpad_nav_priority,
+            enabledLabelRes = R.string.btn_dpad_nav_priority_on,
+            disabledLabelRes = R.string.btn_dpad_nav_priority_off,
+            messageWhenTurningOff = R.string.dialog_msg_dpad_nav_priority_off,
+            messageWhenTurningOn = R.string.dialog_msg_dpad_nav_priority_on,
+            toastWhenTurnedOff = R.string.toast_dpad_nav_priority_disabled,
+            toastWhenTurnedOn = R.string.toast_dpad_nav_priority_enabled,
+            isEnabled = { SpUtils.getDpadNavPriority(this) },
+            setEnabled = { SpUtils.saveDpadNavPriority(this, it) }
+        )
+
+        setupToggleButton(
             buttonId = R.id.btn_liquid_glass,
             titleRes = R.string.dialog_title_liquid_glass,
             enabledLabelRes = R.string.btn_liquid_glass_on,

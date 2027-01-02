@@ -16,6 +16,7 @@ import com.tilixibiesi.util.FontUtils
 import com.tilixibiesi.util.MusicServiceCommands
 import com.tilixibiesi.util.PlayTimer
 import com.tilixibiesi.util.ToastUtils
+import com.tilixibiesi.util.TvCompat
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -24,6 +25,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -218,6 +220,20 @@ class PlaybackBar(
             }
         })
 
+        // 键盘/遥控器焦点落在进度条上时，上下键离开进度条到同栏按钮（左右键仍由 SeekBar 调进度）。
+        seekBar.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
+                return@setOnKeyListener false
+            }
+            val target = btnPlayPause.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                ?: btnPrev.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                ?: btnDetail.takeIf { it.isFocusable && it.visibility == View.VISIBLE }
+                ?: return@setOnKeyListener false
+            TvCompat.requestFocusCompat(target)
+            true
+        }
+
         btnPlayPause.setOnClickListener { togglePlayPause() }
         btnPrev.setOnClickListener { playPrev() }
         btnNext.setOnClickListener { playNext() }
@@ -341,6 +357,9 @@ class PlaybackBar(
 
     /** 宿主在返回键处理里调用；返回 true 表示这次返回被正在播放页消费了。 */
     fun handleNowPlayingBack(): Boolean = nowPlayingPage?.handleBack() == true
+
+    /** 「正在播放」全屏页是否正在显示；宿主据此屏蔽后台页面的 D-pad 导航。 */
+    fun isNowPlayingVisible(): Boolean = nowPlayingPage?.isVisible == true
 
     fun onConfigurationChanged() {
         nowPlayingPage?.onConfigurationChanged()

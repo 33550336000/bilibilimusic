@@ -128,11 +128,18 @@ object TvCompat {
     }
 
     /**
-     * TV 模式下 `post` 请求页面初始焦点：优先使用页面显式指定的 [preferred]，
+     * `post` 请求页面初始焦点：优先使用页面显式指定的 [preferred]，
      * 其次按视图树查找首个可操作控件，最后退回 [fallback]。
+     * 默认只在 TV 模式生效；非 TV 设备开启“左右键优先聚焦浮层”后由调用方传 [force] = true。
+     * 触摸模式下 requestFocus 失败时退回 requestFocusFromTouch 退出触摸模式，避免非 TV 键盘导航聚焦失败。
      */
-    fun focusInitial(root: View?, preferred: View? = null, fallback: View? = null): Boolean {
-        if (root == null || !isTv(root.context)) return false
+    fun focusInitial(
+        root: View?,
+        preferred: View? = null,
+        fallback: View? = null,
+        force: Boolean = false
+    ): Boolean {
+        if (root == null || (!force && !isTv(root.context))) return false
         root.post {
             if (!root.isAttachedToWindow || root.visibility != View.VISIBLE) return@post
             if (root.findFocus()?.isFocusable == true) return@post
@@ -141,19 +148,48 @@ object TvCompat {
                 findFirstControl(root),
                 fallback?.takeIf(::canTakeFocus)
             ).firstOrNull()
-            target?.requestFocus()
+            target?.let { requestFocusCompat(it) }
         }
         return true
     }
 
-    private fun canTakeFocus(view: View): Boolean {
-        if (!view.isFocusable) return false
+    /** 判断控件当前能否取得焦点：可聚焦、可用，且自身到根的所有祖先均可见。 */
+    fun canTakeFocus(view: View): Boolean {
+        if (!view.isFocusable || !view.isEnabled) return false
         var current: View? = view
         while (current != null) {
             if (current.visibility != View.VISIBLE) return false
             current = current.parent as? View
         }
         return true
+    }
+
+    /**
+     * 按视图树先序收集 [root] 内所有可聚焦叶子控件；**可聚焦 ViewGroup 且内部没有可聚焦子控件时**，
+     * 该容器自身作为一项（如底部导航项 LinearLayout、带 FOCUS_BLOCK_DESCENDANTS 的列表行）。
+     * 跳过不可见节点、[skip] 返回 true 的节点及禁用控件。供 D-pad 区域导航确定控件顺序。
+     */
+    fun collectFocusableControls(root: View, skip: (View) -> Boolean = { false }): List<View> {
+        val result = ArrayList<View>()
+        collectFocusable(root, skip, result)
+        return result
+    }
+
+    private fun collectFocusable(view: View, skip: (View) -> Boolean, out: MutableList<View>) {
+        if (view.visibility != View.VISIBLE || skip(view)) return
+        if (view is ViewGroup) {
+            if (view.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+                if (view.isFocusable && view.isEnabled) out.add(view)
+                return
+            }
+            val before = out.size
+            for (i in 0 until view.childCount) {
+                collectFocusable(view.getChildAt(i), skip, out)
+            }
+            if (out.size == before && view.isFocusable && view.isEnabled) out.add(view)
+            return
+        }
+        if (view.isFocusable && view.isEnabled) out.add(view)
     }
 
     private fun findFirstControl(root: View): View? {
@@ -191,6 +227,17 @@ object TvCompat {
             if (current === root) return true
             current = current.parent as? View
         }
+        return false
+    }
+
+    /**
+     * 请求焦点并兼容触摸模式：先走普通 requestFocus，失败（如触摸模式下控件非 touch-mode）
+     * 再退回 requestFocusFromTouch 退出触摸模式，确保键盘/遥控器导航能把焦点落到目标控件。
+     */
+    fun requestFocusCompat(view: View): Boolean {
+        if (view.requestFocus()) return true
+        // 触摸模式下非touch-mode控件 requestFocus 可能失败，退回 requestFocusFromTouch（会退出触摸模式）。
+        if (view.isInTouchMode) return view.requestFocusFromTouch()
         return false
     }
 

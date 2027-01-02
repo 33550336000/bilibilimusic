@@ -103,6 +103,7 @@ object SettingsSchema {
     const val KEY_DIALOG_ALPHA = "dialog_alpha"
     const val KEY_AUTO_LOAD_DEFAULT = "auto_load_default"
     const val KEY_BOTTOM_NAV_ENABLED = "bottom_nav_enabled"
+    const val KEY_DPAD_NAV_PRIORITY = "dpad_nav_priority"
     const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
     const val KEY_LIQUID_GLASS_CARDS_ENABLED = "liquid_glass_cards_enabled"
     const val KEY_GLASS_REFRESH_FPS = "glass_refresh_fps"
@@ -284,6 +285,15 @@ object SettingsSchema {
         debug = DebugSpec(key = "bottom_nav", kind = DebugKind.BOOL)
     )
 
+    /** 左右键优先聚焦浮层（搜索按钮/播放栏/底部导航栏）；关闭时左右键用于切页。 */
+    val DPAD_NAV_PRIORITY = Entry(
+        key = KEY_DPAD_NAV_PRIORITY,
+        type = ValueType.BOOL,
+        defaultValue = false,
+        exportKey = "dpad_nav_priority",
+        debug = DebugSpec(key = "dpad_nav_priority", kind = DebugKind.BOOL)
+    )
+
     /** 未存储时按 [defaultValueFor] 依平台决定（API 31+ 开启）；[Entry.defaultValue] 仅作已损坏值的回退。 */
     val LIQUID_GLASS_ENABLED = Entry(
         key = KEY_LIQUID_GLASS_ENABLED,
@@ -410,7 +420,7 @@ object SettingsSchema {
         exportKey = "collapsed_sections"
     )
 
-    /** 全部 35 项存储项；导出项（填了 [Entry.exportKey]）的先后顺序即 `Settings.json` 的字段顺序。 */
+    /** 全部 36 项存储项；导出项（填了 [Entry.exportKey]）的先后顺序即 `Settings.json` 的字段顺序。 */
     val entries: List<Entry> = listOf(
         CURRENT_MUSIC_NAME,
         IS_PLAYING,
@@ -432,6 +442,7 @@ object SettingsSchema {
         BILI_COOKIE,
         SHOW_TODAY_DURATION,
         BOTTOM_NAV_ENABLED,
+        DPAD_NAV_PRIORITY,
         LIQUID_GLASS_ENABLED,
         LIQUID_GLASS_CARDS_ENABLED,
         GLASS_REFRESH_FPS,
@@ -451,22 +462,23 @@ object SettingsSchema {
 
     private val byKey: Map<String, Entry> = entries.associateBy { it.key }
 
-    /** 参与 `Settings.json` 导出的 29 项（`language` 见 [LANGUAGE_EXPORT_KEY]）。 */
+    /** 参与 `Settings.json` 导出的 30 项（`language` 见 [LANGUAGE_EXPORT_KEY]）。 */
     val exportEntries: List<Entry> = entries.filter { it.exportKey != null }
 
-    /** `DebugBridge` `pref` 命令可读写的 25 项。 */
+    /** `DebugBridge` `pref` 命令可读写的 26 项。 */
     val debugEntries: List<Entry> = entries.filter { it.debug != null }
 
     private val byDebugKey: Map<String, Entry> =
         debugEntries.associateBy { requireNotNull(it.debug).key }
 
-    /** `state` 命令 `prefs` 段的 18 个字段；注意 `search_button_x/y` 的输出名与存储键 `search_btn_x/y` 不同。 */
+    /** `state` 命令 `prefs` 段的 19 个字段；注意 `search_button_x/y` 的输出名与存储键 `search_btn_x/y` 不同。 */
     val statePrefs: List<StatePref> = listOf(
         StatePref("font_size", FONT_SIZE),
         StatePref("font_color", FONT_COLOR),
         StatePref("background_alpha", BACKGROUND_ALPHA),
         StatePref("search_mode", SEARCH_MODE),
         StatePref("bottom_nav", BOTTOM_NAV_ENABLED),
+        StatePref("dpad_nav_priority", DPAD_NAV_PRIORITY),
         StatePref("liquid_glass", LIQUID_GLASS_ENABLED),
         StatePref("liquid_glass_cards", LIQUID_GLASS_CARDS_ENABLED),
         StatePref("glass_refresh_fps", GLASS_REFRESH_FPS),

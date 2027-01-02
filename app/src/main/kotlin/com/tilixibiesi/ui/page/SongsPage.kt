@@ -168,6 +168,16 @@ class SongsPage(base: Context) : BasePage(base) {
     override fun initialFocusView(): View? =
         if (musicList.isNotEmpty()) lvMusic else btnSearchFloat
 
+    /** 悬浮搜索按钮视图（未创建时为 null）；供宿主 D-pad 区域导航定位其区域。 */
+    internal fun searchFloatViewOrNull(): View? =
+        if (::btnSearchFloat.isInitialized) btnSearchFloat else null
+
+    /** 悬浮搜索按钮当前是否可见且可聚焦；宿主据此决定是否把它作为浮层区域目标。 */
+    internal fun isSearchFloatFocusable(): Boolean {
+        if (!::btnSearchFloat.isInitialized) return false
+        return btnSearchFloat.visibility == View.VISIBLE && btnSearchFloat.isFocusable
+    }
+
     override fun onResume() {
         stopBiliBackgroundPlayback()
         applyTitleStyle()
@@ -792,6 +802,12 @@ class SongsPage(base: Context) : BasePage(base) {
     }
 
     fun handleNowPlayingBack(): Boolean = playbackBar.handleNowPlayingBack()
+
+    /** 「正在播放」全屏页是否覆盖中；宿主 D-pad 导航在覆盖期间不操作后台页面。
+     * 页面未创建（从未 bind 播放条）时直接 false，避免访问 lateinit 的播放条。
+     */
+    internal fun isNowPlayingVisible(): Boolean =
+        ::musicAdapter.isInitialized && playbackBar.isNowPlayingVisible()
 
     private fun refreshPlayerUIForStop() {
         currentPlayPosition = -1
