@@ -5,6 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * [UpdateChecker] 版本比对与资产挑选：定长时间戳字典序即时序；
@@ -231,5 +235,95 @@ class UpdateCheckerTest {
     @Test
     fun `检查间隔是三小时`() {
         assertEquals(3L * 60 * 60 * 1000, UpdateChecker.CHECK_INTERVAL_MS)
+    }
+
+    @Test
+    fun `检查更新链接池包含原站与全部镜像`() {
+        val urls = UpdateChecker.candidateUrls(UpdateChecker.RELEASE_API)
+        assertEquals(UpdateChecker.RELEASE_API, urls.first())
+        assertEquals(UpdateChecker.MIRROR_PREFIXES.size, urls.size)
+        UpdateChecker.MIRROR_PREFIXES.drop(1).forEach { prefix ->
+            assertTrue(prefix + UpdateChecker.RELEASE_API in urls)
+        }
+    }
+
+    @Test
+    fun `Release 响应校验只认带 assets 数组的 JSON`() {
+        assertTrue(UpdateChecker.isReleasePayload("""{"assets":[]}"""))
+        assertTrue(UpdateChecker.isReleasePayload("""{"tag_name":"V16","assets":[{}]}"""))
+        assertFalse(UpdateChecker.isReleasePayload("""{"tag_name":"V16"}"""))
+        assertFalse(UpdateChecker.isReleasePayload("<html>403</html>"))
+        assertFalse(UpdateChecker.isReleasePayload(""))
+    }
+
+    @Test
+    fun `竞速取最先成功的响应`() {
+        val slow = CountDownLatch(1)
+        val result = UpdateChecker.raceFirst(
+            listOf("slow", "fast"),
+            timeoutMs = 3000
+        ) { url ->
+            if (url == "slow") {
+                slow.await(1, TimeUnit.SECONDS)
+                "slow-body"
+            } else {
+                "fast-body"
+            }
+        }
+        slow.countDown()
+        assertEquals("fast-body", result)
+    }
+
+    @Test
+    fun `单条候选失败不影响其它候选`() {
+        val result = UpdateChecker.raceFirst(
+            listOf("bad", "good"),
+            timeoutMs = 3000
+        ) { url ->
+            if (url == "bad") throw IOException("boom") else "ok"
+        }
+        assertEquals("ok", result)
+    }
+
+    @Test
+    fun `全部候选失败时抛异常`() {
+        try {
+            UpdateChecker.raceFirst(
+                listOf("a", "b"),
+                timeoutMs = 3000
+            ) { throw IOException("boom") }
+            org.junit.Assert.fail("应抛出异常")
+        } catch (e: IOException) {
+            assertEquals("boom", e.message)
+        }
+    }
+
+    @Test
+    fun `候选全部超时后抛出超时异常`() {
+        val gate = CountDownLatch(1)
+        try {
+            UpdateChecker.raceFirst(
+                listOf("a", "b"),
+                timeoutMs = 100
+            ) {
+                gate.await(2, TimeUnit.SECONDS)
+                "late"
+            }
+            org.junit.Assert.fail("应抛出超时异常")
+        } catch (e: SocketTimeoutException) {
+            assertTrue(e.message.orEmpty().contains("超时"))
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun `候选列表为空时抛异常`() {
+        try {
+            UpdateChecker.raceFirst(emptyList(), timeoutMs = 100) { "x" }
+            org.junit.Assert.fail("应抛出异常")
+        } catch (e: IOException) {
+            assertTrue(e.message.orEmpty().isNotEmpty())
+        }
     }
 }

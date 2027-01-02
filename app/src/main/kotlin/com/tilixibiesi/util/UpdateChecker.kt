@@ -13,10 +13,12 @@ import android.content.pm.PackageManager
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
@@ -24,16 +26,28 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  * versionName 为定长时间戳 `yyyyMMdd-HHmmss`（见 `app/build.gradle.kts`），故 [isNewer] 用字符串比较；
  * 本机为非时间戳的老版本名时，只要候选带时间戳即认为可升级。
  * Release 下累积多个 APK 且资产顺序不保证有序，须由 [pickLatest] 取时间戳最大者。
- * 网络只用 [HttpUtils.get]，调用方须遵守 [CHECK_INTERVAL_MS] 节流；
- * 下载地址从 [MIRROR_PREFIXES] 经 [rankByLatency] 并发测速择优，失败按名次回退（见 [download]）。
+ * 更新检查与 APK 下载共用 [MIRROR_PREFIXES]：检查更新经 [raceFirst] 并发请求取最快成功响应，
+ * 下载经 [rankByLatency] 测速择优、失败按名次回退（见 [download]）；调用方须遵守 [CHECK_INTERVAL_MS] 节流。
  */
 object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
 
     /** 发布页 API，匿名可读。 */
-    private const val RELEASE_API =
+    internal const val RELEASE_API =
         "https://api.github.com/repos/33550336000/bilibilimusic/releases/latest"
+
+    /** Release API 请求头；需要 [MIRROR_PREFIXES] 池内任一地址都返回同一份 JSON。 */
+    private val RELEASE_API_HEADERS = mapOf(
+        "Accept" to "application/vnd.github+json",
+        "X-GitHub-Api-Version" to "2022-11-28"
+    )
+
+    /** 单条检查更新请求的连接/读取超时（毫秒）。 */
+    private const val API_TIMEOUT_MS = 15000
+
+    /** 检查更新竞速的总体等待上限（毫秒）；所有候选均无成功响应时到点抛超时。 */
+    private const val API_RACE_TIMEOUT_MS = API_TIMEOUT_MS * 2L
 
     /** 下载链接池：前缀拼在原始 GitHub 地址前，`""` 代表原站（兜底）；每次下载前由 [rankByLatency] 测速。 */
     val MIRROR_PREFIXES: List<String> = listOf(
@@ -121,21 +135,83 @@ object UpdateChecker {
         return best
     }
 
-    /** 同步查询最新版本；调用方负责放到 [AppExecutors.io]，网络/解析失败抛异常由调用方降级。 */
+    /**
+     * 同步查询最新版本；调用方负责放到 [AppExecutors.io]，网络/解析失败抛异常由调用方降级。
+     * 候选地址由 [candidateUrls] 生成，经 [raceFirst] 并发请求，最先返回有效 Release JSON 者胜出。
+     */
     fun fetchLatest(
         currentVersionName: String,
         includePreRelease: Boolean = false
     ): Update? {
-        val body = HttpUtils.get(
-            RELEASE_API,
-            mapOf(
-                "Accept" to "application/vnd.github+json",
-                "X-GitHub-Api-Version" to "2022-11-28"
-            ),
-            connectTimeout = 15000,
-            readTimeout = 15000
-        )
+        val body = raceFirst(candidateUrls(RELEASE_API)) { fetchReleaseBody(it) }
         return pickLatest(body, currentVersionName, includePreRelease)
+    }
+
+    /** 请求单条候选地址并校验响应是 Release JSON；非 Release JSON 视为该候选失败。 */
+    private fun fetchReleaseBody(url: String): String {
+        val body = HttpUtils.get(
+            url,
+            RELEASE_API_HEADERS,
+            connectTimeout = API_TIMEOUT_MS,
+            readTimeout = API_TIMEOUT_MS
+        )
+        if (!isReleasePayload(body)) throw IOException("响应不是 Release JSON: $url")
+        return body
+    }
+
+    /** 是否带 `assets` 数组的 Release JSON；用于排除镜像返回的 200 错误页或错误 JSON。 */
+    internal fun isReleasePayload(body: String): Boolean = try {
+        JSONObject(body).optJSONArray("assets") != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * 并发请求 [urls]，返回最先成功的结果；单条失败不影响其它候选，全部失败时抛异常。
+     * 等待上限 [timeoutMs]，到点无成功响应抛 [SocketTimeoutException]；结果后续返回也直接丢弃。
+     * 共享状态用原子类型而非 `synchronized`；[fetch] 供单测注入，默认真实网络请求见 [fetchReleaseBody]。
+     */
+    internal fun raceFirst(
+        urls: List<String>,
+        timeoutMs: Long = API_RACE_TIMEOUT_MS,
+        fetch: (String) -> String
+    ): String {
+        if (urls.isEmpty()) throw IOException("没有可用的检查更新地址")
+        if (urls.size == 1) return fetch(urls.first())
+
+        val done = CountDownLatch(1)
+        val winner = AtomicReference<String?>(null)
+        val lastError = AtomicReference<Exception?>(null)
+        val remaining = AtomicInteger(urls.size)
+
+        for (url in urls) {
+            val submitted = runCatching {
+                AppExecutors.io.execute {
+                    try {
+                        val body = fetch(url)
+                        if (winner.compareAndSet(null, body)) done.countDown()
+                    } catch (e: Exception) {
+                        lastError.set(e)
+                    } finally {
+                        if (remaining.decrementAndGet() == 0) done.countDown()
+                    }
+                }
+            }
+            if (submitted.isFailure) {
+                lastError.set(submitted.exceptionOrNull() as? Exception)
+                if (remaining.decrementAndGet() == 0) done.countDown()
+            }
+        }
+
+        val finished = try {
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("检查更新被中断", e)
+        }
+        winner.get()?.let { return it }
+        if (!finished) throw SocketTimeoutException("检查更新超时")
+        throw lastError.get() ?: IOException("所有检查更新地址均失败")
     }
 
     /** 把原始 GitHub 地址按前缀拼成镜像地址；`""` 即原站。 */
