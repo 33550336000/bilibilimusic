@@ -13,7 +13,7 @@ import com.tilixibiesi.util.AppLog
  * 未就绪返回默认值，调用包在 `runCatching` 内，失败由调用方决定重试或换歌。
  *
  * 线程约定：写操作（[ensureCreated] / [recreate] / [release] / [reset] / [prepare] /
- * [start] / [pause] / [seekTo] / [setLooping] / [refreshAudioAttributes]）必须在主线程，本类不加锁；
+ * [start] / [pause] / [seekTo] / [refreshAudioAttributes]）必须在主线程，本类不加锁；
  * 读侧允许媒体会话回调线程读；[isPrepared] 为 `@Volatile`。
  *
  * @param context 仅用于 `setWakeMode` 与带 header 的 `setDataSource`；销毁时须调 [release]。
@@ -233,11 +233,10 @@ class MediaPlayerHolder(
         return prepare(path, lastHeaders)
     }
 
-    /** 设置单曲循环；Idle 态也可调，[prepare] 前后均安全。 */
-    fun setLooping(loop: Boolean) {
-        val mp = player ?: return
-        runCatching { mp.isLooping = loop }
-            .onFailure { AppLog.d(TAG, "设置循环模式失败: ${it.message}") }
+    /** 最近一次 [prepare] 的数据源，供服务侧做时长探测；null 表示还没准备过。 */
+    fun lastSource(): Pair<String, Map<String, String>>? {
+        val path = lastPath ?: return null
+        return path to lastHeaders
     }
 
     /** 音频属性刷新结果；只有 [RECREATED] 需要调用方重新 prepare，见 [refreshAudioAttributes]。 */

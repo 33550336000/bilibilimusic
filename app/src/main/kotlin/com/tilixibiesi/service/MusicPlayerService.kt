@@ -9,11 +9,13 @@ import com.tilixibiesi.data.SpUtils
 import com.tilixibiesi.model.MusicBean
 import com.tilixibiesi.service.playback.BiliUrlResolver
 import com.tilixibiesi.service.playback.FocusController
+import com.tilixibiesi.service.playback.MediaDurationProbe
 import com.tilixibiesi.service.playback.MediaPlayerHolder
 import com.tilixibiesi.service.playback.NotificationPresenter
-import com.tilixibiesi.service.playback.PlayQueue
 import com.tilixibiesi.service.playback.Lyrics
+import com.tilixibiesi.service.playback.PlaybackDuration
 import com.tilixibiesi.service.playback.PlaybackResolver
+import com.tilixibiesi.service.playback.PlayQueue
 import com.tilixibiesi.service.playback.ProgressTicker
 import com.tilixibiesi.service.playback.PlaybackSession
 import com.tilixibiesi.util.AppExecutors
@@ -187,6 +189,18 @@ class MusicPlayerService : Service(),
     /** [restorePlayState] 是否已执行（两处调用点只允许生效一次）。 */
     private var restoreDone = false
 
+    /** 容器探测出的真实时长（毫秒）与对应数据源；只对同一数据源生效，换歌后自然失效。 */
+    private var probedDurationMs = 0L
+    private var probedDurationPath: String? = null
+    private var durationProbePathInFlight: String? = null
+
+    /** 最近一次有效时长与对应数据源，仅在重新 prepare 同一数据源期间兜底显示。 */
+    private var bridgeDurationMs = 0L
+    private var bridgeDurationPath: String? = null
+
+    /** 单曲循环重播的 prepare 正在进行：未出声时落成焦点暂停态，避免被当成用户暂停。 */
+    private var loopReplayPending = false
+
 
     private lateinit var lyrics: Lyrics
 
@@ -247,7 +261,6 @@ class MusicPlayerService : Service(),
 
                 if (!isServiceRunning) return@post
                 if (full != null) PlayQueue.setQueue(full, session.bean)
-                holder.setLooping(session.playMode == SpUtils.PlayMode.SINGLE_LOOP)
                 restorePlayState()
             }
         }
@@ -452,6 +465,7 @@ class MusicPlayerService : Service(),
         filePath: String? = null
     ) {
         val gen = session.nextGeneration()
+        loopReplayPending = false
         if (isFileMode && filePath != null) {
             // 保留已加载的文件列表，供 PlayQueue 的"下一首/上一首"继续在文件模式内推进。
 
@@ -496,6 +510,7 @@ class MusicPlayerService : Service(),
     override fun onPrepared() {
         // 播出来即到达清零点，见 [PlaybackResolver.onFailure]。
         session.onTrackPrepared()
+        scheduleDurationProbe()
 
         var resumeTarget = -1
         var startPlaying = true
@@ -527,17 +542,17 @@ class MusicPlayerService : Service(),
 
         // 未持焦点不调 holder.start()，避免先出声再暂停漏爆音。
         if (startPlaying) holder.start()
-        if (resumeTarget > 0 && resumeTarget < holder.durationMs()) {
+        val durationMs = resolveDurationMs()
+        if (resumeTarget > 0 && (durationMs <= 0L || resumeTarget < durationMs)) {
             holder.seekTo(resumeTarget)
         }
         if (session.pendingSeekPosition >= 0) {
             val target = session.pendingSeekPosition
             session.pendingSeekPosition = -1
             // 进度条目标可能略超未获取到的时长，夹到有效区间交给 MediaPlayer。
-
-
             if (target > 0) {
-                holder.seekTo(target.coerceAtMost(holder.durationMs().toInt().coerceAtLeast(0)))
+                val safe = if (durationMs > 0L) target.coerceAtMost(durationMs.toInt()) else target
+                holder.seekTo(safe)
             }
         }
 
@@ -549,6 +564,10 @@ class MusicPlayerService : Service(),
 
 
         session.onPlayerPrepared(startPlaying, pendingFocusResume)
+        if (loopReplayPending) {
+            loopReplayPending = false
+            if (!startPlaying) session.markPausedByFocus()
+        }
 
         val name = session.displayName ?: ""
         if (startPlaying) {
@@ -595,6 +614,7 @@ class MusicPlayerService : Service(),
         flushStatsIfReady()
         ticker.stop()
         session.markIdle()
+        loopReplayPending = false
 
         holder.recreate()
         mediaSessionManager.updatePlaybackState(PlaybackState.STATE_ERROR, 0)
@@ -821,6 +841,7 @@ class MusicPlayerService : Service(),
 
     private fun stopPlay() {
         ticker.stop()
+        loopReplayPending = false
         holder.reset()
         biliUrls.clear()
         clearLyricState()
@@ -838,36 +859,45 @@ class MusicPlayerService : Service(),
     }
 
     /**
-     * 单曲循环：先申请焦点、拿到 GRANTED 才 seek + start；
-     * 否则回到曲首保持暂停，等 [onFocusGainResume] 续播。
+     * 单曲循环重播：EOF 后重新 prepare 当前数据源，而不是 seekTo(0)+start。
+     * 部分机型（如 API21 电视）在播放完成态 seek 会失败或进入 PLAY_COMPLETE 僵尸态，
+     * 重新 prepare 由 onPrepared 从曲首续播；未获焦点时停在曲首等待 [onFocusGainResume]。
      */
     private fun restartFromStart() {
-        val focusResult = focus.requestForPlayback()
-        if (focusResult != AudioFocusController.Result.GRANTED) {
-            AppLog.d(TAG, "单曲循环重播申请焦点未授予($focusResult)，停在曲首等待")
-
-
-            holder.seekTo(0)
+        val granted = focus.requestForPlayback() == AudioFocusController.Result.GRANTED
+        if (!granted) {
+            AppLog.d(TAG, "单曲循环重播申请焦点未授予，停在曲首等待")
             session.markPausedByFocus()
-            ticker.stop()
-            mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
-            sendPlayStateBroadcast(false, session.displayName ?: "")
-            notifications.update(session.displayName ?: "", false)
-            savePlayState()
+        } else {
+            session.markPlaying()
+        }
+        session.pendingResumePosition = 0
+        session.pendingResumePlaying = granted
+        loopReplayPending = true
+        holder.recreate()
+        if (!holder.reprepareLast()) {
+            AppLog.d(TAG, "单曲循环重新准备失败，按播放失败重试当前曲目")
+            session.pendingResumePosition = -1
+            session.pendingResumePlaying = false
+            loopReplayPending = false
+            resolver.onFailure("单曲循环重新准备失败")
             return
         }
-        holder.seekTo(0)
-        holder.start()
-        ticker.start()
-        mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PLAYING, 0)
-        acquireWifiLock()
+        ticker.stop()
+        if (granted) {
+            broadcastProgress(forcePlaying = true)
+        } else {
+            mediaSessionManager.updatePlaybackState(PlaybackState.STATE_PAUSED, 0)
+            broadcastProgress(forcePlaying = false)
+            notifications.update(session.displayName ?: "", false)
+            savePlayState()
+        }
     }
 
     private fun switchPlayMode(newMode: SpUtils.PlayMode) {
         session.playMode = newMode
         SpUtils.savePlayMode(this, newMode.ordinal)
         sendPlayModeBroadcast()
-        holder.setLooping(newMode == SpUtils.PlayMode.SINGLE_LOOP)
         notifications.update(session.displayName ?: "", holder.playing())
     }
 
@@ -1006,18 +1036,65 @@ class MusicPlayerService : Service(),
     private fun currentPositionMs(): Long = if (holder.isPrepared) holder.positionMs() else 0L
 
     private fun resolveDurationMs(): Long {
-        val fromPlayer = holder.durationMs()
-        if (fromPlayer > 0) return fromPlayer
-        // 时长回退优先取 session.bean，队列下标可能因整表替换而指向别的歌。
+        val sourcePath = holder.lastSource()?.first
+        val bean = session.bean ?: PlayQueue.currentQueue()?.getOrNull(PlayQueue.currentQueueIndex())
+        val beanMs = (bean?.duration ?: 0) * 1000L
+        val probedMs = probedDurationForCurrentSource()
+        val resolved = PlaybackDuration.resolve(
+            playerMs = holder.durationMs(),
+            beanMs = beanMs,
+            probedMs = probedMs,
+            positionMs = currentPositionMs()
+        )
+        if (resolved > 0L) {
+            if (sourcePath != null) {
+                bridgeDurationPath = sourcePath
+                bridgeDurationMs = resolved
+            }
+            return resolved
+        }
+        // 重新 prepare 同一数据源期间播放器未就绪，继续沿用上一份有效时长，避免进度条闪成不可用。
+        if (!holder.isPrepared && sourcePath != null && sourcePath == bridgeDurationPath) {
+            return bridgeDurationMs
+        }
+        return 0L
+    }
 
-        val bean = session.bean ?: PlayQueue.currentQueue()?.getOrNull(PlayQueue.currentQueueIndex()) ?: return 0L
-        return if (bean.duration > 0) bean.duration * 1000L else 0L
+    /** 探测结果只在仍指向当前 prepare 的数据源时有效；换歌后旧结果自然作废。 */
+    private fun probedDurationForCurrentSource(): Long {
+        val path = probedDurationPath ?: return 0L
+        return if (path == holder.lastSource()?.first) probedDurationMs else 0L
+    }
+
+    /** 在 io 线程读取容器头部解析真实时长；播放器已给出与位置相符的时长时无需探测。 */
+    private fun scheduleDurationProbe() {
+        // 元数据已有可信时长时无需探测；同一数据源的结果由 probedDurationPath 缓存。
+        if ((session.bean?.duration ?: 0) > 0) return
+        val source = holder.lastSource() ?: return
+        val path = source.first
+        if (path == probedDurationPath || path == durationProbePathInFlight) return
+        durationProbePathInFlight = path
+        val gen = session.generation
+        AppExecutors.io.execute {
+            val probed = MediaDurationProbe.probe(path, source.second)
+            mainHandler.post {
+                if (durationProbePathInFlight == path) durationProbePathInFlight = null
+                if (!isServiceRunning || !session.isCurrent(gen)) return@post
+                probedDurationPath = path
+                probedDurationMs = probed
+                if (probed > 0L) {
+                    session.displayName?.let {
+                        mediaSessionManager.setTrackMetadata(it, resolveDurationMs(), force = true)
+                    }
+                    broadcastProgress(forcePlaying = null)
+                }
+            }
+        }
     }
 
     /** 广播一帧进度；播放器时长/位置必须走 [MediaPlayerHolder] 守卫访问器，避免异步调度期间切歌抛异常。 */
     private fun broadcastProgress(forcePlaying: Boolean?) {
-        var duration = holder.durationMs().toInt()
-        if (duration <= 0) duration = resolveDurationMs().toInt()
+        val duration = resolveDurationMs().toInt()
         val position = currentPositionMs().toInt()
         val playing = forcePlaying ?: session.isPlaying
 
@@ -1172,8 +1249,8 @@ class MusicPlayerService : Service(),
             session.pendingSeekPosition = pos.toInt()
             return
         }
-        val duration = holder.durationMs()
-        val safe = pos.coerceIn(0L, duration).toInt()
+        val duration = resolveDurationMs()
+        val safe = if (duration > 0L) pos.coerceIn(0L, duration).toInt() else pos.coerceAtLeast(0L).toInt()
         holder.seekTo(safe)
         val playing = holder.playing()
         mediaSessionManager.updatePlaybackState(
@@ -1216,10 +1293,7 @@ class MusicPlayerService : Service(),
 
         override fun positionMs(): Long = holder.positionMs()
 
-        override fun durationMs(): Long {
-            val fromPlayer = holder.durationMs()
-            return if (fromPlayer > 0) fromPlayer else resolveDurationMs()
-        }
+        override fun durationMs(): Long = resolveDurationMs()
 
         override fun trackKey(): String? = session.rawName ?: session.displayName
 
