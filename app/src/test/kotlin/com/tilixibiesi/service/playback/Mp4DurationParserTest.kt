@@ -12,7 +12,7 @@ class Mp4DurationParserTest {
     fun `mvhd 时长优先`() {
         val bytes = mp4(
             box("ftyp", ByteArray(4)),
-            box("moov", mvhdV0(1000, 29205))
+            box("moov", box("mvhd", mvhdV0(1000, 29205)))
         )
         assertEquals(29205L, Mp4DurationParser.parseDurationMs(bytes))
     }
@@ -23,7 +23,7 @@ class Mp4DurationParserTest {
             box("ftyp", ByteArray(4)),
             box(
                 "moov",
-                mvhdV0(1000, 0),
+                box("mvhd", mvhdV0(1000, 0)),
                 box("mvex", box("mehd", mehdV0(29205)))
             )
         )
