@@ -20,6 +20,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.widget.AdapterView
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ListView
@@ -63,6 +64,12 @@ class PlaylistPage(base: Context) : BasePage(base) {
             onAdd = ::pickSongsForPlaylist
         )
         lvPlaylists.adapter = adapter
+        // 遥控器确认键走 AdapterView.performItemClick，只认 OnItemClickListener；
+        // 行的 setOnClickListener 只覆盖触摸，缺此监听时确认键无反应。
+        lvPlaylists.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+            val playlist = playlistList.getOrNull(position) ?: return@OnItemClickListener
+            openPlaylist(playlist)
+        }
 
         btnAddPlaylist.setOnClickListener { showCreatePlaylistDialog() }
     }

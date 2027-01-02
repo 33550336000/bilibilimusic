@@ -284,8 +284,65 @@ class DpadNavigationTest {
             DpadRouter.decide(DpadKey.RIGHT, DpadPages.SONGS, tv = false, settingEnabled = true, context = context)
         )
         assertEquals(
+            DpadDecision.SwitchPage(DpadPages.PLAYLIST),
+            DpadRouter.decide(DpadKey.LEFT, DpadPages.SONGS, tv = false, settingEnabled = true, context = context)
+        )
+    }
+
+    @Test
+    fun router_priorityButtonModeLeftFromPageSwitchesPageDirectly() {
+        val context = priorityContext(
+            searchAvailable = true,
+            playerBarAvailable = true,
+            searchPageAvailable = false
+        )
+        assertEquals(
+            DpadDecision.SwitchPage(DpadPages.PLAYLIST),
+            DpadRouter.decide(DpadKey.LEFT, DpadPages.SONGS, tv = false, settingEnabled = true, context = context)
+        )
+        assertEquals(
+            DpadDecision.Consume,
+            DpadRouter.decide(
+                DpadKey.LEFT,
+                DpadPages.SONGS,
+                tv = false,
+                settingEnabled = true,
+                context = context.copy(repeatCount = 1)
+            )
+        )
+        assertEquals(
+            DpadDecision.PassThrough,
+            DpadRouter.decide(DpadKey.LEFT, DpadPages.PLAYLIST, tv = false, settingEnabled = true, context = context)
+        )
+    }
+
+    @Test
+    fun router_priorityButtonModeRightStillEntersSearchButtonOverlay() {
+        val context = priorityContext(
+            searchAvailable = true,
+            playerBarAvailable = true,
+            searchPageAvailable = false
+        )
+        assertEquals(
             DpadDecision.FocusZone(
                 NavZone.SEARCH_BUTTON,
+                edgeFirst = true,
+                fallbackPage = DpadPages.ME
+            ),
+            DpadRouter.decide(DpadKey.RIGHT, DpadPages.SONGS, tv = false, settingEnabled = true, context = context)
+        )
+    }
+
+    @Test
+    fun router_priorityNonButtonModeLeftStillEntersOverlay() {
+        val context = priorityContext(
+            searchAvailable = false,
+            playerBarAvailable = true,
+            searchPageAvailable = true
+        )
+        assertEquals(
+            DpadDecision.FocusZone(
+                NavZone.PLAYER_BAR,
                 edgeFirst = false,
                 fallbackPage = DpadPages.PLAYLIST
             ),

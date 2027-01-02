@@ -397,6 +397,12 @@ class PlaylistDetailActivity : BaseActivity() {
                 onLongClick = ::showSubPlaylistOptionsDialog,
                 onAdd = ::pickSongsForSubPlaylist
             )
+            // 遥控器确认键走 AdapterView.performItemClick，只认 OnItemClickListener；
+            // 每次换 adapter 后按本次快照的 subPlaylists 绑定，避免闭包捕获旧列表。
+            lvSubPlaylist.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+                val sub = subPlaylists.getOrNull(position) ?: return@OnItemClickListener
+                openSubPlaylist(sub)
+            }
             TvCompat.attachRowSelectionHighlight(lvSubPlaylist)
             lvSubPlaylist.post { fitSubPlaylistHeight(lvSubPlaylist) }
         }

@@ -156,6 +156,14 @@ object DpadRouter {
 
     private fun horizontal(dir: DpadHorizontal, currentPage: Int, context: DpadContext): DpadDecision {
         if (context.zone == NavZone.PAGE) {
+            // 搜索按钮模式（搜索页不可用）下左键直接切向左侧页，不进入悬浮搜索按钮等浮层。
+            if (dir == DpadHorizontal.LEFT && context.searchAvailable) {
+                return if (context.repeatCount > 0) {
+                    DpadDecision.Consume
+                } else {
+                    switchPageOrPass(currentPage, dir, context)
+                }
+            }
             val region = DpadNavigation.primaryRegion(
                 context.searchAvailable,
                 context.playerBarAvailable,
